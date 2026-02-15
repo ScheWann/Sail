@@ -1,0 +1,134 @@
+// API Configuration
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+
+// API Client
+class ApiClient {
+  private baseUrl: string;
+
+  constructor(baseUrl: string = API_BASE_URL) {
+    this.baseUrl = baseUrl;
+  }
+
+  private async request<T>(
+    endpoint: string,
+    options?: RequestInit,
+  ): Promise<T> {
+    const url = `${this.baseUrl}${endpoint}`;
+
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...options?.headers,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      console.error("API request failed:", error);
+      throw error;
+    }
+  }
+
+  // Health check
+  async healthCheck() {
+    return this.request("/api/health");
+  }
+
+  // Tracks endpoints
+  async getTracksBinnedData(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    tracks: string[];
+    normalize?: boolean;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+
+    // Add optional normalization parameters
+    if (params.normalize !== undefined) {
+      queryParams.append("normalize", params.normalize.toString());
+    }
+
+    // Add array parameters
+    params.tracks.forEach((track) => {
+      queryParams.append("tracks", track);
+    });
+    return this.request<TracksBinnedDataResponse>(
+      `/api/tracks/binned-data?${queryParams}`,
+    );
+  }
+
+  // Data endpoints
+  async getSampleData(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    sampleId: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      sampleId: params.sampleId.toString(),
+    });
+    return this.request<SampleDataResponse>(`/api/data/sample?${queryParams}`);
+  }
+}
+
+// Types
+export interface TrackData {
+  filename?: string;
+  num_bins?: number;
+  data: number[];
+  error?: string;
+}
+
+export interface TracksBinnedDataResponse {
+  cell_line: string;
+  chrId: string;
+  start_value: number;
+  end_value: number;
+  bin_size: number;
+  normalized: boolean;
+  tracks: {
+    [trackName: string]: TrackData;
+  };
+}
+
+export interface SampleData {
+  pid: number | string;
+  cell_line: string;
+  chrId: string;
+  sampleId: number;
+  start_value: number;
+  end_value: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SampleDataResponse {
+  success: boolean;
+  filename: string;
+  sampleId: number;
+  count: number;
+  data: SampleData[];
+}
+
+// Export singleton instance
+export const apiClient = new ApiClient();
+export default apiClient;

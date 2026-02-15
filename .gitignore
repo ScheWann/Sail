@@ -1,0 +1,10 @@
+.DS_Store
+
+/Data
+
+/Frontend/node_modules
+/Frontend/.env
+
+/Backend/venv
+/Backend/app/__pycache__
+/Backend/app/routers/__pycache__
