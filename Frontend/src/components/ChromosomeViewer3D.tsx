@@ -39,16 +39,17 @@ const TRACK_COLORS = [
 function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
     const numTracks = beads[0]?.trackValues.length || 5;
     const beadRadius = 0.8;
-    const maxRadarRadius = 50;
+    const maxRadarRadius = 20;
+    const scale = 1;
 
     if (beads.length < 2) return null;
 
-    // Calculate radar vertices for each bead with consistent coordinate system
-    const beadRadarVertices = beads.map((bead, beadIndex) => {
+    // Calculate both baseline and actual radar vertices for each bead
+    const beadBaselineVertices = beads.map((bead, beadIndex) => {
         const position = [
-            bead.position[0] * 1,
-            bead.position[1] * 1,
-            bead.position[2] * 1,
+            bead.position[0] * scale,
+            bead.position[1] * scale,
+            bead.position[2] * scale,
         ];
 
         // Calculate local coordinate system for this bead
@@ -56,16 +57,15 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
         
         // Calculate tangent direction from neighboring beads
         if (beadIndex > 0 && beadIndex < beads.length - 1) {
-            // Use direction from previous to next bead
             const prevPos = [
-                beads[beadIndex - 1].position[0] * 1,
-                beads[beadIndex - 1].position[1] * 1,
-                beads[beadIndex - 1].position[2] * 1,
+                beads[beadIndex - 1].position[0] * scale,
+                beads[beadIndex - 1].position[1] * scale,
+                beads[beadIndex - 1].position[2] * scale,
             ];
             const nextPos = [
-                beads[beadIndex + 1].position[0] * 1,
-                beads[beadIndex + 1].position[1] * 1,
-                beads[beadIndex + 1].position[2] * 1,
+                beads[beadIndex + 1].position[0] * scale,
+                beads[beadIndex + 1].position[1] * scale,
+                beads[beadIndex + 1].position[2] * scale,
             ];
             
             tangent = new THREE.Vector3(
@@ -74,11 +74,10 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
                 nextPos[2] - prevPos[2]
             ).normalize();
         } else if (beadIndex === 0 && beads.length > 1) {
-            // First bead: use direction to next bead
             const nextPos = [
-                beads[1].position[0] * 1,
-                beads[1].position[1] * 1,
-                beads[1].position[2] * 1,
+                beads[1].position[0] * scale,
+                beads[1].position[1] * scale,
+                beads[1].position[2] * scale,
             ];
             
             tangent = new THREE.Vector3(
@@ -87,11 +86,10 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
                 nextPos[2] - position[2]
             ).normalize();
         } else if (beadIndex === beads.length - 1 && beads.length > 1) {
-            // Last bead: use direction from previous bead
             const prevPos = [
-                beads[beadIndex - 1].position[0] * 1,
-                beads[beadIndex - 1].position[1] * 1,
-                beads[beadIndex - 1].position[2] * 1,
+                beads[beadIndex - 1].position[0] * scale,
+                beads[beadIndex - 1].position[1] * scale,
+                beads[beadIndex - 1].position[2] * scale,
             ];
             
             tangent = new THREE.Vector3(
@@ -102,164 +100,180 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
         }
 
         // Use a global reference direction to ensure consistency
-        const globalUp = new THREE.Vector3(0, 0, 1); // Global reference direction
+        const globalUp = new THREE.Vector3(0, 0, 1);
         let right = new THREE.Vector3();
         let up = new THREE.Vector3();
         
-        // Create right vector perpendicular to both tangent and global up
         right.crossVectors(tangent, globalUp);
         
-        // If tangent is parallel to globalUp, use alternative reference
         if (right.length() < 0.001) {
             const altUp = new THREE.Vector3(1, 0, 0);
             right.crossVectors(tangent, altUp);
         }
         
         right.normalize();
-        
-        // Calculate up vector to complete the orthogonal basis
         up.crossVectors(right, tangent).normalize();
 
-        const vertices: THREE.Vector3[] = [];
+        // Calculate baseline vertices (tangent to sphere - baseline radar plot)
+        const baselineVertices: THREE.Vector3[] = [];
+        // Calculate actual signal vertices  
+        const actualVertices: THREE.Vector3[] = [];
+        
+        const baselineRadius = beadRadius * 1.05; // Baseline radius (tangent to sphere)
+        
         for (let i = 0; i < numTracks; i++) {
             const angle = (i / numTracks) * Math.PI * 2;
             const trackValue = bead.trackValues[i];
             
-            const minRadius = beadRadius * 1.05;
-            const radius = minRadius + trackValue * maxRadarRadius;
-            
-            // Calculate local 2D coordinates
-            const localX = Math.cos(angle) * radius;
-            const localY = Math.sin(angle) * radius;
-            
-            // Transform to world coordinates using local basis
-            const worldPos = new THREE.Vector3(
-                position[0] + right.x * localX + up.x * localY,
-                position[1] + right.y * localX + up.y * localY,
-                position[2] + right.z * localX + up.z * localY
+            // Baseline vertex (white skeleton)
+            const baselineX = Math.cos(angle) * baselineRadius;
+            const baselineY = Math.sin(angle) * baselineRadius;
+            const baselineWorldPos = new THREE.Vector3(
+                position[0] + right.x * baselineX + up.x * baselineY,
+                position[1] + right.y * baselineX + up.y * baselineY,
+                position[2] + right.z * baselineX + up.z * baselineY
             );
-
-            vertices.push(worldPos);
-        }
-        return vertices;
-    });
-
-    // Create geometry for the pipeline
-    const geometry = new THREE.BufferGeometry();
-    const vertices: number[] = [];
-    const colors: number[] = [];
-    const indices: number[] = [];
-
-    // Add all radar vertices to the geometry
-    beadRadarVertices.forEach((beadVertices) => {
-        beadVertices.forEach((vertex) => {
-            vertices.push(vertex.x, vertex.y, vertex.z);
-        });
-    });
-
-    // Add colors for all vertices
-    beadRadarVertices.forEach(() => {
-        for (let i = 0; i < numTracks; i++) {
-            const color = new THREE.Color(TRACK_COLORS[i % TRACK_COLORS.length]);
-            colors.push(color.r, color.g, color.b);
-        }
-    });
-
-    // Create faces connecting consecutive beads
-    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
-        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            const nextTrackIdx = (trackIdx + 1) % numTracks;
-
-            // Current bead vertices
-            const i0 = beadIdx * numTracks + trackIdx;
-            const i1 = beadIdx * numTracks + nextTrackIdx;
+            baselineVertices.push(baselineWorldPos);
             
-            // Next bead vertices  
-            const i2 = (beadIdx + 1) * numTracks + trackIdx;
-            const i3 = (beadIdx + 1) * numTracks + nextTrackIdx;
-
-            // Create two triangles forming a quad between beads
-            indices.push(i0, i2, i1);
-            indices.push(i1, i2, i3);
+            // Actual signal vertex
+            const actualRadius = baselineRadius + trackValue * maxRadarRadius;
+            const actualX = Math.cos(angle) * actualRadius;
+            const actualY = Math.sin(angle) * actualRadius;
+            const actualWorldPos = new THREE.Vector3(
+                position[0] + right.x * actualX + up.x * actualY,
+                position[1] + right.y * actualX + up.y * actualY,
+                position[2] + right.z * actualX + up.z * actualY
+            );
+            actualVertices.push(actualWorldPos);
         }
-    }
+        
+        return { baseline: baselineVertices, actual: actualVertices };
+    });
 
-    // Create wireframe connections between corresponding vertices of adjacent beads
-    const wireframeGeometry = new THREE.BufferGeometry();
-    const wireframeVertices: number[] = [];
-    const wireframeColors: number[] = [];
+    // Create white baseline skeleton connections between beads
+    const baselineSkeletonGeometry = new THREE.BufferGeometry();
+    const baselineVertices: number[] = [];
+    const baselineColors: number[] = [];
 
-    // Create radar plot polygon outlines for each bead
+    // Create radar polygon outlines for each bead (white baseline)
     const radarPolygonGeometry = new THREE.BufferGeometry();
     const radarPolygonVertices: number[] = [];
     const radarPolygonColors: number[] = [];
 
-    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
-        // Regular track connections between adjacent beads
-        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            // Connect corresponding vertices between adjacent beads
-            const currentVertex = beadRadarVertices[beadIdx][trackIdx];
-            const nextVertex = beadRadarVertices[beadIdx + 1][trackIdx];
+    // Create triangular fill areas between baseline and actual signal
+    const triangleFillGeometry = new THREE.BufferGeometry();
+    const triangleVertices: number[] = [];
+    const triangleColors: number[] = [];
+    const triangleIndices: number[] = [];
 
-            wireframeVertices.push(
-                currentVertex.x, currentVertex.y, currentVertex.z,
-                nextVertex.x, nextVertex.y, nextVertex.z
+    // Build baseline skeleton connections between adjacent beads
+    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+            const currentBaseline = beadBaselineVertices[beadIdx].baseline[trackIdx];
+            const nextBaseline = beadBaselineVertices[beadIdx + 1].baseline[trackIdx];
+
+            baselineVertices.push(
+                currentBaseline.x, currentBaseline.y, currentBaseline.z,
+                nextBaseline.x, nextBaseline.y, nextBaseline.z
             );
 
-            const color = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
-            wireframeColors.push(color.r, color.g, color.b);
-            wireframeColors.push(color.r, color.g, color.b);
+            // White color for baseline skeleton
+            const whiteColor = new THREE.Color("#ffffff");
+            baselineColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
+            baselineColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
         }
     }
 
-    // Create radar plot polygon outlines for each bead
+    // Build radar polygon outlines for each bead (baseline)
     for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
-        const beadVertices = beadRadarVertices[beadIdx];
+        const beadBaseline = beadBaselineVertices[beadIdx].baseline;
         
-        // Connect consecutive track vertices to form polygon outline
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
             const nextTrackIdx = (trackIdx + 1) % numTracks;
             
-            const currentVertex = beadVertices[trackIdx];
-            const nextVertex = beadVertices[nextTrackIdx];
+            const currentVertex = beadBaseline[trackIdx];
+            const nextVertex = beadBaseline[nextTrackIdx];
 
             radarPolygonVertices.push(
                 currentVertex.x, currentVertex.y, currentVertex.z,
                 nextVertex.x, nextVertex.y, nextVertex.z
             );
 
-            // Use white color for radar polygon outlines
-            const polygonColor = new THREE.Color("#ffffff");
-            radarPolygonColors.push(polygonColor.r, polygonColor.g, polygonColor.b);
-            radarPolygonColors.push(polygonColor.r, polygonColor.g, polygonColor.b);
+            const whiteColor = new THREE.Color("#ffffff");
+            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
+            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
+        }
+    }
+
+    // Build triangular fill areas between baseline and actual signal
+    let vertexIndex = 0;
+    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+            // Get vertices for the triangular area
+            const currentBaseline = beadBaselineVertices[beadIdx].baseline[trackIdx];
+            const nextBaseline = beadBaselineVertices[beadIdx + 1].baseline[trackIdx];
+            const currentActual = beadBaselineVertices[beadIdx].actual[trackIdx];
+            const nextActual = beadBaselineVertices[beadIdx + 1].actual[trackIdx];
+
+            // Add all four vertices for this track section
+            triangleVertices.push(
+                currentBaseline.x, currentBaseline.y, currentBaseline.z, // 0
+                nextBaseline.x, nextBaseline.y, nextBaseline.z,       // 1
+                currentActual.x, currentActual.y, currentActual.z,     // 2
+                nextActual.x, nextActual.y, nextActual.z              // 3
+            );
+
+            // Add track-specific color for all vertices
+            const trackColor = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
+            for (let i = 0; i < 4; i++) {
+                triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
+            }
+
+            // Create triangles to fill the area between baseline and actual signal
+            // Triangle 1: baseline_current -> baseline_next -> actual_current
+            triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
+            // Triangle 2: baseline_next -> actual_next -> actual_current  
+            triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
+
+            vertexIndex += 4;
         }
     }
 
     // Set geometry attributes
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-
-    wireframeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(wireframeVertices, 3));
-    wireframeGeometry.setAttribute('color', new THREE.Float32BufferAttribute(wireframeColors, 3));
+    baselineSkeletonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(baselineVertices, 3));
+    baselineSkeletonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(baselineColors, 3));
 
     radarPolygonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(radarPolygonVertices, 3));
     radarPolygonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(radarPolygonColors, 3));
 
+    triangleFillGeometry.setAttribute('position', new THREE.Float32BufferAttribute(triangleVertices, 3));
+    triangleFillGeometry.setAttribute('color', new THREE.Float32BufferAttribute(triangleColors, 3));
+    triangleFillGeometry.setIndex(triangleIndices);
+    triangleFillGeometry.computeVertexNormals();
+
     return (
         <group>
-            {/* Regular track connections - colored lines */}
-            <lineSegments geometry={wireframeGeometry}>
+            {/* Triangular fill areas - colored triangles between baseline and actual signal */}
+            <mesh geometry={triangleFillGeometry}>
+                <meshBasicMaterial
+                    vertexColors
+                    transparent
+                    opacity={0.8}
+                    side={THREE.DoubleSide}
+                />
+            </mesh>
+
+            {/* Baseline skeleton connections - white lines between beads */}
+            <lineSegments geometry={baselineSkeletonGeometry}>
                 <lineBasicMaterial
                     vertexColors
                     linewidth={2}
                     transparent
-                    opacity={0.7}
+                    opacity={0.9}
                 />
             </lineSegments>
 
-            {/* Radar plot polygon outlines - white lines */}
+            {/* Radar plot polygon outlines - white polygons at each bead */}
             <lineSegments geometry={radarPolygonGeometry}>
                 <lineBasicMaterial
                     vertexColors
@@ -451,7 +465,7 @@ export default function ChromosomeViewer3D({
                     maxWidth: "250px",
                 }}
             >
-                <h4 style={{ margin: "0 0 10px 0" }}>Chromosome Pipeline & Beads</h4>
+                <h4 style={{ margin: "0 0 10px 0" }}>Chromosome Beads & Signal Triangles</h4>
                 <div>
                     <strong>Region:</strong> {chrId}:{startValue}-{endValue}
                 </div>
@@ -459,7 +473,7 @@ export default function ChromosomeViewer3D({
                     <strong>Positions:</strong> {beads.length}
                 </div>
                 <div style={{ marginTop: "10px" }}>
-                    <strong>Track Surfaces:</strong>
+                    <strong>Track Colors:</strong>
                     {trackNames.map((name, i) => (
                         <div
                             key={i}
@@ -486,9 +500,9 @@ export default function ChromosomeViewer3D({
                 <div style={{ marginTop: "10px", fontSize: "10px", opacity: 0.7 }}>
                     Drag to rotate • Scroll to zoom
                     <br />
-                    Colored lines: track connections
+                    White lines: baseline skeleton
                     <br />
-                    White lines: radar plot outlines
+                    Colored triangles: signal strength areas
                 </div>
             </div>
         </div>

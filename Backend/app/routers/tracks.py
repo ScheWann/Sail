@@ -32,7 +32,7 @@ def normalize_data(data: List[float]) -> List[float]:
     normalized = (log_transformed - min_val) / (max_val - min_val)
     
     # Gamma transformation (gamma = 1.5)
-    normalized = normalized ** 100
+    normalized = normalized ** 2.5
     return normalized.tolist()
 
 def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: int = 5000):
