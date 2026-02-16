@@ -287,14 +287,30 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
 }
 
 // Component for individual bead spheres
-function BeadSphere({ position }: { position: [number, number, number] }) {
+function BeadSphere({ 
+    position, 
+    beadData, 
+    isSelected, 
+    onClick 
+}: { 
+    position: [number, number, number]; 
+    beadData: BeadData;
+    isSelected: boolean;
+    onClick: (bead: BeadData) => void;
+}) {
     const beadRadius = 0.8;
     
     return (
-        <mesh position={position}>
+        <mesh 
+            position={position} 
+            onClick={(e) => {
+                e.stopPropagation();
+                onClick(beadData);
+            }}
+        >
             <sphereGeometry args={[beadRadius, 16, 16]} />
             <meshStandardMaterial
-                color="#cccccc"
+                color={isSelected ? "#ffaa00" : "#cccccc"}
                 transparent
                 opacity={0.8}
                 metalness={0.2}
@@ -305,7 +321,15 @@ function BeadSphere({ position }: { position: [number, number, number] }) {
 }
 
 // Component to render all beads  
-function BeadsDisplay({ beads }: { beads: BeadData[] }) {
+function BeadsDisplay({ 
+    beads, 
+    selectedBead, 
+    onBeadClick 
+}: { 
+    beads: BeadData[];
+    selectedBead: BeadData | null;
+    onBeadClick: (bead: BeadData) => void;
+}) {
     const scale = 1; // Fixed scale multiplier as requested
     
     return (
@@ -318,7 +342,13 @@ function BeadsDisplay({ beads }: { beads: BeadData[] }) {
                 ];
                 
                 return (
-                    <BeadSphere key={index} position={scaledPosition} />
+                    <BeadSphere 
+                        key={index} 
+                        position={scaledPosition} 
+                        beadData={bead}
+                        isSelected={selectedBead === bead}
+                        onClick={onBeadClick}
+                    />
                 );
             })}
         </group>
@@ -328,13 +358,21 @@ function BeadsDisplay({ beads }: { beads: BeadData[] }) {
 // Main 3D scene component
 function ChromosomeScene({
     beads,
+    selectedBead,
+    onBeadClick,
 }: {
     beads: BeadData[];
+    selectedBead: BeadData | null;
+    onBeadClick: (bead: BeadData) => void;
 }) {
     return (
         <group>
             {/* Individual bead spheres */}
-            <BeadsDisplay beads={beads} />
+            <BeadsDisplay 
+                beads={beads} 
+                selectedBead={selectedBead}
+                onBeadClick={onBeadClick}
+            />
             
             {/* Connected pipeline with track surfaces */}
             <ChromosomePipeline beads={beads} />
@@ -348,6 +386,87 @@ function ChromosomeScene({
 }
 
 // Main component
+// Component for 2D Radar Plot
+function RadarPlot2D({ beadData, trackNames }: { beadData: BeadData; trackNames: string[] }) {
+    const size = 200;
+    const centerX = size / 2;
+    const centerY = size / 2;
+    const radius = 60;
+    const numTracks = trackNames.length;
+    
+    // Calculate polygon points from origin to actual signal values
+    const actualPoints = [];
+    
+    for (let i = 0; i < numTracks; i++) {
+        const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2; // Start from top
+        
+        // Actual signal point from center (origin)
+        const trackValue = beadData.trackValues[i] || 0;
+        const actualRadius = trackValue * radius; // Direct scaling from origin
+        const actualX = centerX + Math.cos(angle) * actualRadius;
+        const actualY = centerY + Math.sin(angle) * actualRadius;
+        actualPoints.push(`${actualX},${actualY}`);
+    }
+    
+    return (
+        <div style={{ marginTop: "15px" }}>
+            <svg width={size} height={size} style={{ background: "rgba(40, 40, 40, 0.8)", borderRadius: "4px" }}>
+                {/* Grid circles */}
+                <circle cx={centerX} cy={centerY} r={radius * 0.3} fill="none" stroke="#666" strokeWidth="0.5" />
+                <circle cx={centerX} cy={centerY} r={radius * 0.6} fill="none" stroke="#666" strokeWidth="0.5" />
+                <circle cx={centerX} cy={centerY} r={radius} fill="none" stroke="#666" strokeWidth="0.5" />
+                
+                {/* Axis lines */}
+                {Array.from({ length: numTracks }, (_, i) => {
+                    const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2;
+                    const x2 = centerX + Math.cos(angle) * radius;
+                    const y2 = centerY + Math.sin(angle) * radius;
+                    return (
+                        <line 
+                            key={i} 
+                            x1={centerX} 
+                            y1={centerY} 
+                            x2={x2} 
+                            y2={y2} 
+                            stroke="#666" 
+                            strokeWidth="0.5"
+                        />
+                    );
+                })}
+                
+                {/* Signal polygon from origin with gradient fill */}
+                <polygon 
+                    points={actualPoints.join(' ')} 
+                    fill="rgba(100, 150, 255, 0.3)" 
+                    stroke="#64a6ff" 
+                    strokeWidth="1.5"
+                />
+                
+                {/* Track labels */}
+                {trackNames.map((name, i) => {
+                    const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2;
+                    const labelRadius = radius + 12;
+                    const x = centerX + Math.cos(angle) * labelRadius;
+                    const y = centerY + Math.sin(angle) * labelRadius;
+                    return (
+                        <text 
+                            key={i} 
+                            x={x} 
+                            y={y} 
+                            fill={TRACK_COLORS[i % TRACK_COLORS.length]} 
+                            fontSize="8" 
+                            textAnchor="middle" 
+                            dominantBaseline="central"
+                        >
+                            {name}
+                        </text>
+                    );
+                })}
+            </svg>
+        </div>
+    );
+}
+
 export default function ChromosomeViewer3D({
     cellLine = "Calu3",
     chrId = "chr8",
@@ -360,6 +479,7 @@ export default function ChromosomeViewer3D({
     const [beads, setBeads] = useState<BeadData[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [selectedBead, setSelectedBead] = useState<BeadData | null>(null);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -410,7 +530,7 @@ export default function ChromosomeViewer3D({
             <div
                 style={{
                     width: "100%",
-                    height: "600px",
+                    height: "100vh",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -429,7 +549,7 @@ export default function ChromosomeViewer3D({
             <div
                 style={{
                     width: "100%",
-                    height: "600px",
+                    height: "100vh",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -442,12 +562,16 @@ export default function ChromosomeViewer3D({
     }
 
     return (
-        <div style={{ width: "100%", height: "600px", position: "relative" }}>
+        <div style={{ width: "100%", height: "100vh", position: "relative" }}>
             <Canvas
                 camera={{ position: [0, 0, 100], fov: 60 }}
                 style={{ background: "#000" }}
             >
-                <ChromosomeScene beads={beads} />
+                <ChromosomeScene 
+                    beads={beads} 
+                    selectedBead={selectedBead}
+                    onBeadClick={setSelectedBead}
+                />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
 
@@ -465,13 +589,6 @@ export default function ChromosomeViewer3D({
                     maxWidth: "250px",
                 }}
             >
-                <h4 style={{ margin: "0 0 10px 0" }}>Chromosome Beads & Signal Triangles</h4>
-                <div>
-                    <strong>Region:</strong> {chrId}:{startValue}-{endValue}
-                </div>
-                <div>
-                    <strong>Positions:</strong> {beads.length}
-                </div>
                 <div style={{ marginTop: "10px" }}>
                     <strong>Track Colors:</strong>
                     {trackNames.map((name, i) => (
@@ -497,13 +614,14 @@ export default function ChromosomeViewer3D({
                         </div>
                     ))}
                 </div>
-                <div style={{ marginTop: "10px", fontSize: "10px", opacity: 0.7 }}>
-                    Drag to rotate • Scroll to zoom
-                    <br />
-                    White lines: baseline skeleton
-                    <br />
-                    Colored triangles: signal strength areas
-                </div>
+                
+                {/* 2D Radar Plot for selected bead */}
+                {selectedBead && (
+                    <RadarPlot2D 
+                        beadData={selectedBead} 
+                        trackNames={trackNames}
+                    />
+                )}
             </div>
         </div>
     );
