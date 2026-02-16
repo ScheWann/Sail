@@ -35,157 +35,279 @@ const TRACK_COLORS = [
     "#54a0ff", // Light Blue
 ];
 
-// Component to create the irregular chromosome pipeline mesh
-function ChromosomePipeline({ beads, scale }: { beads: BeadData[]; scale: number }) {
-    const geometry = new THREE.BufferGeometry();
-    const vertices: number[] = [];
-    const indices: number[] = [];
-    const colors: number[] = [];
-
+// Component to create connected pipeline from all beads
+function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
     const numTracks = beads[0]?.trackValues.length || 5;
-    const baseRadius = 1.5;
-    const radiusScale = 2.5;
+    const beadRadius = 0.8;
+    const maxRadarRadius = 50;
 
-    // Interpolation factor for smoothing (add intermediate points between beads)
-    const smoothingSteps = 2; // Number of interpolated points between each pair of beads
+    if (beads.length < 2) return null;
 
-    // Function to interpolate between two beads
-    const interpolateBeads = (current: BeadData, next: BeadData, t: number) => {
-        return {
-            position: [
-                current.position[0] + (next.position[0] - current.position[0]) * t,
-                current.position[1] + (next.position[1] - current.position[1]) * t,
-                current.position[2] + (next.position[2] - current.position[2]) * t,
-            ] as [number, number, number],
-            trackValues: current.trackValues.map((val, idx) => 
-                val + (next.trackValues[idx] - val) * t
-            ),
-            sampleData: current.sampleData,
-        };
-    };
+    // Calculate radar vertices for each bead with consistent coordinate system
+    const beadRadarVertices = beads.map((bead, beadIndex) => {
+        const position = [
+            bead.position[0] * 1,
+            bead.position[1] * 1,
+            bead.position[2] * 1,
+        ];
 
-    // Generate interpolated beads for smoother curves
-    const interpolatedBeads: BeadData[] = [];
-    for (let i = 0; i < beads.length; i++) {
-        interpolatedBeads.push(beads[i]);
+        // Calculate local coordinate system for this bead
+        let tangent = new THREE.Vector3(0, 0, 1); // default direction
         
-        if (i < beads.length - 1) {
-            // Add intermediate points
-            for (let step = 1; step <= smoothingSteps; step++) {
-                const t = step / (smoothingSteps + 1);
-                const interpolated = interpolateBeads(
-                    beads[i],
-                    beads[i + 1],
-                    t
-                );
-                interpolatedBeads.push(interpolated);
-            }
-        }
-    }
-
-    // Create cross-section vertices for each bead position (irregular polygon)
-    const crossSections: THREE.Vector3[][] = interpolatedBeads.map((bead, beadIndex) => {
-        // Get tangent direction for proper orientation
-        let tangent = new THREE.Vector3(0, 0, 1);
-        if (beadIndex < interpolatedBeads.length - 1) {
-            const nextBead = interpolatedBeads[beadIndex + 1];
+        // Calculate tangent direction from neighboring beads
+        if (beadIndex > 0 && beadIndex < beads.length - 1) {
+            // Use direction from previous to next bead
+            const prevPos = [
+                beads[beadIndex - 1].position[0] * 1,
+                beads[beadIndex - 1].position[1] * 1,
+                beads[beadIndex - 1].position[2] * 1,
+            ];
+            const nextPos = [
+                beads[beadIndex + 1].position[0] * 1,
+                beads[beadIndex + 1].position[1] * 1,
+                beads[beadIndex + 1].position[2] * 1,
+            ];
+            
             tangent = new THREE.Vector3(
-                nextBead.position[0] - bead.position[0],
-                nextBead.position[1] - bead.position[1],
-                nextBead.position[2] - bead.position[2]
+                nextPos[0] - prevPos[0],
+                nextPos[1] - prevPos[1],
+                nextPos[2] - prevPos[2]
             ).normalize();
-        } else if (beadIndex > 0) {
-            const prevBead = interpolatedBeads[beadIndex - 1];
+        } else if (beadIndex === 0 && beads.length > 1) {
+            // First bead: use direction to next bead
+            const nextPos = [
+                beads[1].position[0] * 1,
+                beads[1].position[1] * 1,
+                beads[1].position[2] * 1,
+            ];
+            
             tangent = new THREE.Vector3(
-                bead.position[0] - prevBead.position[0],
-                bead.position[1] - prevBead.position[1],
-                bead.position[2] - prevBead.position[2]
+                nextPos[0] - position[0],
+                nextPos[1] - position[1],
+                nextPos[2] - position[2]
+            ).normalize();
+        } else if (beadIndex === beads.length - 1 && beads.length > 1) {
+            // Last bead: use direction from previous bead
+            const prevPos = [
+                beads[beadIndex - 1].position[0] * 1,
+                beads[beadIndex - 1].position[1] * 1,
+                beads[beadIndex - 1].position[2] * 1,
+            ];
+            
+            tangent = new THREE.Vector3(
+                position[0] - prevPos[0],
+                position[1] - prevPos[1],
+                position[2] - prevPos[2]
             ).normalize();
         }
 
-        // Create perpendicular basis
+        // Use a global reference direction to ensure consistency
+        const globalUp = new THREE.Vector3(0, 0, 1); // Global reference direction
         let right = new THREE.Vector3();
-        let up = new THREE.Vector3(0, 1, 0);
-
-        if (Math.abs(tangent.dot(up)) > 0.99) {
-            up = new THREE.Vector3(0, 0, 1);
+        let up = new THREE.Vector3();
+        
+        // Create right vector perpendicular to both tangent and global up
+        right.crossVectors(tangent, globalUp);
+        
+        // If tangent is parallel to globalUp, use alternative reference
+        if (right.length() < 0.001) {
+            const altUp = new THREE.Vector3(1, 0, 0);
+            right.crossVectors(tangent, altUp);
         }
-
-        right.crossVectors(tangent, up).normalize();
+        
+        right.normalize();
+        
+        // Calculate up vector to complete the orthogonal basis
         up.crossVectors(right, tangent).normalize();
 
-        // Create polygon vertices based on track values
-        const sectionVertices: THREE.Vector3[] = [];
+        const vertices: THREE.Vector3[] = [];
         for (let i = 0; i < numTracks; i++) {
             const angle = (i / numTracks) * Math.PI * 2;
             const trackValue = bead.trackValues[i];
-            const radius = baseRadius + trackValue * radiusScale;
-
+            
+            const minRadius = beadRadius * 1.05;
+            const radius = minRadius + trackValue * maxRadarRadius;
+            
+            // Calculate local 2D coordinates
             const localX = Math.cos(angle) * radius;
             const localY = Math.sin(angle) * radius;
-
+            
+            // Transform to world coordinates using local basis
             const worldPos = new THREE.Vector3(
-                bead.position[0] * scale + right.x * localX + up.x * localY,
-                bead.position[1] * scale + right.y * localX + up.y * localY,
-                bead.position[2] * scale + right.z * localX + up.z * localY
+                position[0] + right.x * localX + up.x * localY,
+                position[1] + right.y * localX + up.y * localY,
+                position[2] + right.z * localX + up.z * localY
             );
 
-            sectionVertices.push(worldPos);
+            vertices.push(worldPos);
         }
-
-        return sectionVertices;
+        return vertices;
     });
 
-    // Build vertices array
-    crossSections.forEach((section) => {
-        section.forEach((vertex) => {
+    // Create geometry for the pipeline
+    const geometry = new THREE.BufferGeometry();
+    const vertices: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+
+    // Add all radar vertices to the geometry
+    beadRadarVertices.forEach((beadVertices) => {
+        beadVertices.forEach((vertex) => {
             vertices.push(vertex.x, vertex.y, vertex.z);
         });
     });
 
-    // Build vertex colors based on which track vertex it corresponds to
-    crossSections.forEach(() => {
+    // Add colors for all vertices
+    beadRadarVertices.forEach(() => {
         for (let i = 0; i < numTracks; i++) {
             const color = new THREE.Color(TRACK_COLORS[i % TRACK_COLORS.length]);
             colors.push(color.r, color.g, color.b);
         }
     });
 
-    // Build faces connecting consecutive cross-sections
-    for (let i = 0; i < interpolatedBeads.length - 1; i++) {
-        for (let j = 0; j < numTracks; j++) {
-            const nextJ = (j + 1) % numTracks;
+    // Create faces connecting consecutive beads
+    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+            const nextTrackIdx = (trackIdx + 1) % numTracks;
 
-            const i0 = i * numTracks + j;
-            const i1 = i * numTracks + nextJ;
-            const i2 = (i + 1) * numTracks + j;
-            const i3 = (i + 1) * numTracks + nextJ;
+            // Current bead vertices
+            const i0 = beadIdx * numTracks + trackIdx;
+            const i1 = beadIdx * numTracks + nextTrackIdx;
+            
+            // Next bead vertices  
+            const i2 = (beadIdx + 1) * numTracks + trackIdx;
+            const i3 = (beadIdx + 1) * numTracks + nextTrackIdx;
 
-            // Two triangles per quad
+            // Create two triangles forming a quad between beads
             indices.push(i0, i2, i1);
             indices.push(i1, i2, i3);
         }
     }
 
+    // Create wireframe connections between corresponding vertices of adjacent beads
+    const wireframeGeometry = new THREE.BufferGeometry();
+    const wireframeVertices: number[] = [];
+    const wireframeColors: number[] = [];
+
+    // Create radar plot polygon outlines for each bead
+    const radarPolygonGeometry = new THREE.BufferGeometry();
+    const radarPolygonVertices: number[] = [];
+    const radarPolygonColors: number[] = [];
+
+    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+        // Regular track connections between adjacent beads
+        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+            // Connect corresponding vertices between adjacent beads
+            const currentVertex = beadRadarVertices[beadIdx][trackIdx];
+            const nextVertex = beadRadarVertices[beadIdx + 1][trackIdx];
+
+            wireframeVertices.push(
+                currentVertex.x, currentVertex.y, currentVertex.z,
+                nextVertex.x, nextVertex.y, nextVertex.z
+            );
+
+            const color = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
+            wireframeColors.push(color.r, color.g, color.b);
+            wireframeColors.push(color.r, color.g, color.b);
+        }
+    }
+
+    // Create radar plot polygon outlines for each bead
+    for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
+        const beadVertices = beadRadarVertices[beadIdx];
+        
+        // Connect consecutive track vertices to form polygon outline
+        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+            const nextTrackIdx = (trackIdx + 1) % numTracks;
+            
+            const currentVertex = beadVertices[trackIdx];
+            const nextVertex = beadVertices[nextTrackIdx];
+
+            radarPolygonVertices.push(
+                currentVertex.x, currentVertex.y, currentVertex.z,
+                nextVertex.x, nextVertex.y, nextVertex.z
+            );
+
+            // Use white color for radar polygon outlines
+            const polygonColor = new THREE.Color("#ffffff");
+            radarPolygonColors.push(polygonColor.r, polygonColor.g, polygonColor.b);
+            radarPolygonColors.push(polygonColor.r, polygonColor.g, polygonColor.b);
+        }
+    }
+
     // Set geometry attributes
-    const positionAttribute = new THREE.Float32BufferAttribute(vertices, 3);
-    const colorAttribute = new THREE.Float32BufferAttribute(colors, 3);
-    geometry.setAttribute('position', positionAttribute);
-    geometry.setAttribute('color', colorAttribute);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
 
+    wireframeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(wireframeVertices, 3));
+    wireframeGeometry.setAttribute('color', new THREE.Float32BufferAttribute(wireframeColors, 3));
+
+    radarPolygonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(radarPolygonVertices, 3));
+    radarPolygonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(radarPolygonColors, 3));
+
     return (
-        <mesh geometry={geometry}>
+        <group>
+            {/* Regular track connections - colored lines */}
+            <lineSegments geometry={wireframeGeometry}>
+                <lineBasicMaterial
+                    vertexColors
+                    linewidth={2}
+                    transparent
+                    opacity={0.7}
+                />
+            </lineSegments>
+
+            {/* Radar plot polygon outlines - white lines */}
+            <lineSegments geometry={radarPolygonGeometry}>
+                <lineBasicMaterial
+                    vertexColors
+                    linewidth={3}
+                    transparent
+                    opacity={0.9}
+                />
+            </lineSegments>
+        </group>
+    );
+}
+
+// Component for individual bead spheres
+function BeadSphere({ position }: { position: [number, number, number] }) {
+    const beadRadius = 0.8;
+    
+    return (
+        <mesh position={position}>
+            <sphereGeometry args={[beadRadius, 16, 16]} />
             <meshStandardMaterial
-                vertexColors
-                side={THREE.DoubleSide}
+                color="#cccccc"
                 transparent
-                opacity={0.85}
-                metalness={0.3}
-                roughness={0.4}
+                opacity={0.8}
+                metalness={0.2}
+                roughness={0.6}
             />
         </mesh>
+    );
+}
+
+// Component to render all beads  
+function BeadsDisplay({ beads }: { beads: BeadData[] }) {
+    const scale = 1; // Fixed scale multiplier as requested
+    
+    return (
+        <group>
+            {beads.map((bead, index) => {
+                const scaledPosition: [number, number, number] = [
+                    bead.position[0] * scale,
+                    bead.position[1] * scale,
+                    bead.position[2] * scale,
+                ];
+                
+                return (
+                    <BeadSphere key={index} position={scaledPosition} />
+                );
+            })}
+        </group>
     );
 }
 
@@ -195,15 +317,13 @@ function ChromosomeScene({
 }: {
     beads: BeadData[];
 }) {
-    // Calculate scale based on positions
-    const positions = beads.map((b) => b.position);
-    const maxCoord = Math.max(...positions.flatMap((p) => p.map(Math.abs)));
-    const scale = maxCoord > 0 ? 50 / maxCoord : 1;
-
     return (
         <group>
-            {/* Continuous irregular chromosome pipeline */}
-            <ChromosomePipeline beads={beads} scale={scale} />
+            {/* Individual bead spheres */}
+            <BeadsDisplay beads={beads} />
+            
+            {/* Connected pipeline with track surfaces */}
+            <ChromosomePipeline beads={beads} />
 
             {/* Ambient lighting */}
             <ambientLight intensity={0.6} />
@@ -331,7 +451,7 @@ export default function ChromosomeViewer3D({
                     maxWidth: "250px",
                 }}
             >
-                <h4 style={{ margin: "0 0 10px 0" }}>Chromosome 3D Structure</h4>
+                <h4 style={{ margin: "0 0 10px 0" }}>Chromosome Pipeline & Beads</h4>
                 <div>
                     <strong>Region:</strong> {chrId}:{startValue}-{endValue}
                 </div>
@@ -339,7 +459,7 @@ export default function ChromosomeViewer3D({
                     <strong>Positions:</strong> {beads.length}
                 </div>
                 <div style={{ marginTop: "10px" }}>
-                    <strong>Track Vertices:</strong>
+                    <strong>Track Surfaces:</strong>
                     {trackNames.map((name, i) => (
                         <div
                             key={i}
@@ -366,7 +486,9 @@ export default function ChromosomeViewer3D({
                 <div style={{ marginTop: "10px", fontSize: "10px", opacity: 0.7 }}>
                     Drag to rotate • Scroll to zoom
                     <br />
-                    Irregular tube shape per track signals
+                    Colored lines: track connections
+                    <br />
+                    White lines: radar plot outlines
                 </div>
             </div>
         </div>
@@ -381,12 +503,17 @@ function matchBeadsToTracks(
 ): BeadData[] {
     const { bin_size, start_value } = tracksResponse;
 
-    return sampleData.map((sample) => {
-        // Calculate which bin this sample falls into
-        const samplePosition = sample.start_value;
-        const binIndex = Math.floor((samplePosition - start_value) / bin_size);
+    // Debug logging
+    console.log("Track response:", tracksResponse);
+    console.log("Sample data length:", sampleData.length);
+    console.log("Bin size:", bin_size, "Start value:", start_value);
 
-        // Extract track values for this bin
+    return sampleData.map((sample, sampleIndex) => {
+        // Use the sample index directly to map to track data
+        // since samples should be ordered by genomic position
+        const binIndex = sampleIndex;
+
+        // Extract track values for this sample/bin
         const trackValues = trackNames.map((trackName) => {
             const trackData = tracksResponse.tracks[trackName];
             if (trackData && trackData.data && binIndex < trackData.data.length) {
@@ -394,6 +521,16 @@ function matchBeadsToTracks(
             }
             return 0;
         });
+
+        // Debug logging for first few samples
+        if (sampleIndex < 3) {
+            console.log(`Sample ${sampleIndex}:`, {
+                position: [sample.x, sample.y, sample.z],
+                genomicPos: sample.start_value,
+                binIndex,
+                trackValues,
+            });
+        }
 
         return {
             position: [sample.x, sample.y, sample.z],
