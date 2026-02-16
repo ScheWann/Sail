@@ -298,7 +298,7 @@ function BeadSphere({
     isSelected: boolean;
     onClick: (bead: BeadData) => void;
 }) {
-    const beadRadius = 0.8;
+    const beadRadius = 3.5;
     
     return (
         <mesh 
@@ -310,11 +310,12 @@ function BeadSphere({
         >
             <sphereGeometry args={[beadRadius, 16, 16]} />
             <meshStandardMaterial
-                color={isSelected ? "#ffaa00" : "#cccccc"}
+                color={isSelected ? "#ffaa00" : "#FFFFFF"}
                 transparent
-                opacity={0.8}
-                metalness={0.2}
-                roughness={0.6}
+                opacity={0.9}
+                metalness={0.3}
+                roughness={0.1}
+                emissiveIntensity={0.3}
             />
         </mesh>
     );
@@ -377,10 +378,13 @@ function ChromosomeScene({
             {/* Connected pipeline with track surfaces */}
             <ChromosomePipeline beads={beads} />
 
-            {/* Ambient lighting */}
-            <ambientLight intensity={0.6} />
-            <directionalLight position={[10, 10, 5]} intensity={1} />
-            <pointLight position={[-10, -10, -5]} intensity={0.5} />
+            {/* Enhanced lighting for brighter beads */}
+            <ambientLight intensity={1} />
+            <directionalLight position={[10, 10, 5]} intensity={1.5} />
+            <directionalLight position={[-10, -10, 5]} intensity={1.2} />
+            <pointLight position={[10, -10, 10]} intensity={0.8} />
+            <pointLight position={[-10, 10, 10]} intensity={0.8} />
+            <pointLight position={[0, 0, 15]} intensity={1.0} />
         </group>
     );
 }
