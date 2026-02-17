@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch, Button, Popover, Checkbox, message } from "antd";
-import { UnorderedListOutlined } from "@ant-design/icons";
+import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag } from "antd";
+import { UnorderedListOutlined, SearchOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -811,6 +811,36 @@ export default function ChromosomeViewer3D({
     const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
     const [kValuesPopoverOpen, setKValuesPopoverOpen] = useState(false);
 
+    // Track table states
+    const [trackTableModalVisible, setTrackTableModalVisible] = useState(false);
+    const [trackDataSource, setTrackDataSource] = useState<any[]>([]);
+    const [selectedTrackData, setSelectedTrackData] = useState<any[]>([]);
+    const [trackKey, setTrackKey] = useState<string | null>(null);
+    const [searchText, setSearchText] = useState('');
+    const [searchedColumn, setSearchedColumn] = useState('');
+    const [tableKey, setTableKey] = useState(0);
+    const searchInput = useRef<any>(null);
+    const [addedTracks, setAddedTracks] = useState<any[]>([]);
+
+    // Initialize addedTracks with trackNames from props
+    useEffect(() => {
+        const initialTracks = trackNames.map((name, index) => ({
+            name: name,
+            type: 'initial',
+            id: `initial-${index}`,
+            Biosample: cellLine,
+            Target: name,
+            Accession: `initial-${name}`,
+            color: TRACK_COLORS[index % TRACK_COLORS.length]
+        }));
+        
+        // Only update initial tracks, preserve ENCODE tracks
+        setAddedTracks(prevTracks => {
+            const encodeTracks = prevTracks.filter(t => t.type === 'encode');
+            return [...initialTracks, ...encodeTracks];
+        });
+    }, [trackNames, cellLine]);
+
     // Reset analysis results when key parameters change
     useEffect(() => {
         setShowAnalysisResult(false);
@@ -1067,6 +1097,319 @@ export default function ChromosomeViewer3D({
         }
     };
 
+    // Track table functions
+    const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {
+        confirm();
+        setSearchText(selectedKeys[0]);
+        setSearchedColumn(dataIndex);
+    };
+
+    const handleReset = (clearFilters: any) => {
+        clearFilters();
+        setSearchText('');
+        setSearchedColumn('');
+        setTableKey(prev => prev + 1);
+    };
+
+    const getColumnSearchProps = (dataIndex: string) => ({
+        filterDropdown: ({ setSelectedKeys, selectedKeys, confirm, clearFilters, close }: any) => (
+            <div
+                style={{
+                    padding: 8,
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+            >
+                <Input
+                    ref={searchInput}
+                    placeholder={`Search ${dataIndex}`}
+                    value={selectedKeys[0]}
+                    onChange={(e) => setSelectedKeys(e.target.value ? [e.target.value] : [])}
+                    onPressEnter={() => handleSearch(selectedKeys, confirm, dataIndex)}
+                    style={{
+                        marginBottom: 8,
+                        display: 'block',
+                    }}
+                />
+                <Space>
+                    <Button
+                        type="primary"
+                        variant="outlined"
+                        onClick={() => handleSearch(selectedKeys, confirm, dataIndex)}
+                        icon={<SearchOutlined />}
+                        size="small"
+                        style={{
+                            width: 90,
+                        }}
+                    >
+                        Search
+                    </Button>
+                    <Button
+                        onClick={() => clearFilters && handleReset(clearFilters)}
+                        size="small"
+                        style={{
+                            width: 90,
+                        }}
+                    >
+                        Reset
+                    </Button>
+                    <Button
+                        type="link"
+                        size="small"
+                        onClick={() => {
+                            close();
+                        }}
+                    >
+                        close
+                    </Button>
+                </Space>
+            </div>
+        ),
+        filterIcon: (filtered: boolean) => (
+            <SearchOutlined
+                style={{
+                    margin: 0,
+                    color: filtered ? '#1677ff' : undefined,
+                }}
+            />
+        ),
+        onFilter: (value: any, record: any) =>
+            record[dataIndex].toString().toLowerCase().includes(value.toLowerCase()),
+        filterDropdownProps: {
+            onOpenChange(open: boolean) {
+                if (open) {
+                    setTimeout(() => searchInput.current?.select(), 100);
+                }
+            },
+        },
+        render: (text: string) =>
+            searchedColumn === dataIndex ? (
+                <span style={{ backgroundColor: '#ffc069', padding: 0 }}>
+                    {text}
+                </span>
+            ) : (
+                text
+            ),
+    });
+
+    const trackTableColumns = [
+        {
+            title: "Biosample",
+            dataIndex: "Biosample",
+            key: "Biosample",
+            width: 150,
+            sorter: (a: any, b: any) => a.Biosample.localeCompare(b.Biosample),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Biosample'),
+        },
+        {
+            title: "AssayType",
+            dataIndex: "AssayType",
+            key: "AssayType",
+            width: 150,
+            sorter: (a: any, b: any) => a.AssayType.localeCompare(b.AssayType),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('AssayType'),
+        },
+        {
+            title: "Target",
+            dataIndex: "Target",
+            key: "Target",
+            width: 150,
+            sorter: (a: any, b: any) => a.Target.localeCompare(b.Target),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Target'),
+        },
+        {
+            title: "BioRep",
+            dataIndex: "BioRep",
+            key: "BioRep",
+            width: 150,
+            sorter: (a: any, b: any) => a.BioRep.localeCompare(b.BioRep),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('BioRep'),
+        },
+        {
+            title: "TechRep",
+            dataIndex: "TechRep",
+            key: "TechRep",
+            width: 150,
+            sorter: (a: any, b: any) => a.TechRep.localeCompare(b.TechRep),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('TechRep'),
+        },
+        {
+            title: "OutputType",
+            dataIndex: "OutputType",
+            key: "OutputType",
+            width: 150,
+            sorter: (a: any, b: any) => a.OutputType.localeCompare(b.OutputType),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('OutputType'),
+        },
+        {
+            title: "Format",
+            dataIndex: "Format",
+            key: "Format",
+            width: 150,
+            sorter: (a: any, b: any) => a.Format.localeCompare(b.Format),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Format'),
+        },
+        {
+            title: "Lab",
+            dataIndex: "Lab",
+            key: "Lab",
+            width: 150,
+            sorter: (a: any, b: any) => a.Lab.localeCompare(b.Lab),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Lab'),
+        },
+        {
+            title: "Accession",
+            dataIndex: "Accession",
+            key: "Accession",
+            width: 150,
+            sorter: (a: any, b: any) => a.Accession.localeCompare(b.Accession),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Accession'),
+        },
+        {
+            title: "Experiment",
+            dataIndex: "Experiment",
+            key: "Experiment",
+            width: 150,
+            sorter: (a: any, b: any) => a.Experiment.localeCompare(b.Experiment),
+            sortDirections: ["ascend" as const, "descend" as const],
+            ...getColumnSearchProps('Experiment'),
+        },
+    ];
+
+    const trackTableProcessing = (_key: string, data: string) => {
+        const rows = data.split('\n').filter(row => row.trim() !== '');
+        const headers = rows[0].split('\t');
+        const targetColumns = [
+            'Biosample', 'AssayType', 'Target', 'BioRep', 'TechRep', 'OutputType', 'Format', 'Lab', 'Accession', 'Experiment', 'HREF'
+        ];
+
+        return rows.slice(1).map((row, index) => {
+            const columns = row.split('\t');
+
+            const dataObj: any = targetColumns.reduce((acc: any, col, _i) => {
+                const colIndex = headers.indexOf(col);
+                if (colIndex !== -1) {
+                    acc[col] = columns[colIndex];
+                }
+                return acc;
+            }, {});
+
+            return {
+                key: index + 1,
+                ...dataObj
+            };
+        }).filter(obj => Object.keys(obj).length > 1);
+    };
+
+    const rowSelection = {
+        onChange: (_selectedRowKeys: any[], selectedRows: any[]) => {
+            setSelectedTrackData(selectedRows);
+        },
+        fixed: 'left' as const,
+    };
+
+    const trackItems = [
+        {
+            key: '1',
+            label: 'ENCODE Signals - ChIP'
+        },
+        {
+            key: '2',
+            label: 'ENCODE Signals - Other'
+        }
+    ];
+
+    const onClickTrackItem = ({ key }: { key: string }) => {
+        setTrackKey(key);
+        setTrackDataSource([]);
+        setTrackTableModalVisible(true); // Open modal immediately
+
+        // ENCODE Signals - ChIP
+        if (key === '1') {
+            fetch('https://s3.amazonaws.com/igv.org.app/encode/GRCh38.signals.chip.txt')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Network response was not ok');
+                    }
+                    return response.text();
+                })
+                .then(data => {
+                    setTrackDataSource(trackTableProcessing(key, data));
+                })
+                .catch(error => {
+                    console.error('Error fetching data:', error);
+                    message.error('Failed to fetch track data');
+                    setTrackTableModalVisible(false); // Close modal on error
+                });
+        }
+
+        // ENCODE Signals - Other
+        if (key === '2') {
+            fetch('https://s3.amazonaws.com/igv.org.app/encode/GRCh38.signals.other.txt')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Network response was not ok');
+                    }
+                    return response.text();
+                })
+                .then(data => {
+                    setTrackDataSource(trackTableProcessing(key, data));
+                })
+                .catch(error => {
+                    console.error('Error fetching data:', error);
+                    message.error('Failed to fetch track data');
+                    setTrackTableModalVisible(false); // Close modal on error
+                });
+        }
+    };
+
+    const closeTrackTableModal = () => {
+        setTrackTableModalVisible(false);
+        setSearchedColumn('');
+        setSearchText('');
+        setTableKey(prev => prev + 1);
+    };
+
+    const confirmTrackSelection = () => {
+        if (selectedTrackData.length > 0) {
+            // Add new tracks, avoiding duplicates by checking Accession
+            const existingAccessions = new Set(addedTracks.map(t => t.Accession));
+            const newTracks = selectedTrackData.filter(t => !existingAccessions.has(t.Accession)).map(t => ({
+                ...t,
+                type: 'encode',
+                id: t.Accession
+            }));
+            
+            if (newTracks.length > 0) {
+                setAddedTracks([...addedTracks, ...newTracks]);
+                message.success(`${newTracks.length} track(s) added`);
+            } else {
+                message.info('All selected tracks are already added');
+            }
+            console.log('Selected tracks:', selectedTrackData);
+            // TODO: Handle track selection (e.g., add to visualization)
+        }
+        closeTrackTableModal();
+    };
+
+    const removeTrack = (trackId: string) => {
+        const trackToRemove = addedTracks.find(t => t.id === trackId);
+        if (trackToRemove && trackToRemove.type === 'initial') {
+            message.warning('Cannot remove initial tracks');
+            return;
+        }
+        setAddedTracks(addedTracks.filter(t => t.id !== trackId));
+        message.info('Track removed');
+    };
+
     if (loading) {
         return (
             <div
@@ -1141,6 +1484,73 @@ export default function ChromosomeViewer3D({
                     minWidth: "225px",
                 }}
             >
+                {/* Tracks Button */}
+                <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
+                    <Dropdown
+                        menu={{
+                            items: trackItems,
+                            onClick: onClickTrackItem,
+                        }}
+                        placement="bottomLeft"
+                    >
+                        <Button size='small' style={{ width: "100%" }}>
+                            ENCODE Tracks
+                        </Button>
+                    </Dropdown>
+                    
+                    {/* Display all tracks (initial + added) as tags */}
+                    {addedTracks.length > 0 && (
+                        <div style={{ 
+                            marginTop: "8px", 
+                            maxHeight: "150px", 
+                            overflowY: "auto",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "4px"
+                        }}>
+                            {addedTracks.map((track) => {
+                                // Helper function to convert hex to rgba
+                                const hexToRgba = (hex: string, alpha: number) => {
+                                    const r = parseInt(hex.slice(1, 3), 16);
+                                    const g = parseInt(hex.slice(3, 5), 16);
+                                    const b = parseInt(hex.slice(5, 7), 16);
+                                    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+                                };
+                                
+                                const baseColor = track.type === 'initial' ? track.color : '#52c41a';
+                                const bgColor = hexToRgba(baseColor, 0.7);
+                                const borderColor = baseColor;
+                                
+                                return (
+                                    <Tag
+                                        key={track.id}
+                                        closable={track.type !== 'initial'}
+                                        onClose={() => removeTrack(track.id)}
+                                        style={{ 
+                                            fontSize: "10px",
+                                            margin: 0,
+                                            backgroundColor: bgColor,
+                                            color: '#fff',
+                                            borderColor: borderColor,
+                                            borderWidth: '1px',
+                                            borderStyle: 'solid'
+                                        }}
+                                        title={track.type === 'initial' 
+                                            ? `Initial: ${track.name}` 
+                                            : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
+                                        }
+                                    >
+                                        {track.type === 'initial' 
+                                            ? track.name 
+                                            : `${track.Biosample?.substring(0, 8)}... - ${track.Target || track.AssayType}`
+                                        }
+                                    </Tag>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
                 <span style={{ fontSize: "12px" }}>Gene:</span>
                 <Select
@@ -1362,6 +1772,52 @@ export default function ChromosomeViewer3D({
                     />
                 )}
             </div>
+
+            {/* Track Table Modal */}
+            <Modal
+                title="Select ENCODE Tracks"
+                width="80vw"
+                open={trackTableModalVisible}
+                onCancel={closeTrackTableModal}
+                footer={[
+                    <Button key="back" onClick={closeTrackTableModal}>
+                        Cancel
+                    </Button>,
+                    <Button 
+                        key="submit" 
+                        type="primary" 
+                        onClick={confirmTrackSelection}
+                        disabled={selectedTrackData.length === 0}
+                    >
+                        OK ({selectedTrackData.length} selected)
+                    </Button>
+                ]}
+            >
+                {trackDataSource.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '40px' }}>
+                        <Spin size="large" />
+                        <div style={{ marginTop: '20px', color: '#666' }}>Loading track data...</div>
+                    </div>
+                ) : (
+                    <Table
+                        key={tableKey}
+                        bordered
+                        dataSource={trackDataSource}
+                        columns={trackTableColumns}
+                        rowSelection={rowSelection}
+                        pagination={{
+                            pageSize: 10,
+                            showSizeChanger: true,
+                            showTotal: (total) => `Total ${total} tracks`,
+                        }}
+                        scroll={{
+                            x: "max-content",
+                            y: "60vh",
+                        }}
+                        size="small"
+                    />
+                )}
+            </Modal>
         </div>
     );
 }
