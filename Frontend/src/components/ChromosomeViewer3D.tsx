@@ -240,8 +240,10 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
         }
     }
 
-    // Build triangular fill areas between baseline and actual signal
+    // Build triangular fill areas between baseline and actual signal with smooth interpolation
     let vertexIndex = 0;
+    const subdivisionsPerSegment = 8; // Number of interpolation points between each pair of beads
+    
     for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
             // Get vertices for the triangular area
@@ -250,27 +252,82 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
             const currentActual = beadBaselineVertices[beadIdx].actual[trackIdx];
             const nextActual = beadBaselineVertices[beadIdx + 1].actual[trackIdx];
 
-            // Add all four vertices for this track section
-            triangleVertices.push(
-                currentBaseline.x, currentBaseline.y, currentBaseline.z, // 0
-                nextBaseline.x, nextBaseline.y, nextBaseline.z,       // 1
-                currentActual.x, currentActual.y, currentActual.z,     // 2
-                nextActual.x, nextActual.y, nextActual.z              // 3
-            );
-
-            // Add track-specific color for all vertices
-            const trackColor = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
-            for (let i = 0; i < 4; i++) {
-                triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
+            // Create smooth curve points for baseline and actual signal
+            // Use Catmull-Rom spline for smooth interpolation
+            let prevBaseline = currentBaseline;
+            let prevActual = currentActual;
+            
+            if (beadIdx > 0) {
+                prevBaseline = beadBaselineVertices[beadIdx - 1].baseline[trackIdx];
+                prevActual = beadBaselineVertices[beadIdx - 1].actual[trackIdx];
             }
-
-            // Create triangles to fill the area between baseline and actual signal
-            // Triangle 1: baseline_current -> baseline_next -> actual_current
-            triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
-            // Triangle 2: baseline_next -> actual_next -> actual_current  
-            triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
-
-            vertexIndex += 4;
+            
+            let nextNextBaseline = nextBaseline;
+            let nextNextActual = nextActual;
+            
+            if (beadIdx < beads.length - 2) {
+                nextNextBaseline = beadBaselineVertices[beadIdx + 2].baseline[trackIdx];
+                nextNextActual = beadBaselineVertices[beadIdx + 2].actual[trackIdx];
+            }
+            
+            // Create Catmull-Rom curves
+            const baselineCurve = new THREE.CatmullRomCurve3(
+                [prevBaseline, currentBaseline, nextBaseline, nextNextBaseline],
+                false,
+                'catmullrom',
+                0.3
+            );
+            
+            const actualCurve = new THREE.CatmullRomCurve3(
+                [prevActual, currentActual, nextActual, nextNextActual],
+                false,
+                'catmullrom',
+                0.3
+            );
+            
+            // Sample points along the curves (only the segment between current and next bead)
+            const startT = beadIdx > 0 ? 0.33 : 0;
+            const endT = beadIdx < beads.length - 2 ? 0.67 : 1.0;
+            
+            const totalPoints = subdivisionsPerSegment * 3;
+            const baselinePoints = baselineCurve.getPoints(totalPoints);
+            const actualPoints = actualCurve.getPoints(totalPoints);
+            
+            const startIdx = Math.floor(startT * baselinePoints.length);
+            const endIdx = Math.floor(endT * baselinePoints.length);
+            
+            const segmentBaselinePoints = baselinePoints.slice(startIdx, endIdx);
+            const segmentActualPoints = actualPoints.slice(startIdx, endIdx);
+            
+            // Add track-specific color
+            const trackColor = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
+            
+            // Create triangles between interpolated points
+            for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
+                const bl1 = segmentBaselinePoints[i];
+                const bl2 = segmentBaselinePoints[i + 1];
+                const ac1 = segmentActualPoints[i];
+                const ac2 = segmentActualPoints[i + 1];
+                
+                // Add vertices for this segment
+                triangleVertices.push(
+                    bl1.x, bl1.y, bl1.z,
+                    bl2.x, bl2.y, bl2.z,
+                    ac1.x, ac1.y, ac1.z,
+                    ac2.x, ac2.y, ac2.z
+                );
+                
+                // Add colors for all vertices
+                for (let j = 0; j < 4; j++) {
+                    triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
+                }
+                
+                // Create triangles
+                triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
+                triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
+                
+                vertexIndex += 4;
+            }
         }
     }
 
@@ -954,8 +1011,6 @@ export default function ChromosomeViewer3D({
                 regulation_threshold: 114.292
             });
 
-            console.log('API Response:', response);
-            
             setAnalysisData(response);
             setShowEnhancerAnalysis(true);
             
@@ -977,9 +1032,6 @@ export default function ChromosomeViewer3D({
                 
                 mappedEnrichmentData[beadId] = maxK; // Store the k value, not the enrichment value
             });
-            
-            console.log('Mapped enrichment data (k values):', mappedEnrichmentData);
-            console.log('Significant combinations:', response.significant_combinations);
             
             // Update analysis result rendering data
             setBeadEnrichmentData(mappedEnrichmentData);
@@ -1047,7 +1099,7 @@ export default function ChromosomeViewer3D({
     return (
         <div style={{ width: "100%", height: "100vh", position: "relative" }}>
             <Canvas
-                camera={{ position: [0, 0, 100], fov: 60 }}
+                camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                 style={{ background: "#000" }}
             >
                 <ChromosomeScene 
@@ -1132,8 +1184,8 @@ export default function ChromosomeViewer3D({
                                             style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
                                         >
                                             {enhancerBinsDensity.map((bin, idx) => (
-                                                <Checkbox key={idx} value={idx}>
-                                                    <span style={{ fontSize: "11px" }}>
+                                                <Checkbox key={idx} value={idx} style={{ alignItems: 'center' }}>
+                                                    <span style={{ fontSize: "11px", lineHeight: '1' }}>
                                                         {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
                                                     </span>
                                                 </Checkbox>
