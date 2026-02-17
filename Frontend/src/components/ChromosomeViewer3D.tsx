@@ -345,7 +345,11 @@ function BeadSphere({
     isPromoterAnalysisActive: boolean;
     onClick: (bead: BeadData) => void;
 }) {
-    const beadRadius = 3.5;
+    // Determine bead radius - enlarge enhancer beads when highlighted or showing analysis results
+    const baseBeadRadius = 3.5;
+    const beadRadius = (isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive)) 
+        ? baseBeadRadius * 3 
+        : baseBeadRadius;
     
     // Determine bead color based on selection and highlighting
     let beadColor = "#FFFFFF"; // Default white
@@ -354,7 +358,7 @@ function BeadSphere({
     } else if (isGeneHighlighted) {
         beadColor = "#ff4444"; // Red for gene highlight
     } else if (isEnhancerHighlighted) {
-        beadColor = "#9B59B6"; // Purple for enhancer highlight
+        beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     }
     
     return (
@@ -582,8 +586,8 @@ function ChromosomeScene({
                         curvePoints = [p1, offset1, p2, offset2];
                     }
                     
-                    const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.5);
-                    const tubeGeometry = new THREE.TubeGeometry(curve, curvePoints.length * 20, 0.3, 8, true);
+                    const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.2);
+                    const tubeGeometry = new THREE.TubeGeometry(curve, curvePoints.length * 64, 1, 16, true);
                     
                     // Use different colors for different combinations
                     // Use originalIdx to ensure consistent color assignment
