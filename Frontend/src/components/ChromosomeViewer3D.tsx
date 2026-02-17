@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { Select } from "antd";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
+    type Gene,
 } from "../api/client";
 
 interface ChromosomeViewerProps {
@@ -34,6 +36,34 @@ const TRACK_COLORS = [
     "#ff9ff3", // Pink
     "#54a0ff", // Light Blue
 ];
+
+// Helper function to match beads to track data
+function matchBeadsToTracks(
+    sampleData: SampleData[],
+    tracksResponse: TracksBinnedDataResponse,
+    trackNames: string[],
+): BeadData[] {
+    return sampleData.map((sample, sampleIndex) => {
+        // Use the sample index directly to map to track data
+        // since samples should be ordered by genomic position
+        const binIndex = sampleIndex;
+
+        // Extract track values for this sample/bin
+        const trackValues = trackNames.map((trackName) => {
+            const trackData = tracksResponse.tracks[trackName];
+            if (trackData && trackData.data && binIndex < trackData.data.length) {
+                return trackData.data[binIndex];
+            }
+            return 0;
+        });
+
+        return {
+            position: [sample.x, sample.y, sample.z],
+            trackValues,
+            sampleData: sample,
+        };
+    });
+}
 
 // Component to create connected pipeline from all beads
 function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
@@ -484,6 +514,9 @@ export default function ChromosomeViewer3D({
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [selectedBead, setSelectedBead] = useState<BeadData | null>(null);
+    const [genes, setGenes] = useState<Gene[]>([]);
+    const [genesLoading, setGenesLoading] = useState(false);
+    const [selectedGene, setSelectedGene] = useState<string | undefined>(undefined);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -528,6 +561,31 @@ export default function ChromosomeViewer3D({
 
         fetchData();
     }, [cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
+
+    // Fetch genes list when chromosome region changes
+    useEffect(() => {
+        const fetchGenes = async () => {
+            try {
+                setGenesLoading(true);
+                const genesResponse = await apiClient.getGenesList({
+                    chrId: chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                });
+                
+                if (genesResponse.success) {
+                    setGenes(genesResponse.genes);
+                }
+            } catch (err) {
+                console.error("Error loading genes:", err);
+                setGenes([]);
+            } finally {
+                setGenesLoading(false);
+            }
+        };
+
+        fetchGenes();
+    }, [chrId, startValue, endValue]);
 
     if (loading) {
         return (
@@ -579,11 +637,62 @@ export default function ChromosomeViewer3D({
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
 
-            {/* Legend */}
+            {/* Gene Selector */}
             <div
                 style={{
                     position: "absolute",
                     top: "10px",
+                    right: "10px",
+                    background: "rgba(0, 0, 0, 0.8)",
+                    color: "#fff",
+                    padding: "10px",
+                    borderRadius: "8px",
+                    minWidth: "200px",
+                }}
+            >
+                <div style={{ marginBottom: "8px", fontSize: "14px", fontWeight: "bold" }}>
+                    Genes in Region
+                </div>
+                <Select
+                    placeholder="Select a gene"
+                    value={selectedGene}
+                    onChange={setSelectedGene}
+                    loading={genesLoading}
+                    style={{ width: "100%", marginBottom: "8px" }}
+                    showSearch
+                    optionFilterProp="children"
+                    filterOption={(input, option) =>
+                        String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                    }
+                    notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
+                >
+                    {genes.map((gene) => (
+                        <Select.Option 
+                            key={gene.symbol} 
+                            value={gene.symbol}
+                            label={gene.symbol}
+                        >
+                            <div>
+                                <strong>{gene.symbol}</strong>
+                                <div style={{ fontSize: "12px", color: "#888" }}>
+                                    {gene.start.toLocaleString()} - {gene.end.toLocaleString()} ({gene.orientation})
+                                </div>
+                            </div>
+                        </Select.Option>
+                    ))}
+                </Select>
+                {selectedGene && (
+                    <div style={{ fontSize: "11px", color: "#bbb" }}>
+                        {genes.find(g => g.symbol === selectedGene)?.length.toLocaleString()} bp length
+                    </div>
+                )}
+            </div>
+
+            {/* Legend */}
+            <div
+                style={{
+                    position: "absolute",
+                    top: genesLoading || genes.length > 0 ? "120px" : "10px",
                     right: "10px",
                     background: "rgba(0, 0, 0, 0.8)",
                     color: "#fff",
@@ -629,49 +738,4 @@ export default function ChromosomeViewer3D({
             </div>
         </div>
     );
-}
-
-// Helper function to match beads to track data
-function matchBeadsToTracks(
-    sampleData: SampleData[],
-    tracksResponse: TracksBinnedDataResponse,
-    trackNames: string[],
-): BeadData[] {
-    const { bin_size, start_value } = tracksResponse;
-
-    // Debug logging
-    console.log("Track response:", tracksResponse);
-    console.log("Sample data length:", sampleData.length);
-    console.log("Bin size:", bin_size, "Start value:", start_value);
-
-    return sampleData.map((sample, sampleIndex) => {
-        // Use the sample index directly to map to track data
-        // since samples should be ordered by genomic position
-        const binIndex = sampleIndex;
-
-        // Extract track values for this sample/bin
-        const trackValues = trackNames.map((trackName) => {
-            const trackData = tracksResponse.tracks[trackName];
-            if (trackData && trackData.data && binIndex < trackData.data.length) {
-                return trackData.data[binIndex];
-            }
-            return 0;
-        });
-
-        // Debug logging for first few samples
-        if (sampleIndex < 3) {
-            console.log(`Sample ${sampleIndex}:`, {
-                position: [sample.x, sample.y, sample.z],
-                genomicPos: sample.start_value,
-                binIndex,
-                trackValues,
-            });
-        }
-
-        return {
-            position: [sample.x, sample.y, sample.z],
-            trackValues,
-            sampleData: sample,
-        };
-    });
 }

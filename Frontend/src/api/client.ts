@@ -87,6 +87,20 @@ class ApiClient {
     });
     return this.request<SampleDataResponse>(`/api/data/sample?${queryParams}`);
   }
+
+  // Genes endpoints  
+  async getGenesList(params: {
+    chrId: string;
+    start_value: number;
+    end_value: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+    return this.request<GenesListResponse>(`/api/data/genes?${queryParams}`);
+  }
 }
 
 // Types
@@ -127,6 +141,23 @@ export interface SampleDataResponse {
   sampleId: number;
   count: number;
   data: SampleData[];
+}
+
+export interface Gene {
+  symbol: string;
+  chromosome: string;
+  start: number;
+  end: number;
+  orientation: string;
+  length: number;
+}
+
+export interface GenesListResponse {
+  success: boolean;
+  chromosome: string;
+  region: string;
+  count: number;
+  genes: Gene[];
 }
 
 // Export singleton instance
