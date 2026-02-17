@@ -409,7 +409,7 @@ function BeadSphere({
     // Determine bead color based on selection and highlighting
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
-        beadColor = "#ffaa00"; // Orange for selected
+        beadColor = "#00d9ff"; // Bright cyan for selected
     } else if (isGeneHighlighted) {
         beadColor = "#ff4444"; // Red for gene highlight
     } else if (isEnhancerHighlighted) {
@@ -1058,6 +1058,15 @@ export default function ChromosomeViewer3D({
         }
     };
 
+    // Handle bead click with toggle functionality
+    const handleBeadClick = (bead: BeadData) => {
+        if (selectedBead === bead) {
+            setSelectedBead(null); // Deselect if clicking the same bead
+        } else {
+            setSelectedBead(bead); // Select the new bead
+        }
+    };
+
     if (loading) {
         return (
             <div
@@ -1067,7 +1076,7 @@ export default function ChromosomeViewer3D({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    background: "#000",
+                    background: "#0a1929",
                 }}
             >
                 <div style={{ color: "#fff", fontSize: "18px" }}>
@@ -1086,7 +1095,7 @@ export default function ChromosomeViewer3D({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    background: "#000",
+                    background: "#0a1929",
                 }}
             >
                 <div style={{ color: "#ff4444", fontSize: "18px" }}>Error: {error}</div>
@@ -1098,12 +1107,12 @@ export default function ChromosomeViewer3D({
         <div style={{ width: "100%", height: "100vh", position: "relative" }}>
             <Canvas
                 camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                style={{ background: "#000" }}
+                style={{ background: "#0a1929" }}
             >
                 <ChromosomeScene 
                     beads={beads} 
                     selectedBead={selectedBead}
-                    onBeadClick={setSelectedBead}
+                    onBeadClick={handleBeadClick}
                     genePositions={genePositions}
                     enhancerBeadIndices={enhancerBeadIndices}
                     showAnalysisResult={showAnalysisResult}
@@ -1124,7 +1133,8 @@ export default function ChromosomeViewer3D({
                     position: "absolute",
                     top: "10px",
                     right: "10px",
-                    background: "rgba(0, 0, 0, 0.8)",
+                    background: "rgba(30, 41, 59, 0.95)",
+                    border: "1px solid rgba(100, 116, 139, 0.5)",
                     color: "#fff",
                     padding: "10px",
                     borderRadius: "8px",
@@ -1292,7 +1302,8 @@ export default function ChromosomeViewer3D({
                     position: "absolute",
                     top: "10px",
                     left: "10px",
-                    background: "rgba(0, 0, 0, 0.8)",
+                    background: "rgba(30, 41, 59, 0.95)",
+                    border: "1px solid rgba(100, 116, 139, 0.5)",
                     color: "#fff",
                     padding: "15px",
                     borderRadius: "8px",
@@ -1306,7 +1317,7 @@ export default function ChromosomeViewer3D({
                     Default
                 </div>
                 <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                    <div style={{ width: "12px", height: "12px", backgroundColor: "#ffaa00", marginRight: "6px", borderRadius: "2px" }} />
+                    <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
                     Selected
                 </div>
                 <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
