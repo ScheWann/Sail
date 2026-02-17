@@ -185,10 +185,28 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
         return { baseline: baselineVertices, actual: actualVertices };
     });
 
-    // Create white baseline skeleton connections between beads
-    const baselineSkeletonGeometry = new THREE.BufferGeometry();
-    const baselineVertices: number[] = [];
-    const baselineColors: number[] = [];
+    // Create white baseline skeleton connections between beads using tube geometry
+    // Collect all bead center positions to create a smooth curve
+    const beadCenterPoints = beads.map(bead => new THREE.Vector3(
+        bead.position[0] * scale,
+        bead.position[1] * scale,
+        bead.position[2] * scale
+    ));
+    
+    // Create a smooth curve through all bead centers
+    const connectionCurve = new THREE.CatmullRomCurve3(beadCenterPoints, false, 'catmullrom', 0.3);
+    
+    // Create tube geometry for the connection line
+    const tubeRadius = 0.5; // Adjust this value to make the line thicker or thinner
+    const tubularSegments = beads.length * 20; // More segments for smoother curves
+    const radialSegments = 8; // Circular cross-section
+    const baselineSkeletonGeometry = new THREE.TubeGeometry(
+        connectionCurve,
+        tubularSegments,
+        tubeRadius,
+        radialSegments,
+        false
+    );
 
     // Create radar polygon outlines for each bead (white baseline)
     const radarPolygonGeometry = new THREE.BufferGeometry();
@@ -200,24 +218,6 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
     const triangleVertices: number[] = [];
     const triangleColors: number[] = [];
     const triangleIndices: number[] = [];
-
-    // Build baseline skeleton connections between adjacent beads
-    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
-        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            const currentBaseline = beadBaselineVertices[beadIdx].baseline[trackIdx];
-            const nextBaseline = beadBaselineVertices[beadIdx + 1].baseline[trackIdx];
-
-            baselineVertices.push(
-                currentBaseline.x, currentBaseline.y, currentBaseline.z,
-                nextBaseline.x, nextBaseline.y, nextBaseline.z
-            );
-
-            // White color for baseline skeleton
-            const whiteColor = new THREE.Color("#ffffff");
-            baselineColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
-            baselineColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
-        }
-    }
 
     // Build radar polygon outlines for each bead (baseline)
     for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
@@ -332,9 +332,6 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
     }
 
     // Set geometry attributes
-    baselineSkeletonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(baselineVertices, 3));
-    baselineSkeletonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(baselineColors, 3));
-
     radarPolygonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(radarPolygonVertices, 3));
     radarPolygonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(radarPolygonColors, 3));
 
@@ -355,15 +352,16 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
                 />
             </mesh>
 
-            {/* Baseline skeleton connections - white lines between beads */}
-            <lineSegments geometry={baselineSkeletonGeometry}>
-                <lineBasicMaterial
-                    vertexColors
-                    linewidth={2}
+            {/* Baseline skeleton connections - white tube between beads */}
+            <mesh geometry={baselineSkeletonGeometry}>
+                <meshStandardMaterial
+                    color="#ffffff"
                     transparent
                     opacity={0.9}
+                    metalness={0.3}
+                    roughness={0.4}
                 />
-            </lineSegments>
+            </mesh>
 
             {/* Radar plot polygon outlines - white polygons at each bead */}
             <lineSegments geometry={radarPolygonGeometry}>
