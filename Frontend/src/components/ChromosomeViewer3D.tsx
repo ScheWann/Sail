@@ -1481,7 +1481,8 @@ export default function ChromosomeViewer3D({
                     color: "#fff",
                     padding: "10px",
                     borderRadius: "8px",
-                    minWidth: "225px",
+                    width: "225px",
+                    maxWidth: "225px",
                 }}
             >
                 {/* Tracks Button */}
@@ -1502,11 +1503,12 @@ export default function ChromosomeViewer3D({
                     {addedTracks.length > 0 && (
                         <div style={{ 
                             marginTop: "8px", 
-                            maxHeight: "150px", 
+                            maxHeight: "200px", 
                             overflowY: "auto",
                             display: "flex",
                             flexWrap: "wrap",
-                            gap: "4px"
+                            gap: "6px",
+                            width: "100%"
                         }}>
                             {addedTracks.map((track) => {
                                 // Helper function to convert hex to rgba
@@ -1529,11 +1531,18 @@ export default function ChromosomeViewer3D({
                                         style={{ 
                                             fontSize: "10px",
                                             margin: 0,
+                                            padding: "0 4px",
+                                            lineHeight: "20px",
                                             backgroundColor: bgColor,
                                             color: '#fff',
                                             borderColor: borderColor,
                                             borderWidth: '1px',
-                                            borderStyle: 'solid'
+                                            borderStyle: 'solid',
+                                            maxWidth: "100%",
+                                            overflow: "hidden",
+                                            textOverflow: "ellipsis",
+                                            whiteSpace: "nowrap",
+                                            flex: "0 1 auto"
                                         }}
                                         title={track.type === 'initial' 
                                             ? `Initial: ${track.name}` 
@@ -1542,7 +1551,7 @@ export default function ChromosomeViewer3D({
                                     >
                                         {track.type === 'initial' 
                                             ? track.name 
-                                            : `${track.Biosample?.substring(0, 8)}... - ${track.Target || track.AssayType}`
+                                            : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
                                         }
                                     </Tag>
                                 );
@@ -1704,7 +1713,8 @@ export default function ChromosomeViewer3D({
                             </Popover>
                         </div>
                     </div>
-                )}            </div>
+                )}
+            </div>
 
             {/* Legend */}
             <div
