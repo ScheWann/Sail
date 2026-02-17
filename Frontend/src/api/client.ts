@@ -129,6 +129,84 @@ class ApiClient {
     
     return this.request<GenePositionResponse>(`/api/data/gene-position?${queryParams}`);
   }
+
+  // Enhancer endpoints
+  async getEnhancerRegions(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+    return this.request<EnhancerRegionsResponse>(`/api/data/enhancer-regions?${queryParams}`);
+  }
+
+  async getEnhancerBinsDensity(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    resolution?: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+    
+    if (params.resolution) {
+      queryParams.append("resolution", params.resolution.toString());
+    }
+    
+    return this.request<EnhancerBinsDensityResponse>(`/api/data/enhancer-bins-density?${queryParams}`);
+  }
+
+  async enhancerPromoterAnalysis(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    sampleId: number;
+    enhancer_indices: number[];
+    promoter_bead_indices: number[];
+    resolution?: number;
+    regulation_threshold?: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      sampleId: params.sampleId.toString(),
+    });
+
+    // Add array parameters
+    params.enhancer_indices.forEach((index) => {
+      queryParams.append("enhancer_indices", index.toString());
+    });
+
+    params.promoter_bead_indices.forEach((index) => {
+      queryParams.append("promoter_bead_indices", index.toString());
+    });
+
+    if (params.resolution) {
+      queryParams.append("resolution", params.resolution.toString());
+    }
+
+    if (params.regulation_threshold) {
+      queryParams.append("regulation_threshold", params.regulation_threshold.toString());
+    }
+
+    return this.request<EnhancerPromoterAnalysisResponse>(`/api/data/enhancer-promoter-analysis?${queryParams}`, {
+      method: 'POST',
+    });
+  }
 }
 
 // Types
@@ -208,6 +286,89 @@ export interface GenePositionResponse {
   bin_indices: number[];
   positions: GenePosition[];
   count: number;
+  message?: string; 
+}
+
+// Enhancer types
+export interface EnhancerRegion {
+  chrom: string;
+  start: number;
+  end: number;
+  state: string;
+  rgb: string;
+}
+
+export interface EnhancerRegionsResponse {
+  success: boolean;
+  cell_line: string;
+  chromosome: string;
+  region: string;
+  chromhmm_file: string;
+  enhancer_count: number;
+  enhancer_regions: EnhancerRegion[];
+}
+
+export interface EnhancerBin {
+  start: number;
+  end: number;
+  center: number;
+  length: number;
+}
+
+export interface MergedRegion {
+  start: number;
+  end: number;
+}
+
+export interface EnhancerBinsDensityResponse {
+  success: boolean;
+  cell_line: string;
+  chromosome: string;
+  region: string;
+  resolution: number;
+  enhancer_regions_count: number;
+  merged_regions: MergedRegion[];
+  bins_density: EnhancerBin[];
+  bins_count: number;
+  message?: string;
+}
+
+export interface EnhancerPair {
+  enhancer_index: number;
+  enhancer_bead_index: number;
+  promoter_bead_index: number;
+  genomic_start: number;
+  genomic_end: number;
+  distance_threshold: number;
+}
+
+export interface SignificantCombination {
+  regulation_k: number;
+  enhancer_indices: number[];
+  enhancer_bead_indices: number[];
+  enhancers: EnhancerBin[];
+  count: number;
+  percentage: number;
+}
+
+export interface CategoryAnalysis {
+  category_counter: { [key: number]: number };
+  enhancer_category_counter: { [key: number]: { [key: number]: number } };
+  average_proportions: { [key: number]: number };
+}
+
+export interface EnhancerPromoterAnalysisResponse {
+  success: boolean;
+  cell_line: string;
+  chromosome: string;
+  region: string;
+  regulation_threshold: number;
+  enhancer_count: number;
+  enrichment_data: { [key: number]: number };
+  percentage_data: { [key: number]: number };
+  enhancer_pairs: EnhancerPair[];
+  significant_combinations: SignificantCombination[];
+  category_analysis: CategoryAnalysis;
   message?: string;
 }
 

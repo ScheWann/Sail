@@ -2,12 +2,17 @@ from fastapi import APIRouter, HTTPException, Query
 from pathlib import Path
 import pandas as pd
 import numpy as np
+import scipy.sparse as sp
+import pyBigWig
+from typing import List, Dict, Any
+from collections import Counter, defaultdict
 
 router = APIRouter()
 
 # Get the base directory
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DATA_DIR = BASE_DIR / "Data" / "Example"
+TRACKS_DIR = BASE_DIR / "Data" / "Tracks"
 GENE_LIST_FILE = BASE_DIR / "Data" / "gene_list.csv"
 
 @router.get("/sample")
@@ -290,6 +295,457 @@ async def get_gene_position(
             "bin_indices": valid_bins,
             "positions": positions_list,
             "count": int(len(valid_bins))
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/enhancer-regions")
+async def get_enhancer_regions(
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)")
+):
+    """
+    Extract enhancer regions from ChromHMM BigBed data.
+    Based on the logic from enhancer_process.ipynb.
+    """
+    try:
+        # Constants from notebook (matching notebook values)
+        ENHANCER_RGB = ["255,223,0"]  # RGB color for enhancer states
+        
+        # Find ChromHMM bigBed file
+        pattern = f"{cell_line}_ChromHMM_"
+        matching_files = [
+            f for f in TRACKS_DIR.iterdir() 
+            if f.is_file() and f.name.startswith(pattern) and f.suffix == '.bigBed'
+        ]
+        
+        if not matching_files:
+            raise HTTPException(
+                status_code=404,
+                detail=f"ChromHMM file not found for {cell_line}"
+            )
+        
+        chromhmm_file = str(matching_files[0])
+        
+        # Query enhancers using pyBigWig
+        bb = pyBigWig.open(chromhmm_file)
+        
+        if chrId not in bb.chroms():
+            bb.close()
+            raise HTTPException(
+                status_code=404,
+                detail=f"Chromosome {chrId} not found in ChromHMM file"
+            )
+        
+        intervals = bb.entries(chrId, start_value, end_value)
+        results = []
+        
+        if intervals:
+            for iv in intervals:
+                if len(iv) == 3:
+                    s, e, name = iv
+                else:
+                    s, e = iv
+                    name = None
+                
+                if name:
+                    fields = name.split("\t")
+                    rgb = fields[5] if len(fields) >= 6 else None
+                    state = fields[0] if len(fields) >= 1 else None
+                    
+                    if rgb in ENHANCER_RGB:
+                        results.append({
+                            "chrom": chrId,
+                            "start": int(s),
+                            "end": int(e),
+                            "state": str(state),
+                            "rgb": str(rgb)
+                        })
+        
+        bb.close()
+        
+        return {
+            "success": True,
+            "cell_line": cell_line,
+            "chromosome": chrId,
+            "region": f"{start_value}-{end_value}",
+            "chromhmm_file": matching_files[0].name,
+            "enhancer_count": len(results),
+            "enhancer_regions": results
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/enhancer-bins-density")
+async def get_enhancer_bins_density(
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)"),
+    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)")
+):
+    """
+    Calculate enhancer bins using density method.
+    Based on the logic from enhancer_process.ipynb.
+    """
+    try:
+        # First get enhancer regions
+        enhancer_response = await get_enhancer_regions(cell_line, chrId, start_value, end_value)
+        potential_enhs = enhancer_response["enhancer_regions"]
+        
+        if not potential_enhs:
+            return {
+                "success": True,
+                "cell_line": cell_line,
+                "chromosome": chrId,
+                "region": f"{start_value}-{end_value}",
+                "resolution": resolution,
+                "merged_regions": [],
+                "bins_density": [],
+                "message": "No enhancer regions found"
+            }
+        
+        # Helper function to count enhancers overlapping with a bin
+        def enhancer_count(bin_start, bin_end, enhancers):
+            return sum(
+                1 for e in enhancers
+                if e['start'] < bin_end and e['end'] > bin_start
+            )
+        
+        # Generate 5kb grid windows and mark enhancer coverage
+        window_has_enh = []
+        for pos in range(start_value, end_value, resolution):
+            start_pos, end_pos = pos, pos + resolution
+            has_enh = any((e['start'] < end_pos and e['end'] > start_pos) for e in potential_enhs)
+            window_has_enh.append((start_pos, end_pos, has_enh))
+        
+        # Merge close windows if gap <= resolution
+        active_windows = [w for w in window_has_enh if w[2]]
+        merged = []
+        if active_windows:
+            curr_s, curr_e, _ = active_windows[0]
+            for i in range(1, len(active_windows)):
+                next_s, next_e, _ = active_windows[i]
+                if next_s - curr_e <= resolution:
+                    curr_e = next_e
+                else:
+                    merged.append((curr_s, curr_e))
+                    curr_s, curr_e = next_s, next_e
+            merged.append((curr_s, curr_e))
+        
+        # Use density method to select final bins
+        final_bins = []
+        
+        for s, e in merged:
+            bin_indices = range(
+                int((s - start_value) // resolution),
+                int((e - start_value) // resolution) + 1
+            )
+            
+            best_bin = None
+            best_score = 0
+            
+            for idx in bin_indices:
+                bin_start = start_value + idx * resolution
+                bin_end = bin_start + resolution
+                
+                if bin_end <= s or bin_start >= e:
+                    continue
+                
+                score = enhancer_count(bin_start, bin_end, potential_enhs)
+                
+                if score > best_score:
+                    best_score = score
+                    best_bin = (bin_start, bin_end)
+            
+            if best_bin is not None and best_score > 0:
+                final_bins.append(best_bin)
+        
+        # Convert bins to the format expected by frontend
+        bins_density = []
+        for start_pos, end_pos in final_bins:
+            bins_density.append({
+                "start": int(start_pos),
+                "end": int(end_pos),
+                "center": int((start_pos + end_pos) / 2),
+                "length": int(end_pos - start_pos)
+            })
+        
+        return {
+            "success": True,
+            "cell_line": cell_line,
+            "chromosome": chrId,
+            "region": f"{start_value}-{end_value}",
+            "resolution": resolution,
+            "enhancer_regions_count": len(potential_enhs),
+            "merged_regions": [{"start": int(s), "end": int(e)} for s, e in merged],
+            "bins_density": bins_density,
+            "bins_count": len(bins_density)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/enhancer-promoter-analysis")
+async def enhancer_promoter_analysis(
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)"),
+    sampleId: int = Query(..., description="Sample ID to filter the data"),
+    enhancer_indices: List[int] = Query(..., description="List of selected enhancer indices"),
+    promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
+    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
+    regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)")
+):
+    """
+    Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
+    Based on the logic from enhancer_process.ipynb.
+    """
+    try:
+        # Load distance data
+        distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+        distance_file_path = DATA_DIR / distance_filename
+        
+        if not distance_file_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Distance data file not found: {distance_filename}"
+            )
+        
+        # Load sparse matrix
+        distance_data = np.load(distance_file_path)
+        matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]), 
+                              shape=distance_data["shape"])
+        distance_df = pd.DataFrame(matrix.toarray())
+        
+        # Get enhancer bins
+        bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
+        all_bins_density = bins_response["bins_density"]
+        
+        if not all_bins_density or not enhancer_indices:
+            return {
+                "success": True,
+                "message": "No enhancer data or indices provided",
+                "enrichment_data": {},
+                "percentage_data": {},
+                "enhancer_pairs": [],
+                "significant_combinations": []
+            }
+        
+        # Filter selected enhancer bins
+        selected_enhancer_bins = [all_bins_density[i] for i in enhancer_indices if i < len(all_bins_density)]
+        
+        if not selected_enhancer_bins:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid enhancer indices provided"
+            )
+        
+        # Calculate genomic parameters
+        n_beads = int((end_value - start_value) // resolution)
+        
+        def position_to_bead_index(pos):
+            return int((pos - start_value) // resolution)
+        
+        def build_pair_index_map(n_beads):
+            col = 0
+            pair_map = {}
+            for i in range(n_beads):
+                for j in range(i + 1, n_beads):
+                    pair_map[(i, j)] = col
+                    col += 1
+            return pair_map
+        
+        pair_to_col = build_pair_index_map(n_beads)
+        
+        # Create enhancer DataFrame
+        enhancer_data = []
+        for idx, bin_data in enumerate(selected_enhancer_bins):
+            center = bin_data["center"]
+            bead_index = position_to_bead_index(center)
+            
+            # Find the target promoter bead (assume first one for now)
+            if promoter_bead_indices:
+                target_index = int(promoter_bead_indices[0])  # Use first promoter bead as target
+            else:
+                # Default to MYC position if no promoter specified
+                target_index = position_to_bead_index(127735000)
+            
+            # Calculate pair_col index
+            pair_col = pair_to_col.get((min(bead_index, target_index), max(bead_index, target_index)))
+            
+            if pair_col is not None:
+                enhancer_data.append({
+                    "idx": int(idx),
+                    "start": int(bin_data["start"]),
+                    "end": int(bin_data["end"]),
+                    "center": int(center),
+                    "bead_index": int(bead_index),
+                    "pair_col": int(pair_col)
+                })
+        
+        enhancer_df = pd.DataFrame(enhancer_data)
+        
+        if enhancer_df.empty:
+            return {
+                "success": True,
+                "message": "No valid enhancer-promoter pairs found",
+                "enrichment_data": {},
+                "percentage_data": {},
+                "enhancer_pairs": [],
+                "significant_combinations": []
+            }
+        
+        # Analysis calculations (matching notebook logic)
+        category_counter = Counter()
+        enhancer_category_counter = defaultdict(Counter)
+        
+        for sample_idx in range(distance_df.shape[0]):
+            regulated_enhancers = []
+            
+            for _, row in enhancer_df.iterrows():
+                dist = distance_df.iloc[sample_idx, row["pair_col"]]
+                if dist <= regulation_threshold:
+                    regulated_enhancers.append(row["idx"])
+            
+            k = len(regulated_enhancers)
+            
+            if k == 0:
+                continue
+                
+            category_counter[k] += 1
+            
+            for e in regulated_enhancers:
+                enhancer_category_counter[e][k] += 1
+        
+        # Calculate proportions and enrichment
+        enhancer_proportions = {}
+        for e_idx in range(len(selected_enhancer_bins)):
+            counter = enhancer_category_counter[e_idx]
+            total_e_active = sum(counter.values())
+            
+            if total_e_active > 0:
+                enhancer_proportions[e_idx] = {k: v / total_e_active for k, v in counter.items()}
+            else:
+                enhancer_proportions[e_idx] = {}
+        
+        all_k = sorted(category_counter.keys()) if category_counter else []
+        avg_proportions = {}
+        num_total_enhancers = len(selected_enhancer_bins)
+        
+        for k in all_k:
+            sum_p = sum(enhancer_proportions[e_idx].get(k, 0) for e_idx in range(num_total_enhancers))
+            avg_proportions[k] = sum_p / num_total_enhancers if num_total_enhancers > 0 else 0
+        
+        # Calculate enrichment
+        enrichment = defaultdict(dict)
+        for e_idx in range(num_total_enhancers):
+            for k in all_k:
+                p_e_k = enhancer_proportions[e_idx].get(k, 0)
+                avg_p_k = avg_proportions[k]
+                
+                if avg_p_k > 0:
+                    enrichment[e_idx][k] = p_e_k / avg_p_k
+                else:
+                    enrichment[e_idx][k] = 0.0
+        
+        # Calculate joint combinations
+        joint_combinations = defaultdict(Counter)
+        
+        for sample_idx in range(distance_df.shape[0]):
+            regulated_enhancers = []
+            
+            for _, row in enhancer_df.iterrows():
+                dist = float(distance_df.iloc[sample_idx, row["pair_col"]])
+                if dist <= regulation_threshold:
+                    regulated_enhancers.append(int(row["idx"]))
+            
+            k = len(regulated_enhancers)
+            
+            if k < 1:
+                continue
+            
+            combo = tuple(sorted(regulated_enhancers))
+            joint_combinations[k][combo] += 1
+        
+        # Prepare joint combinations result
+        joint_records = []
+        for k, combo_counter in joint_combinations.items():
+            total_k = sum(combo_counter.values())
+            
+            for combo, cnt in combo_counter.items():
+                enhancer_coords = [selected_enhancer_bins[i] for i in combo]
+                enhancer_bead_indices = [int(enhancer_df.iloc[i]["bead_index"]) for i in combo if i < len(enhancer_df)]
+                
+                joint_records.append({
+                    "regulation_k": int(k),
+                    "enhancer_indices": list(combo),
+                    "enhancer_bead_indices": enhancer_bead_indices,
+                    "enhancers": enhancer_coords,
+                    "count": int(cnt),
+                    "percentage": float(cnt / total_k * 100) if total_k > 0 else 0.0
+                })
+        
+        # Sort combinations
+        joint_records.sort(key=lambda x: (x["regulation_k"], -x["percentage"]))
+        
+        # Prepare enhancer pairs (close enhancer-promoter pairs)
+        enhancer_pairs = []
+        target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else position_to_bead_index(127735000)
+        
+        for _, row in enhancer_df.iterrows():
+            enhancer_pairs.append({
+                "enhancer_index": int(row["idx"]),
+                "enhancer_bead_index": int(row["bead_index"]),
+                "promoter_bead_index": int(target_index),
+                "genomic_start": int(row["start"]),
+                "genomic_end": int(row["end"]),
+                "distance_threshold": float(regulation_threshold)
+            })
+        
+        # Convert enrichment data to the format expected by frontend
+        enrichment_data = {}
+        percentage_data = {}
+        
+        for e_idx in range(num_total_enhancers):
+            # Get max enrichment value for this enhancer
+            max_enrichment = max(enrichment[e_idx].values()) if enrichment[e_idx] else 0
+            enrichment_data[int(e_idx)] = float(max_enrichment)
+            
+            # Get total percentage for this enhancer
+            total_percentage = sum(enhancer_proportions[e_idx].values()) if enhancer_proportions[e_idx] else 0
+            percentage_data[int(e_idx)] = float(total_percentage * 100)
+        
+        return {
+            "success": True,
+            "cell_line": cell_line,
+            "chromosome": chrId,
+            "region": f"{start_value}-{end_value}",
+            "regulation_threshold": regulation_threshold,
+            "enhancer_count": len(selected_enhancer_bins),
+            "enrichment_data": enrichment_data,
+            "percentage_data": percentage_data,
+            "enhancer_pairs": enhancer_pairs,
+            "significant_combinations": joint_records[:10],  # Top 10 combinations
+            "category_analysis": {
+                "category_counter": {str(k): v for k, v in category_counter.items()},
+                "enhancer_category_counter": {str(k): {str(kk): vv for kk, vv in v.items()} for k, v in enhancer_category_counter.items()},
+                "average_proportions": {str(k): float(v) for k, v in avg_proportions.items()}
+            }
         }
         
     except HTTPException:

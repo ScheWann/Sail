@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch } from "antd";
+import { Select, Switch, Button, Popover, Checkbox, Tooltip, message } from "antd";
+import { UnorderedListOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
     type Gene,
     type GenePositionResponse,
+    type EnhancerBin,
+    type EnhancerBinsDensityResponse,
+    type EnhancerPromoterAnalysisResponse,
 } from "../api/client";
 
 interface ChromosomeViewerProps {
@@ -323,22 +327,26 @@ function BeadSphere({
     beadData, 
     isSelected, 
     isGeneHighlighted,
+    isEnhancerHighlighted,
     onClick 
 }: { 
     position: [number, number, number]; 
     beadData: BeadData;
     isSelected: boolean;
     isGeneHighlighted: boolean;
+    isEnhancerHighlighted: boolean;
     onClick: (bead: BeadData) => void;
 }) {
     const beadRadius = 3.5;
     
-    // Determine bead color based on selection and gene highlighting
+    // Determine bead color based on selection and highlighting
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
         beadColor = "#ffaa00"; // Orange for selected
     } else if (isGeneHighlighted) {
         beadColor = "#ff4444"; // Red for gene highlight
+    } else if (isEnhancerHighlighted) {
+        beadColor = "#9B59B6"; // Purple for enhancer highlight
     }
     
     return (
@@ -367,12 +375,14 @@ function BeadsDisplay({
     beads, 
     selectedBead, 
     onBeadClick,
-    genePositions
+    genePositions,
+    enhancerBeadIndices
 }: { 
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
+    enhancerBeadIndices: number[];
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     
@@ -392,6 +402,7 @@ function BeadsDisplay({
                         beadData={bead}
                         isSelected={selectedBead === bead}
                         isGeneHighlighted={genePositions.includes(index)}
+                        isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
                         onClick={onBeadClick}
                     />
                 );
@@ -406,11 +417,13 @@ function ChromosomeScene({
     selectedBead,
     onBeadClick,
     genePositions,
+    enhancerBeadIndices,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
+    enhancerBeadIndices: number[];
 }) {
     return (
         <group>
@@ -420,6 +433,7 @@ function ChromosomeScene({
                 selectedBead={selectedBead}
                 onBeadClick={onBeadClick}
                 genePositions={genePositions}
+                enhancerBeadIndices={enhancerBeadIndices}
             />
             
             {/* Connected pipeline with track surfaces */}
@@ -537,6 +551,16 @@ export default function ChromosomeViewer3D({
     const [tssMode, setTssMode] = useState(false);
     const [genePositions, setGenePositions] = useState<number[]>([]);
     const [genePositionLoading, setGenePositionLoading] = useState(false);
+    
+    // Enhancer states
+    const [enhancerBinsDensity, setEnhancerBinsDensity] = useState<EnhancerBin[]>([]);
+    const [selectedEnhancerBins, setSelectedEnhancerBins] = useState<number[]>([]);
+    const [enhancerBinsPopoverOpen, setEnhancerBinsPopoverOpen] = useState(false);
+    const [enhancerBinsLoading, setEnhancerBinsLoading] = useState(false);
+    const [enhancerAnalysisLoading, setEnhancerAnalysisLoading] = useState(false);
+    const [enhancerBeadIndices, setEnhancerBeadIndices] = useState<number[]>([]);
+    const [showEnhancerAnalysis, setShowEnhancerAnalysis] = useState(false);
+    const [analysisData, setAnalysisData] = useState<EnhancerPromoterAnalysisResponse | null>(null);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -644,6 +668,99 @@ export default function ChromosomeViewer3D({
         fetchGenePosition();
     }, [selectedGene, tssMode, cellLine, chrId, startValue, endValue, sampleId]);
 
+    // Fetch enhancer bins density
+    useEffect(() => {
+        const fetchEnhancerBinsDensity = async () => {
+            if (!cellLine || !chrId) return;
+            
+            try {
+                setEnhancerBinsLoading(true);
+                const response = await apiClient.getEnhancerBinsDensity({
+                    cell_line: cellLine,
+                    chrId: chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                    resolution: 5000
+                });
+                
+                if (response.success && response.bins_density) {
+                    setEnhancerBinsDensity(response.bins_density);
+                } else {
+                    setEnhancerBinsDensity([]);
+                }
+            } catch (err) {
+                console.error("Error fetching enhancer bins density:", err);
+                setEnhancerBinsDensity([]);
+            } finally {
+                setEnhancerBinsLoading(false);
+            }
+        };
+
+        fetchEnhancerBinsDensity();
+    }, [cellLine, chrId, startValue, endValue]);
+
+    // Calculate enhancer bead indices
+    useEffect(() => {
+        if (!selectedEnhancerBins.length || !beads.length) {
+            setEnhancerBeadIndices([]);
+            return;
+        }
+
+        const indices: number[] = [];
+        selectedEnhancerBins.forEach(binIdx => {
+            const bin = enhancerBinsDensity[binIdx];
+            if (bin) {
+                // Find beads that overlap with this enhancer bin
+                beads.forEach((bead, beadIndex) => {
+                    const genomicStart = startValue + (beadIndex * 5000);
+                    const genomicEnd = genomicStart + 5000;
+                    
+                    if (genomicStart < bin.end && genomicEnd > bin.start) {
+                        indices.push(beadIndex);
+                    }
+                });
+            }
+        });
+        
+        setEnhancerBeadIndices(indices);
+    }, [selectedEnhancerBins, enhancerBinsDensity, beads, startValue]);
+
+    // Handle enhancer analysis
+    const handleEnhancerAnalysis = async () => {
+        if (!selectedEnhancerBins.length || !genePositions.length) {
+            message.warning('Please select enhancer bins and a gene first');
+            return;
+        }
+
+        try {
+            setEnhancerAnalysisLoading(true);
+            const response = await apiClient.enhancerPromoterAnalysis({
+                cell_line: cellLine,
+                chrId: chrId,
+                start_value: startValue,
+                end_value: endValue,
+                sampleId: sampleId,
+                enhancer_indices: selectedEnhancerBins,
+                promoter_bead_indices: genePositions,
+                resolution: 5000,
+                regulation_threshold: 114.292
+            });
+
+            if (response.success) {
+                setAnalysisData(response);
+                setShowEnhancerAnalysis(true);
+                message.success('Enhancer analysis completed');
+            } else {
+                message.error('Analysis failed: ' + (response.message || 'Unknown error'));
+            }
+        } catch (error) {
+            console.error('Error performing enhancer analysis:', error);
+            message.error('Failed to perform enhancer analysis');
+        } finally {
+            setEnhancerAnalysisLoading(false);
+        }
+    };
+
     if (loading) {
         return (
             <div
@@ -691,6 +808,7 @@ export default function ChromosomeViewer3D({
                     selectedBead={selectedBead}
                     onBeadClick={setSelectedBead}
                     genePositions={genePositions}
+                    enhancerBeadIndices={enhancerBeadIndices}
                 />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
@@ -762,24 +880,110 @@ export default function ChromosomeViewer3D({
                             </div>
                         )}
                     </>
-                )}
-            </div>
+                )}                
+                {/* Enhancer Bins Selector */}
+                {enhancerBinsDensity.length > 0 && (
+                    <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
+                        <div style={{ marginBottom: "8px", fontSize: "14px", fontWeight: "bold" }}>
+                            Enhancer Density Bins
+                        </div>
+                        <Popover
+                            title="Select Enhancer Bins"
+                            content={
+                                <div style={{ minWidth: "250px", maxHeight: "300px", overflowY: "auto" }}>
+                                    <div style={{ marginBottom: "12px", fontSize: "12px", color: "#666" }}>
+                                        Select enhancer bins for analysis:
+                                    </div>
+                                    <Checkbox.Group
+                                        value={selectedEnhancerBins}
+                                        onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
+                                        style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
+                                    >
+                                        {enhancerBinsDensity.map((bin, idx) => (
+                                            <Checkbox key={idx} value={idx}>
+                                                <span style={{ fontSize: "11px" }}>
+                                                    {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                </span>
+                                            </Checkbox>
+                                        ))}
+                                    </Checkbox.Group>
+                                    
+                                    {selectedEnhancerBins.length > 0 && selectedGene && (
+                                        <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #ddd" }}>
+                                            <Button
+                                                type="primary"
+                                                size="small"
+                                                block
+                                                loading={enhancerAnalysisLoading}
+                                                onClick={handleEnhancerAnalysis}
+                                            >
+                                                Analyze Enhancer-Promoter
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            }
+                            trigger="click"
+                            open={enhancerBinsPopoverOpen}
+                            onOpenChange={setEnhancerBinsPopoverOpen}
+                            placement="left"
+                        >
+                            <Button
+                                size="small"
+                                loading={enhancerBinsLoading}
+                                icon={<UnorderedListOutlined />}
+                                style={{ width: "100%" }}
+                            >
+                                Enhancer Bins ({enhancerBinsDensity.length})
+                            </Button>
+                        </Popover>
+                        
+                        {selectedEnhancerBins.length > 0 && (
+                            <div style={{ marginTop: "4px", fontSize: "10px", color: "#9B59B6" }}>
+                                {selectedEnhancerBins.length} bin{selectedEnhancerBins.length !== 1 ? 's' : ''} selected
+                            </div>
+                        )}
+                        
+                        {showEnhancerAnalysis && analysisData && (
+                            <div style={{ marginTop: "8px", fontSize: "10px", color: "#4ecdc4" }}>
+                                Analysis: {analysisData.enhancer_count} enhancers, {analysisData.significant_combinations.length} combinations  
+                            </div>
+                        )}
+                    </div>
+                )}            </div>
 
             {/* Legend */}
             <div
                 style={{
                     position: "absolute",
-                    top: genesLoading || genes.length > 0 ? "120px" : "10px",
-                    right: "10px",
+                    top: "10px",
+                    left: "10px",
                     background: "rgba(0, 0, 0, 0.8)",
                     color: "#fff",
                     padding: "15px",
                     borderRadius: "8px",
                     fontSize: "12px",
-                    maxWidth: "250px",
+                    maxWidth: "200px",
                 }}
             >
-                <div style={{ marginTop: "10px" }}>
+                <div style={{ marginBottom: "10px", fontWeight: "bold" }}>Bead Colors:</div>
+                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                    <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
+                    Default
+                </div>
+                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                    <div style={{ width: "12px", height: "12px", backgroundColor: "#ffaa00", marginRight: "6px", borderRadius: "2px" }} />
+                    Selected
+                </div>
+                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                    <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
+                    Gene Region
+                </div>
+                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                    <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
+                    Enhancer Bins
+                </div>
+                {/* <div style={{ marginTop: "10px" }}>
                     <strong>Track Colors:</strong>
                     {trackNames.map((name, i) => (
                         <div
@@ -803,7 +1007,7 @@ export default function ChromosomeViewer3D({
                             {name}
                         </div>
                     ))}
-                </div>
+                </div> */}
                 
                 {/* 2D Radar Plot for selected bead */}
                 {selectedBead && (

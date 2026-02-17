@@ -15,6 +15,7 @@ python-dotenv==1.2.1
 python-multipart==0.0.9
 pytz==2025.2
 PyYAML==6.0.3
+scipy==1.11.4
 six==1.17.0
 starlette==0.35.1
 typing_extensions==4.15.0
