@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Select } from "antd";
+import { Select, Switch } from "antd";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
     type Gene,
+    type GenePositionResponse,
 } from "../api/client";
 
 interface ChromosomeViewerProps {
@@ -321,14 +322,24 @@ function BeadSphere({
     position, 
     beadData, 
     isSelected, 
+    isGeneHighlighted,
     onClick 
 }: { 
     position: [number, number, number]; 
     beadData: BeadData;
     isSelected: boolean;
+    isGeneHighlighted: boolean;
     onClick: (bead: BeadData) => void;
 }) {
     const beadRadius = 3.5;
+    
+    // Determine bead color based on selection and gene highlighting
+    let beadColor = "#FFFFFF"; // Default white
+    if (isSelected) {
+        beadColor = "#ffaa00"; // Orange for selected
+    } else if (isGeneHighlighted) {
+        beadColor = "#ff4444"; // Red for gene highlight
+    }
     
     return (
         <mesh 
@@ -340,12 +351,12 @@ function BeadSphere({
         >
             <sphereGeometry args={[beadRadius, 16, 16]} />
             <meshStandardMaterial
-                color={isSelected ? "#ffaa00" : "#FFFFFF"}
+                color={beadColor}
                 transparent
                 opacity={0.9}
                 metalness={0.3}
                 roughness={0.1}
-                emissiveIntensity={0.3}
+                emissiveIntensity={isGeneHighlighted ? 0.5 : 0.3}
             />
         </mesh>
     );
@@ -355,11 +366,13 @@ function BeadSphere({
 function BeadsDisplay({ 
     beads, 
     selectedBead, 
-    onBeadClick 
+    onBeadClick,
+    genePositions
 }: { 
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
+    genePositions: number[];
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     
@@ -378,6 +391,7 @@ function BeadsDisplay({
                         position={scaledPosition} 
                         beadData={bead}
                         isSelected={selectedBead === bead}
+                        isGeneHighlighted={genePositions.includes(index)}
                         onClick={onBeadClick}
                     />
                 );
@@ -391,10 +405,12 @@ function ChromosomeScene({
     beads,
     selectedBead,
     onBeadClick,
+    genePositions,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
+    genePositions: number[];
 }) {
     return (
         <group>
@@ -403,6 +419,7 @@ function ChromosomeScene({
                 beads={beads} 
                 selectedBead={selectedBead}
                 onBeadClick={onBeadClick}
+                genePositions={genePositions}
             />
             
             {/* Connected pipeline with track surfaces */}
@@ -517,6 +534,9 @@ export default function ChromosomeViewer3D({
     const [genes, setGenes] = useState<Gene[]>([]);
     const [genesLoading, setGenesLoading] = useState(false);
     const [selectedGene, setSelectedGene] = useState<string | undefined>(undefined);
+    const [tssMode, setTssMode] = useState(false);
+    const [genePositions, setGenePositions] = useState<number[]>([]);
+    const [genePositionLoading, setGenePositionLoading] = useState(false);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -587,6 +607,43 @@ export default function ChromosomeViewer3D({
         fetchGenes();
     }, [chrId, startValue, endValue]);
 
+    // Fetch gene positions when selected gene or TSS mode changes
+    useEffect(() => {
+        const fetchGenePosition = async () => {
+            if (!selectedGene) {
+                setGenePositions([]);
+                return;
+            }
+
+            try {
+                setGenePositionLoading(true);
+                const genePositionResponse = await apiClient.getGenePosition({
+                    cell_line: cellLine,
+                    chrId: chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                    sampleId: sampleId,
+                    gene_name: selectedGene,
+                    tss_mode: tssMode,
+                    resolution: 5000
+                });
+
+                if (genePositionResponse.success) {
+                    setGenePositions(genePositionResponse.bin_indices);
+                } else {
+                    setGenePositions([]);
+                }
+            } catch (err) {
+                console.error("Error loading gene position:", err);
+                setGenePositions([]);
+            } finally {
+                setGenePositionLoading(false);
+            }
+        };
+
+        fetchGenePosition();
+    }, [selectedGene, tssMode, cellLine, chrId, startValue, endValue, sampleId]);
+
     if (loading) {
         return (
             <div
@@ -633,6 +690,7 @@ export default function ChromosomeViewer3D({
                     beads={beads} 
                     selectedBead={selectedBead}
                     onBeadClick={setSelectedBead}
+                    genePositions={genePositions}
                 />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
@@ -682,9 +740,28 @@ export default function ChromosomeViewer3D({
                     ))}
                 </Select>
                 {selectedGene && (
-                    <div style={{ fontSize: "11px", color: "#bbb" }}>
-                        {genes.find(g => g.symbol === selectedGene)?.length.toLocaleString()} bp length
-                    </div>
+                    <>
+                        <div style={{ fontSize: "11px", color: "#bbb", marginBottom: "8px" }}>
+                            {genes.find(g => g.symbol === selectedGene)?.length.toLocaleString()} bp length
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <span style={{ fontSize: "12px" }}>TSS Mode:</span>
+                            <Switch
+                                checked={tssMode}
+                                onChange={setTssMode}
+                                loading={genePositionLoading}
+                                size="small"
+                            />
+                            <span style={{ fontSize: "10px", color: "#999" }}>
+                                {tssMode ? "Show TSS only" : "Show full gene"}
+                            </span>
+                        </div>
+                        {genePositions.length > 0 && (
+                            <div style={{ fontSize: "10px", color: "#4ecdc4", marginTop: "4px" }}>
+                                {genePositions.length} bead{genePositions.length !== 1 ? 's' : ''} highlighted
+                            </div>
+                        )}
+                    </>
                 )}
             </div>
 

@@ -101,6 +101,34 @@ class ApiClient {
     });
     return this.request<GenesListResponse>(`/api/data/genes?${queryParams}`);
   }
+
+  // Gene position mapping
+  async getGenePosition(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    sampleId: number;
+    gene_name: string;
+    tss_mode: boolean;
+    resolution?: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      sampleId: params.sampleId.toString(),
+      gene_name: params.gene_name,
+      tss_mode: params.tss_mode.toString(),
+    });
+    
+    if (params.resolution) {
+      queryParams.append("resolution", params.resolution.toString());
+    }
+    
+    return this.request<GenePositionResponse>(`/api/data/gene-position?${queryParams}`);
+  }
 }
 
 // Types
@@ -158,6 +186,29 @@ export interface GenesListResponse {
   region: string;
   count: number;
   genes: Gene[];
+}
+
+export interface GenePosition {
+  bin_idx: number;
+  x: number;
+  y: number;
+  z: number;
+  genomic_start: number;
+  genomic_end: number;
+}
+
+export interface GenePositionResponse {
+  success: boolean;
+  gene_name: string;
+  chromosome: string;
+  tss_mode: boolean;
+  gene_start: number;
+  gene_end: number;
+  orientation: string;
+  bin_indices: number[];
+  positions: GenePosition[];
+  count: number;
+  message?: string;
 }
 
 // Export singleton instance

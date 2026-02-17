@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from pathlib import Path
 import pandas as pd
+import numpy as np
 
 router = APIRouter()
 
@@ -121,11 +122,11 @@ async def get_genes_list(
         genes_list = []
         for _, gene in overlapping_genes.iterrows():
             genes_list.append({
-                "symbol": gene['Symbol'],
+                "symbol": str(gene['Symbol']),
                 "chromosome": f"chr{gene['Chromosome']}",
                 "start": int(gene['Begin']),
                 "end": int(gene['End']),
-                "orientation": gene['Orientation'],
+                "orientation": str(gene['Orientation']),
                 "length": int(gene['End']) - int(gene['Begin'])
             })
         
@@ -138,6 +139,157 @@ async def get_genes_list(
             "region": f"{start_value}-{end_value}",
             "count": len(genes_list),
             "genes": genes_list
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/gene-position")
+async def get_gene_position(
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)"),
+    sampleId: int = Query(..., description="Sample ID to filter the data"),
+    gene_name: str = Query(..., description="Gene symbol to locate"), 
+    tss_mode: bool = Query(False, description="If true, only show TSS position; if false, show full gene region"),
+    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)")
+):
+    """
+    Get bead indices that correspond to a specific gene's position.
+    Based on the logic from gene_location.ipynb.
+    """
+    try:
+        # 1. Load position data
+        filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_original_position.csv"
+        file_path = DATA_DIR / filename
+        
+        if not file_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Position data file not found: {filename}"
+            )
+        
+        df_pos = pd.read_csv(file_path)
+        
+        # Filter by sample
+        sample_data = df_pos[
+            (df_pos["cell_line"] == cell_line) &
+            (df_pos["chrid"] == chrId) &
+            (df_pos["sampleid"] == sampleId)
+        ][["start_value", "end_value", "x", "y", "z"]].copy()
+        
+        if sample_data.empty:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No position data found for sample {sampleId}"
+            )
+        
+        # Sort by genomic position and add bin index
+        sample_data = sample_data.sort_values("start_value").reset_index(drop=True)
+        sample_data["bin_idx"] = sample_data.index
+        
+        # 2. Load gene annotation
+        if not GENE_LIST_FILE.exists():
+            raise HTTPException(
+                status_code=404,
+                detail="Gene list file not found"
+            )
+        
+        df_gene = pd.read_csv(GENE_LIST_FILE, sep="\t")
+        df_gene.columns = df_gene.columns.str.strip()
+        
+        # Convert chromosome format
+        chr_clean = chrId.replace("chr", "")
+        df_gene["Chromosome"] = df_gene["Chromosome"].astype(str)
+        
+        # Find the gene
+        gene_row = df_gene[
+            (df_gene["Chromosome"] == chr_clean) &
+            (df_gene["Symbol"] == gene_name)
+        ]
+        
+        if gene_row.empty:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Gene '{gene_name}' not found in chromosome {chrId}"
+            )
+        
+        gene_row = gene_row.iloc[0]
+        gene_begin = int(gene_row["Begin"])
+        gene_end = int(gene_row["End"])
+        orientation = str(gene_row["Orientation"])
+        
+        # 3. Calculate gene bin indices
+        relative_begin = gene_begin - start_value
+        relative_end = gene_end - start_value
+        
+        bin_start = int(np.floor(max(relative_begin, 0) / resolution))
+        # For end position, use floor but ensure we extend to cover the full gene range
+        bin_end = int(np.floor(max(relative_end, 0) / resolution)) + 1
+        
+        if tss_mode:
+            # TSS mode: get only the TSS position
+            if orientation == "plus":
+                gene_bins = [bin_start]
+            elif orientation == "minus":
+                # For minus strand, TSS is at the end position
+                tss_bin = int(np.floor(max(relative_end, 0) / resolution))
+                gene_bins = [tss_bin]
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unknown gene orientation: {orientation}"
+                )
+        else:
+            # Full gene mode: get all bins in gene region  
+            gene_bins = list(range(bin_start, bin_end + 1))
+        
+        # Filter bins that exist in the data
+        valid_bins = [int(b) for b in gene_bins if b in sample_data["bin_idx"].values]
+        
+        if len(valid_bins) == 0:
+            return {
+                "success": True,
+                "gene_name": gene_name,
+                "chromosome": chrId,
+                "tss_mode": tss_mode,
+                "gene_start": gene_begin,
+                "gene_end": gene_end,
+                "orientation": orientation,
+                "bin_indices": [],
+                "positions": [],
+                "message": "Gene does not overlap with the selected genomic region"
+            }
+        
+        # Get 3D positions for valid bins
+        gene_positions = sample_data[sample_data["bin_idx"].isin(valid_bins)]
+        
+        positions_list = []
+        for _, pos in gene_positions.iterrows():
+            positions_list.append({
+                "bin_idx": int(pos["bin_idx"]),
+                "x": float(pos["x"]),
+                "y": float(pos["y"]),
+                "z": float(pos["z"]),
+                "genomic_start": int(pos["start_value"]),
+                "genomic_end": int(pos["end_value"])
+            })
+        
+        return {
+            "success": True,
+            "gene_name": str(gene_name),
+            "chromosome": str(chrId),
+            "tss_mode": bool(tss_mode),
+            "gene_start": int(gene_begin),
+            "gene_end": int(gene_end),
+            "orientation": str(orientation),
+            "bin_indices": valid_bins,
+            "positions": positions_list,
+            "count": int(len(valid_bins))
         }
         
     except HTTPException:
