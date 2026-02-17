@@ -996,7 +996,7 @@ export default function ChromosomeViewer3D({
                 .filter(k => k > 1)  // Exclude k=1
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
-            setSelectedKValues(kValues); // Select all by default
+            setSelectedKValues(kValues.filter(k => k >= 3)); // Default select k >= 3
             setIsPromoterAnalysisActive(true);
             setShowAnalysisResult(true);
             message.success('Enhancer analysis completed');
@@ -1078,104 +1078,81 @@ export default function ChromosomeViewer3D({
                     color: "#fff",
                     padding: "10px",
                     borderRadius: "8px",
-                    minWidth: "200px",
+                    minWidth: "225px",
                 }}
             >
-                <div style={{ marginBottom: "8px", fontSize: "14px", fontWeight: "bold" }}>
-                    Genes in Region
-                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
+                <span style={{ fontSize: "12px" }}>Gene:</span>
                 <Select
                     placeholder="Select a gene"
+                    size="small"
                     value={selectedGene}
                     onChange={setSelectedGene}
                     loading={genesLoading}
-                    style={{ width: "100%", marginBottom: "8px" }}
+                    style={{ width: "100%" }}
                     showSearch
-                    optionFilterProp="children"
-                    filterOption={(input, option) =>
-                        String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                    }
+                    options={genes.map((gene) => ({
+                        label: gene.symbol,
+                        value: gene.symbol,
+                        start: gene.start,
+                        end: gene.end
+                    }))}
+                    optionRender={(option) => (
+                        <div>
+                            <div>{option.data.label}</div>
+                            <div style={{ fontSize: "12px", color: "#888" }}>
+                                {option.data.start.toLocaleString()} - {option.data.end.toLocaleString()}
+                            </div>
+                        </div>
+                    )}
                     notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
-                >
-                    {genes.map((gene) => (
-                        <Select.Option 
-                            key={gene.symbol} 
-                            value={gene.symbol}
-                            label={gene.symbol}
-                        >
-                            <div>
-                                <strong>{gene.symbol}</strong>
-                                <div style={{ fontSize: "12px", color: "#888" }}>
-                                    {gene.start.toLocaleString()} - {gene.end.toLocaleString()} ({gene.orientation})
-                                </div>
-                            </div>
-                        </Select.Option>
-                    ))}
-                </Select>
-                {selectedGene && (
-                    <>
-                        <div style={{ fontSize: "11px", color: "#bbb", marginBottom: "8px" }}>
-                            {genes.find(g => g.symbol === selectedGene)?.length.toLocaleString()} bp length
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <span style={{ fontSize: "12px" }}>TSS Mode:</span>
-                            <Switch
-                                checked={tssMode}
-                                onChange={setTssMode}
-                                loading={genePositionLoading}
-                                size="small"
-                            />
-                            <span style={{ fontSize: "10px", color: "#999" }}>
-                                {tssMode ? "Show TSS only" : "Show full gene"}
-                            </span>
-                        </div>
-                        {genePositions.length > 0 && (
-                            <div style={{ fontSize: "10px", color: "#4ecdc4", marginTop: "4px" }}>
-                                {genePositions.length} bead{genePositions.length !== 1 ? 's' : ''} highlighted
-                            </div>
-                        )}
-                    </>
-                )}                
+                />
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px"}}>
+                    <span style={{ fontSize: "12px" }}>TSS:</span>
+                    <Switch
+                        checked={tssMode}
+                        onChange={setTssMode}
+                        loading={genePositionLoading}
+                        disabled={!selectedGene}
+                        size="small"
+                    />
+                </div>
                 {/* Enhancer Bins Selector */}
                 {enhancerBinsDensity.length > 0 && (
                     <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
-                        <div style={{ marginBottom: "8px", fontSize: "14px", fontWeight: "bold" }}>
-                            Enhancer Density Bins
-                        </div>
                         <Popover
                             title="Select Enhancer Bins"
                             content={
-                                <div style={{ minWidth: "250px", maxHeight: "300px", overflowY: "auto" }}>
-                                    <div style={{ marginBottom: "12px", fontSize: "12px", color: "#666" }}>
-                                        Select enhancer bins for analysis:
+                                <div style={{ minWidth: "200px" }}>
+                                    <div style={{ maxHeight: "300px", overflowY: "auto", marginBottom: "5px" }}>
+                                        <Checkbox.Group
+                                            value={selectedEnhancerBins}
+                                            onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
+                                            style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
+                                        >
+                                            {enhancerBinsDensity.map((bin, idx) => (
+                                                <Checkbox key={idx} value={idx}>
+                                                    <span style={{ fontSize: "11px" }}>
+                                                        {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                    </span>
+                                                </Checkbox>
+                                            ))}
+                                        </Checkbox.Group>
                                     </div>
-                                    <Checkbox.Group
-                                        value={selectedEnhancerBins}
-                                        onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
-                                        style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
-                                    >
-                                        {enhancerBinsDensity.map((bin, idx) => (
-                                            <Checkbox key={idx} value={idx}>
-                                                <span style={{ fontSize: "11px" }}>
-                                                    {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
-                                                </span>
-                                            </Checkbox>
-                                        ))}
-                                    </Checkbox.Group>
                                     
-                                    {selectedEnhancerBins.length > 0 && selectedGene && (
-                                        <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #ddd" }}>
-                                            <Button
-                                                type="primary"
-                                                size="small"
-                                                block
-                                                loading={enhancerAnalysisLoading}
-                                                onClick={handleEnhancerAnalysis}
-                                            >
-                                                Analyze Enhancer-Promoter
-                                            </Button>
-                                        </div>
-                                    )}
+                                    <div style={{ paddingTop: "5px", borderTop: "1px solid #ddd" }}>
+                                        <Button
+                                            type="primary"
+                                            size="small"
+                                            block
+                                            loading={enhancerAnalysisLoading}
+                                            disabled={!selectedEnhancerBins.length || !selectedGene}
+                                            onClick={handleEnhancerAnalysis}
+                                        >
+                                            Analyze Enhancer-Promoter
+                                        </Button>
+                                    </div>
                                 </div>
                             }
                             trigger="click"
@@ -1192,91 +1169,70 @@ export default function ChromosomeViewer3D({
                                 Enhancer Bins ({enhancerBinsDensity.length})
                             </Button>
                         </Popover>
-                        
-                        {selectedEnhancerBins.length > 0 && (
-                            <div style={{ marginTop: "4px", fontSize: "10px", color: "#9B59B6" }}>
-                                {selectedEnhancerBins.length} bin{selectedEnhancerBins.length !== 1 ? 's' : ''} selected
-                            </div>
-                        )}
-                        
-                        {showEnhancerAnalysis && analysisData && (
-                            <div>
-                                <div style={{ marginTop: "8px", fontSize: "10px", color: "#4ecdc4" }}>
-                                    Analysis: {analysisData.beads.length} enhancers, {analysisData.significant_combinations.length} combinations  
-                                </div>
-                                <div style={{ marginTop: "8px", display: "flex", alignItems: "center", gap: "8px" }}>
-                                    <Switch
-                                        size="small"
-                                        checked={showAnalysisResult}
-                                        onChange={setShowAnalysisResult}
-                                        disabled={!isPromoterAnalysisActive}
-                                    />
-                                    <span style={{ fontSize: "10px", color: "#fff" }}>Show Analysis Results</span>
-                                </div>
-                                
-                                {/* K Values Filter */}
-                                {availableKValues.length > 0 && (
-                                    <div style={{ marginTop: "8px" }}>
-                                        <Popover
-                                            content={
-                                                <div style={{ maxHeight: "200px", overflowY: "auto", padding: "8px" }}>
-                                                    <div style={{ marginBottom: "8px", fontWeight: "bold" }}>
-                                                        Select Combination Sizes (k):
-                                                    </div>
-                                                    {availableKValues.map(k => (
-                                                        <div key={k} style={{ marginBottom: "4px" }}>
-                                                            <Checkbox
-                                                                checked={selectedKValues.includes(k)}
-                                                                onChange={(e) => {
-                                                                    if (e.target.checked) {
-                                                                        setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
-                                                                    } else {
-                                                                        setSelectedKValues(selectedKValues.filter(v => v !== k));
-                                                                    }
-                                                                }}
-                                                            >
-                                                                k = {k} ({significantCombinations.filter(c => c.bead_ids.length === k).length} combinations)
-                                                            </Checkbox>
-                                                        </div>
-                                                    ))}
-                                                    <div style={{ marginTop: "12px", display: "flex", gap: "8px" }}>
-                                                        <Button
-                                                            size="small"
-                                                            onClick={() => setSelectedKValues(availableKValues)}
-                                                        >
-                                                            Select All
-                                                        </Button>
-                                                        <Button
-                                                            size="small"
-                                                            onClick={() => setSelectedKValues([])}
-                                                        >
-                                                            Clear All
-                                                        </Button>
-                                                    </div>
-                                                </div>
-                                            }
-                                            trigger="click"
-                                            open={kValuesPopoverOpen}
-                                            onOpenChange={setKValuesPopoverOpen}
-                                            placement="left"
-                                        >
-                                            <Button
-                                                size="small"
-                                                icon={<UnorderedListOutlined />}
-                                                style={{ width: "100%" }}
-                                            >
-                                                Filter Combinations ({selectedKValues.length}/{availableKValues.length})
-                                            </Button>
-                                        </Popover>
-                                        {selectedKValues.length > 0 && (
-                                            <div style={{ marginTop: "4px", fontSize: "10px", color: "#4ecdc4" }}>
-                                                Showing k={selectedKValues.join(', ')}
+
+                        {/* K Values Filter - Always shown, disabled until analysis completes */}
+                        <div style={{ marginTop: "8px" }}>
+                            <Popover
+                                content={
+                                    <div style={{ padding: "8px", minWidth: "250px" }}>
+                                        {/* Show Analysis Results Switch */}
+                                        <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #ddd" }}>
+                                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                                <Switch
+                                                    size="small"
+                                                    checked={showAnalysisResult}
+                                                    onChange={setShowAnalysisResult}
+                                                    disabled={!isPromoterAnalysisActive}
+                                                />
+                                                <span style={{ fontSize: "12px" }}>Show Analysis Results</span>
                                             </div>
-                                        )}
+                                        </div>
+                                        
+                                        {/* K Values Selection */}
+                                        <div style={{ maxHeight: "200px", overflowY: "auto" }}>
+                                            <div style={{ marginBottom: "8px", fontWeight: "bold" }}>
+                                                Select Combination Sizes (k):
+                                            </div>
+                                            {availableKValues.length > 0 ? (
+                                                availableKValues.map(k => (
+                                                    <div key={k} style={{ marginBottom: "4px" }}>
+                                                        <Checkbox
+                                                            checked={selectedKValues.includes(k)}
+                                                            onChange={(e) => {
+                                                                if (e.target.checked) {
+                                                                    setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
+                                                                } else {
+                                                                    setSelectedKValues(selectedKValues.filter(v => v !== k));
+                                                                }
+                                                            }}
+                                                        >
+                                                            k = {k} ({significantCombinations.filter(c => c.bead_ids.length === k).length} combinations)
+                                                        </Checkbox>
+                                                    </div>
+                                                ))
+                                            ) : (
+                                                <div style={{ fontSize: "12px", color: "#666", padding: "8px" }}>
+                                                    No combinations available. Run analysis first.
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
-                                )}
-                            </div>
-                        )}
+                                }
+                                trigger="click"
+                                open={kValuesPopoverOpen}
+                                onOpenChange={setKValuesPopoverOpen}
+                                placement="left"
+                            >
+                                <Button
+                                    size="small"
+                                    icon={<UnorderedListOutlined />}
+                                    style={{ width: "100%" }}
+                                    disabled={!showEnhancerAnalysis || !analysisData}
+                                >
+                                    Filter Combinations{availableKValues.length > 0 ? ` (${selectedKValues.length}/${availableKValues.length})` : ''}
+                                </Button>
+                            </Popover>
+                        </div>
                     </div>
                 )}            </div>
 
