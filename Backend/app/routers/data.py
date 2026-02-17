@@ -601,13 +601,11 @@ async def enhancer_promoter_analysis(
         enhancer_df = pd.DataFrame(enhancer_data)
         
         if enhancer_df.empty:
+            target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else position_to_bead_index(127735000)
             return {
-                "success": True,
-                "message": "No valid enhancer-promoter pairs found",
-                "enrichment_data": {},
-                "percentage_data": {},
-                "enhancer_pairs": [],
-                "significant_combinations": []
+                "beads": [],
+                "significant_combinations": [],
+                "target_index": target_index
             }
         
         # Analysis calculations (matching notebook logic)
@@ -703,49 +701,47 @@ async def enhancer_promoter_analysis(
         # Sort combinations
         joint_records.sort(key=lambda x: (x["regulation_k"], -x["percentage"]))
         
-        # Prepare enhancer pairs (close enhancer-promoter pairs)
-        enhancer_pairs = []
+        # Prepare target index
         target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else position_to_bead_index(127735000)
         
-        for _, row in enhancer_df.iterrows():
-            enhancer_pairs.append({
-                "enhancer_index": int(row["idx"]),
-                "enhancer_bead_index": int(row["bead_index"]),
-                "promoter_bead_index": int(target_index),
-                "genomic_start": int(row["start"]),
-                "genomic_end": int(row["end"]),
-                "distance_threshold": float(regulation_threshold)
+        # Prepare beads data in new format
+        beads_data = []
+        for e_idx in range(num_total_enhancers):
+            # Get bead index for this enhancer
+            bead_index = int(enhancer_df.iloc[e_idx]["bead_index"]) if e_idx < len(enhancer_df) else e_idx
+            
+            # Get enrichment data for all k categories
+            enrichment_dict = {str(k): float(v) for k, v in enrichment[e_idx].items()} if enrichment[e_idx] else {}
+            
+            # Get total active events (total count across all k categories)
+            total_active_events = sum(enhancer_category_counter[e_idx].values()) if enhancer_category_counter[e_idx] else 0
+            
+            beads_data.append({
+                "bead_id": bead_index,
+                "enrichment": enrichment_dict,
+                "total_active_events": int(total_active_events)
             })
         
-        # Convert enrichment data to the format expected by frontend
-        enrichment_data = {}
-        percentage_data = {}
-        
-        for e_idx in range(num_total_enhancers):
-            # Get max enrichment value for this enhancer
-            max_enrichment = max(enrichment[e_idx].values()) if enrichment[e_idx] else 0
-            enrichment_data[int(e_idx)] = float(max_enrichment)
+        # Prepare significant combinations in new format
+        significant_combinations_data = []
+        for record in joint_records[:10]:  # Top 10 combinations
+            k = record["regulation_k"]
+            bead_ids = record.get("enhancer_bead_indices", [])
+            count = record["count"]
+            k_category_total = category_counter.get(k, 0)
+            proportion = count / k_category_total if k_category_total > 0 else 0.0
             
-            # Get total percentage for this enhancer
-            total_percentage = sum(enhancer_proportions[e_idx].values()) if enhancer_proportions[e_idx] else 0
-            percentage_data[int(e_idx)] = float(total_percentage * 100)
+            significant_combinations_data.append({
+                "bead_ids": bead_ids,
+                "count": count,
+                "k_category_total": k_category_total,
+                "proportion": float(proportion)
+            })
         
         return {
-            "success": True,
-            "cell_line": cell_line,
-            "chromosome": chrId,
-            "region": f"{start_value}-{end_value}",
-            "regulation_threshold": regulation_threshold,
-            "enhancer_count": len(selected_enhancer_bins),
-            "enrichment_data": enrichment_data,
-            "percentage_data": percentage_data,
-            "enhancer_pairs": enhancer_pairs,
-            "significant_combinations": joint_records[:10],  # Top 10 combinations
-            "category_analysis": {
-                "category_counter": {str(k): v for k, v in category_counter.items()},
-                "enhancer_category_counter": {str(k): {str(kk): vv for kk, vv in v.items()} for k, v in enhancer_category_counter.items()},
-                "average_proportions": {str(k): float(v) for k, v in avg_proportions.items()}
-            }
+            "beads": beads_data,
+            "significant_combinations": significant_combinations_data,
+            "target_index": target_index
         }
         
     except HTTPException:

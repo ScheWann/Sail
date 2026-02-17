@@ -2,16 +2,16 @@ import { useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch, Button, Popover, Checkbox, Tooltip, message } from "antd";
+import { Select, Switch, Button, Popover, Checkbox, message } from "antd";
 import { UnorderedListOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
     type Gene,
-    type GenePositionResponse,
     type EnhancerBin,
-    type EnhancerBinsDensityResponse,
     type EnhancerPromoterAnalysisResponse,
+    type SignificantCombination,
+    type BeadEnrichmentData,
 } from "../api/client";
 
 interface ChromosomeViewerProps {
@@ -321,13 +321,17 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
     );
 }
 
-// Component for individual bead spheres
+// Component for individual bead spheres with analysis results rendering
 function BeadSphere({ 
     position, 
     beadData, 
     isSelected, 
     isGeneHighlighted,
     isEnhancerHighlighted,
+    beadIndex,
+    showAnalysisResult,
+    beadEnrichmentData,
+    isPromoterAnalysisActive,
     onClick 
 }: { 
     position: [number, number, number]; 
@@ -335,6 +339,10 @@ function BeadSphere({
     isSelected: boolean;
     isGeneHighlighted: boolean;
     isEnhancerHighlighted: boolean;
+    beadIndex: number;
+    showAnalysisResult: boolean;
+    beadEnrichmentData: {[key: number]: number};
+    isPromoterAnalysisActive: boolean;
     onClick: (bead: BeadData) => void;
 }) {
     const beadRadius = 3.5;
@@ -350,39 +358,115 @@ function BeadSphere({
     }
     
     return (
-        <mesh 
-            position={position} 
-            onClick={(e) => {
-                e.stopPropagation();
-                onClick(beadData);
-            }}
-        >
-            <sphereGeometry args={[beadRadius, 16, 16]} />
-            <meshStandardMaterial
-                color={beadColor}
-                transparent
-                opacity={0.9}
-                metalness={0.3}
-                roughness={0.1}
-                emissiveIntensity={isGeneHighlighted ? 0.5 : 0.3}
-            />
-        </mesh>
+        <group position={position}>
+            <mesh 
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onClick(beadData);
+                }}
+            >
+                <sphereGeometry args={[beadRadius, 16, 16]} />
+                <meshStandardMaterial
+                    color={beadColor}
+                    transparent={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted}
+                    opacity={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted ? 0.15 : 0.9}
+                    metalness={0.3}
+                    roughness={0.1}
+                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted ? 0.5 : 0.3}
+                />
+            </mesh>
+            
+            {/* Enhancer Stripes - display parallel horizontal stripes ONLY on selected enhancer beads */}
+            {showAnalysisResult && isEnhancerHighlighted && (() => {
+                const kValue = beadEnrichmentData[beadIndex];
+                
+                if (!kValue || kValue <= 0) return null;
+                
+                const totalStripes = Math.min(kValue, 5); // Use k value directly to determine stripe count
+                
+                // Calculate symmetric positions around center (y=0)
+                let yPositions: number[] = [];
+                const maxRange = 1.8;
+                
+                if (totalStripes % 2 === 1) {
+                    // Odd number: include center stripe at y=0
+                    const halfStripes = Math.floor(totalStripes / 2);
+                    const spacing = maxRange / totalStripes;
+                    for (let i = -halfStripes; i <= halfStripes; i++) {
+                        yPositions.push(i * spacing);
+                    }
+                } else {
+                    // Even number: symmetric around center, no center stripe
+                    const halfStripes = totalStripes / 2;
+                    const spacing = maxRange / (totalStripes + 1);
+                    for (let i = 1; i <= halfStripes; i++) {
+                        yPositions.push(-i * spacing);
+                        yPositions.push(i * spacing);
+                    }
+                    yPositions.sort((a, b) => a - b);
+                }
+                
+                return (
+                    <>
+                        {yPositions.map((yOffset, idx) => {
+                            const stripeY = yOffset * beadRadius;
+                            const stripeHeight = beadRadius * 0.15; // tape width
+                            const thetaStart = Math.acos((stripeY + stripeHeight / 2) / beadRadius);
+                            const thetaLength = Math.acos((stripeY - stripeHeight / 2) / beadRadius) - thetaStart;
+                            
+                            return (
+                                <mesh key={`stripe-${idx}`}>
+                                    <sphereGeometry
+                                        args={[
+                                            beadRadius * 1.001,
+                                            64,
+                                            32,
+                                            0,
+                                            Math.PI * 2,
+                                            thetaStart,
+                                            thetaLength
+                                        ]}
+                                    />
+                                    <meshStandardMaterial
+                                        color="#FFFFFF"
+                                        emissive="#FFFFFF"
+                                        emissiveIntensity={0.5}
+                                        metalness={0.0}
+                                        roughness={0.7}
+                                        transparent
+                                        opacity={0.9}
+                                        side={THREE.DoubleSide}
+                                    />
+                                </mesh>
+                            );
+                        })}
+                    </>
+                );
+            })()}
+            
+        </group>
     );
 }
 
-// Component to render all beads  
+// Component to render all beads with analysis results 
 function BeadsDisplay({ 
     beads, 
     selectedBead, 
     onBeadClick,
     genePositions,
-    enhancerBeadIndices
+    enhancerBeadIndices,
+    showAnalysisResult,
+    beadEnrichmentData,
+    isPromoterAnalysisActive,
 }: { 
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
+    showAnalysisResult: boolean;
+    beadEnrichmentData: {[key: number]: number};
+    isPromoterAnalysisActive: boolean;
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     
@@ -403,6 +487,10 @@ function BeadsDisplay({
                         isSelected={selectedBead === bead}
                         isGeneHighlighted={genePositions.includes(index)}
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
+                        beadIndex={index}
+                        showAnalysisResult={showAnalysisResult}
+                        beadEnrichmentData={beadEnrichmentData}
+                        isPromoterAnalysisActive={isPromoterAnalysisActive}
                         onClick={onBeadClick}
                     />
                 );
@@ -418,12 +506,28 @@ function ChromosomeScene({
     onBeadClick,
     genePositions,
     enhancerBeadIndices,
+    showAnalysisResult,
+    beadEnrichmentData,
+    isPromoterAnalysisActive,
+    enhancerGroups,
+    significantCombinations,
+    hoveredRing,
+    setHoveredRing,
+    selectedKValues,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
+    showAnalysisResult: boolean;
+    beadEnrichmentData: {[key: number]: number};
+    isPromoterAnalysisActive: boolean;
+    enhancerGroups: Array<{beadIndices: number[]}>;
+    significantCombinations: SignificantCombination[];
+    hoveredRing: {type: string, index: number} | null;
+    setHoveredRing: (ring: {type: string, index: number} | null) => void;
+    selectedKValues: number[];
 }) {
     return (
         <group>
@@ -434,10 +538,83 @@ function ChromosomeScene({
                 onBeadClick={onBeadClick}
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
+                showAnalysisResult={showAnalysisResult}
+                beadEnrichmentData={beadEnrichmentData}
+                isPromoterAnalysisActive={isPromoterAnalysisActive}
             />
             
             {/* Connected pipeline with track surfaces */}
             <ChromosomePipeline beads={beads} />
+            
+            {/* Rings for significant combinations from API (filtered by k values) */}
+            {showAnalysisResult && significantCombinations
+                .map((combination, originalIdx) => {
+                    // Filter by selected k values and exclude k=1
+                    if (!selectedKValues.includes(combination.bead_ids.length) || combination.bead_ids.length <= 1) {
+                        return null;
+                    }
+                    
+                    const beadIds = combination.bead_ids;
+                    
+                    // Need at least 2 beads to form a ring
+                    if (!beadIds || beadIds.length < 2) return null;
+                    
+                    // Get 3D coordinates for all beads in this combination
+                    const points = beadIds.map(beadIdx => {
+                        if (beadIdx >= beads.length) return null;
+                        const bead = beads[beadIdx];
+                        if (!bead) return null;
+                        return new THREE.Vector3(bead.position[0], bead.position[1], bead.position[2]);
+                    }).filter(p => p !== null) as THREE.Vector3[];
+                    
+                    if (points.length < 2) return null;
+                    
+                    // For 2 points, create an elliptical loop
+                    let curvePoints = points;
+                    if (points.length === 2) {
+                        const p1 = points[0];
+                        const p2 = points[1];
+                        const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+                        const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
+                        const perp = new THREE.Vector3(-dir.y, dir.x, dir.z).normalize().multiplyScalar(8);
+                        const offset1 = mid.clone().add(perp);
+                        const offset2 = mid.clone().sub(perp);
+                        curvePoints = [p1, offset1, p2, offset2];
+                    }
+                    
+                    const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.5);
+                    const tubeGeometry = new THREE.TubeGeometry(curve, curvePoints.length * 20, 0.3, 8, true);
+                    
+                    // Use different colors for different combinations
+                    // Use originalIdx to ensure consistent color assignment
+                    const colors = ['#FF6B9D', '#00FF88', '#FFD700', '#00BFFF', '#FF4500', '#9370DB'];
+                    const color = colors[originalIdx % colors.length];
+                    
+                    // Determine opacity based on hover state
+                    const isHovered = hoveredRing?.type === 'combination' && hoveredRing?.index === originalIdx;
+                    const opacity = hoveredRing && !isHovered ? 0.2 : 0.9;
+                    const emissiveIntensity = isHovered ? 1.2 : 0.8;
+                    
+                    return (
+                        <group key={`significant-combination-ring-${originalIdx}`}>
+                            <mesh 
+                                geometry={tubeGeometry}
+                                onPointerOver={() => setHoveredRing({ type: 'combination', index: originalIdx })}
+                                onPointerOut={() => setHoveredRing(null)}
+                            >
+                                <meshStandardMaterial
+                                    color={color}
+                                    emissive={color}
+                                    emissiveIntensity={emissiveIntensity}
+                                    metalness={0.3}
+                                    roughness={0.4}
+                                    transparent
+                                    opacity={opacity}
+                                />
+                            </mesh>
+                        </group>
+                    );
+                })}
 
             {/* Enhanced lighting for brighter beads */}
             <ambientLight intensity={1} />
@@ -561,6 +738,33 @@ export default function ChromosomeViewer3D({
     const [enhancerBeadIndices, setEnhancerBeadIndices] = useState<number[]>([]);
     const [showEnhancerAnalysis, setShowEnhancerAnalysis] = useState(false);
     const [analysisData, setAnalysisData] = useState<EnhancerPromoterAnalysisResponse | null>(null);
+    
+    // Enhancer-Promoter analysis result rendering states
+    const [showAnalysisResult, setShowAnalysisResult] = useState(false);
+    const [beadEnrichmentData, setBeadEnrichmentData] = useState<{[key: number]: number}>({});
+    const [isPromoterAnalysisActive, setIsPromoterAnalysisActive] = useState(false);
+    const [enhancerGroups, setEnhancerGroups] = useState<Array<{beadIndices: number[]}>>([]);
+    const [significantCombinations, setSignificantCombinations] = useState<SignificantCombination[]>([]);
+    const [hoveredRing, setHoveredRing] = useState<{type: string, index: number} | null>(null);
+    
+    // Combination filtering states
+    const [availableKValues, setAvailableKValues] = useState<number[]>([]);
+    const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
+    const [kValuesPopoverOpen, setKValuesPopoverOpen] = useState(false);
+
+    // Reset analysis results when key parameters change
+    useEffect(() => {
+        setShowAnalysisResult(false);
+        setBeadEnrichmentData({});
+        setIsPromoterAnalysisActive(false);
+        setAnalysisData(null);
+        setShowEnhancerAnalysis(false);
+        setEnhancerGroups([]);
+        setSignificantCombinations([]);
+        setHoveredRing(null);
+        setAvailableKValues([]);
+        setSelectedKValues([]);
+    }, [cellLine, chrId, startValue, endValue, sampleId]);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -711,7 +915,7 @@ export default function ChromosomeViewer3D({
             const bin = enhancerBinsDensity[binIdx];
             if (bin) {
                 // Find beads that overlap with this enhancer bin
-                beads.forEach((bead, beadIndex) => {
+                beads.forEach((_, beadIndex) => {
                     const genomicStart = startValue + (beadIndex * 5000);
                     const genomicEnd = genomicStart + 5000;
                     
@@ -746,13 +950,52 @@ export default function ChromosomeViewer3D({
                 regulation_threshold: 114.292
             });
 
-            if (response.success) {
-                setAnalysisData(response);
-                setShowEnhancerAnalysis(true);
-                message.success('Enhancer analysis completed');
-            } else {
-                message.error('Analysis failed: ' + (response.message || 'Unknown error'));
-            }
+            console.log('API Response:', response);
+            
+            setAnalysisData(response);
+            setShowEnhancerAnalysis(true);
+            
+            // Process beads data - map bead_id to the k value with highest enrichment
+            const mappedEnrichmentData: {[key: number]: number} = {};
+            
+            response.beads.forEach((bead: BeadEnrichmentData) => {
+                const beadId = bead.bead_id;
+                // Find the k value with the highest enrichment
+                let maxK = 0;
+                let maxEnrichment = 0;
+                
+                Object.entries(bead.enrichment).forEach(([k, enrichmentValue]) => {
+                    if (enrichmentValue > maxEnrichment) {
+                        maxEnrichment = enrichmentValue;
+                        maxK = parseInt(k);
+                    }
+                });
+                
+                mappedEnrichmentData[beadId] = maxK; // Store the k value, not the enrichment value
+            });
+            
+            console.log('Mapped enrichment data (k values):', mappedEnrichmentData);
+            console.log('Significant combinations:', response.significant_combinations);
+            
+            // Update analysis result rendering data
+            setBeadEnrichmentData(mappedEnrichmentData);
+            
+            // Transform significant combinations to enhancer groups
+            const groups = response.significant_combinations.map(combo => ({
+                beadIndices: combo.bead_ids
+            }));
+            setEnhancerGroups(groups);
+            setSignificantCombinations(response.significant_combinations || []);
+            
+            // Extract available k values from combinations (exclude k=1)
+            const kValues = [...new Set(response.significant_combinations.map(combo => combo.bead_ids.length))]
+                .filter(k => k > 1)  // Exclude k=1
+                .sort((a, b) => a - b);
+            setAvailableKValues(kValues);
+            setSelectedKValues(kValues); // Select all by default
+            setIsPromoterAnalysisActive(true);
+            setShowAnalysisResult(true);
+            message.success('Enhancer analysis completed');
         } catch (error) {
             console.error('Error performing enhancer analysis:', error);
             message.error('Failed to perform enhancer analysis');
@@ -809,6 +1052,14 @@ export default function ChromosomeViewer3D({
                     onBeadClick={setSelectedBead}
                     genePositions={genePositions}
                     enhancerBeadIndices={enhancerBeadIndices}
+                    showAnalysisResult={showAnalysisResult}
+                    beadEnrichmentData={beadEnrichmentData}
+                    isPromoterAnalysisActive={isPromoterAnalysisActive}
+                    enhancerGroups={enhancerGroups}
+                    significantCombinations={significantCombinations}
+                    hoveredRing={hoveredRing}
+                    setHoveredRing={setHoveredRing}
+                    selectedKValues={selectedKValues}
                 />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
@@ -945,8 +1196,81 @@ export default function ChromosomeViewer3D({
                         )}
                         
                         {showEnhancerAnalysis && analysisData && (
-                            <div style={{ marginTop: "8px", fontSize: "10px", color: "#4ecdc4" }}>
-                                Analysis: {analysisData.enhancer_count} enhancers, {analysisData.significant_combinations.length} combinations  
+                            <div>
+                                <div style={{ marginTop: "8px", fontSize: "10px", color: "#4ecdc4" }}>
+                                    Analysis: {analysisData.beads.length} enhancers, {analysisData.significant_combinations.length} combinations  
+                                </div>
+                                <div style={{ marginTop: "8px", display: "flex", alignItems: "center", gap: "8px" }}>
+                                    <Switch
+                                        size="small"
+                                        checked={showAnalysisResult}
+                                        onChange={setShowAnalysisResult}
+                                        disabled={!isPromoterAnalysisActive}
+                                    />
+                                    <span style={{ fontSize: "10px", color: "#fff" }}>Show Analysis Results</span>
+                                </div>
+                                
+                                {/* K Values Filter */}
+                                {availableKValues.length > 0 && (
+                                    <div style={{ marginTop: "8px" }}>
+                                        <Popover
+                                            content={
+                                                <div style={{ maxHeight: "200px", overflowY: "auto", padding: "8px" }}>
+                                                    <div style={{ marginBottom: "8px", fontWeight: "bold" }}>
+                                                        Select Combination Sizes (k):
+                                                    </div>
+                                                    {availableKValues.map(k => (
+                                                        <div key={k} style={{ marginBottom: "4px" }}>
+                                                            <Checkbox
+                                                                checked={selectedKValues.includes(k)}
+                                                                onChange={(e) => {
+                                                                    if (e.target.checked) {
+                                                                        setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
+                                                                    } else {
+                                                                        setSelectedKValues(selectedKValues.filter(v => v !== k));
+                                                                    }
+                                                                }}
+                                                            >
+                                                                k = {k} ({significantCombinations.filter(c => c.bead_ids.length === k).length} combinations)
+                                                            </Checkbox>
+                                                        </div>
+                                                    ))}
+                                                    <div style={{ marginTop: "12px", display: "flex", gap: "8px" }}>
+                                                        <Button
+                                                            size="small"
+                                                            onClick={() => setSelectedKValues(availableKValues)}
+                                                        >
+                                                            Select All
+                                                        </Button>
+                                                        <Button
+                                                            size="small"
+                                                            onClick={() => setSelectedKValues([])}
+                                                        >
+                                                            Clear All
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            }
+                                            trigger="click"
+                                            open={kValuesPopoverOpen}
+                                            onOpenChange={setKValuesPopoverOpen}
+                                            placement="left"
+                                        >
+                                            <Button
+                                                size="small"
+                                                icon={<UnorderedListOutlined />}
+                                                style={{ width: "100%" }}
+                                            >
+                                                Filter Combinations ({selectedKValues.length}/{availableKValues.length})
+                                            </Button>
+                                        </Popover>
+                                        {selectedKValues.length > 0 && (
+                                            <div style={{ marginTop: "4px", fontSize: "10px", color: "#4ecdc4" }}>
+                                                Showing k={selectedKValues.join(', ')}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

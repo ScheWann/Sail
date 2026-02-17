@@ -342,34 +342,23 @@ export interface EnhancerPair {
   distance_threshold: number;
 }
 
-export interface SignificantCombination {
-  regulation_k: number;
-  enhancer_indices: number[];
-  enhancer_bead_indices: number[];
-  enhancers: EnhancerBin[];
-  count: number;
-  percentage: number;
+export interface BeadEnrichmentData {
+  bead_id: number;
+  enrichment: { [key: string]: number };
+  total_active_events: number;
 }
 
-export interface CategoryAnalysis {
-  category_counter: { [key: number]: number };
-  enhancer_category_counter: { [key: number]: { [key: number]: number } };
-  average_proportions: { [key: number]: number };
+export interface SignificantCombination {
+  bead_ids: number[];
+  count: number;
+  k_category_total: number;
+  proportion: number;
 }
 
 export interface EnhancerPromoterAnalysisResponse {
-  success: boolean;
-  cell_line: string;
-  chromosome: string;
-  region: string;
-  regulation_threshold: number;
-  enhancer_count: number;
-  enrichment_data: { [key: number]: number };
-  percentage_data: { [key: number]: number };
-  enhancer_pairs: EnhancerPair[];
+  beads: BeadEnrichmentData[];
   significant_combinations: SignificantCombination[];
-  category_analysis: CategoryAnalysis;
-  message?: string;
+  target_index: number;
 }
 
 // Export singleton instance
