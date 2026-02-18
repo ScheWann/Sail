@@ -102,3 +102,18 @@ button:focus-visible {
 .ant-checkbox-wrapper-disabled span {
   color: rgba(255, 255, 255, 0.45) !important;
 }
+
+/* Dark theme dropdown styling */
+.ant-dropdown .ant-dropdown-menu {
+  background: rgba(55, 70, 90, 0.98) !important;
+  border: 1px solid rgba(100, 116, 139, 0.6) !important;
+  backdrop-filter: blur(8px);
+}
+
+.ant-dropdown .ant-dropdown-menu-item {
+  color: rgba(255, 255, 255, 0.9) !important;
+}
+
+.ant-dropdown .ant-dropdown-menu-item:hover {
+  background: rgba(0, 217, 255, 0.2) !important;
+}

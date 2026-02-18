@@ -1,7 +1,9 @@
 import './App.css'
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import HomePage from './pages/HomePage'
 import ChromosomeViewer3D from './components/ChromosomeViewer3D'
 
-function App() {
+function ViewerPage() {
   return (
     <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden' }}>
       <ChromosomeViewer3D
@@ -14,6 +16,17 @@ function App() {
         normalize={true}
       />
     </div>
+  )
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/viewer" element={<ViewerPage />} />
+      </Routes>
+    </BrowserRouter>
   )
 }
 
