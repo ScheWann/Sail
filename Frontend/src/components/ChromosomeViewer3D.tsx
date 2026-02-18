@@ -2353,7 +2353,7 @@ export default function ChromosomeViewer3D({
                                                 </ConfigProvider>
                                             ) : (
                                                 <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
-                                                    No combinations available. Run analysis first.
+                                                    No combinations available.
                                                 </div>
                                             )}
                                         </div>
