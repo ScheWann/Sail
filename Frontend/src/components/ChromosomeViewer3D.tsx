@@ -2338,7 +2338,7 @@ export default function ChromosomeViewer3D({
                                                                             <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
                                                                                 Beads: [{combo.bead_ids.join(', ')}]
                                                                                 <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
-                                                                                    {combo.global_percentage.toFixed(2)}%
+                                                                                    {combo.count} ({combo.global_percentage.toFixed(2)}%)
                                                                                 </span>
                                                                             </span>
                                                                         ),
