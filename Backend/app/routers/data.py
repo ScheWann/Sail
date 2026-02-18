@@ -755,9 +755,9 @@ async def enhancer_promoter_analysis(
         significant_combinations_data = []
         for record in joint_records:
             k = record["regulation_k"]
-            # Only include combinations where k > 2
-            if k <= 2:
-                continue
+            # Include all combinations (k >= 1)
+            # k=1: single enhancer working alone (frontend should not show loops for this case)
+            # k>=2: multiple enhancers co-regulating (frontend shows loops between enhancers)
                 
             bead_ids = record.get("enhancer_bead_indices", [])
             count = record["count"]
