@@ -923,8 +923,7 @@ export default function ChromosomeViewer3D({
     const [genesLoading, setGenesLoading] = useState(false);
     const [selectedGene, setSelectedGene] = useState<string | undefined>(undefined);
     const [tssMode, setTssMode] = useState(false);
-    const [genePositions, setGenePositions] = useState<number[]>([]);
-    const [genePositionLoading, setGenePositionLoading] = useState(false);
+    // genePositions calculated via useMemo for smooth TSS toggle
     
     // Enhancer states
     const [enhancerBinsDensity, setEnhancerBinsDensity] = useState<EnhancerBin[]>([]);
@@ -1173,73 +1172,56 @@ export default function ChromosomeViewer3D({
         fetchGenes();
     }, [chrId, startValue, endValue]);
 
-    // Calculate gene positions locally when selected gene or TSS mode changes
-    useEffect(() => {
-        const calculateGenePosition = async () => {
-            if (!selectedGene || !genes.length || !beads.length) {
-                setGenePositions([]);
-                return;
-            }
+    // Calculate gene positions locally when selected gene or TSS mode changes (useMemo for smooth toggle)
+    const genePositions = useMemo(() => {
+        if (!selectedGene || !genes.length || !beads.length) {
+            return [];
+        }
 
-            try {
-                setGenePositionLoading(true);
-                
-                // Find the gene in the genes list
-                const gene = genes.find(g => g.symbol === selectedGene);
-                
-                if (!gene) {
-                    console.warn(`Gene ${selectedGene} not found in genes list`);
-                    setGenePositions([]);
-                    return;
-                }
-                
-                const resolution = 5000;
-                const gene_begin = gene.start;
-                const gene_end = gene.end;
-                const orientation = gene.orientation;
-                
-                // Calculate gene bin indices (matching backend logic)
-                const relative_begin = gene_begin - startValue;
-                const relative_end = gene_end - startValue;
-                
-                const bin_start = Math.floor(Math.max(relative_begin, 0) / resolution);
-                const bin_end = Math.floor(Math.max(relative_end, 0) / resolution) + 1;
-                
-                let gene_bins: number[];
-                
-                if (tssMode) {
-                    // TSS mode: get only the TSS position
-                    if (orientation === 'plus') {
-                        gene_bins = [bin_start];
-                    } else if (orientation === 'minus') {
-                        // For minus strand, TSS is at the end position
-                        const tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
-                        gene_bins = [tss_bin];
-                    } else {
-                        console.warn(`Unknown gene orientation: ${orientation}`);
-                        gene_bins = [bin_start];
-                    }
-                } else {
-                    // Full gene mode: get all bins in gene region
-                    gene_bins = [];
-                    for (let i = bin_start; i <= bin_end; i++) {
-                        gene_bins.push(i);
-                    }
-                }
-                
-                // Filter bins that exist in the beads array
-                const valid_bins = gene_bins.filter(b => b >= 0 && b < beads.length);
-                
-                setGenePositions(valid_bins);
-            } catch (err) {
-                console.error("Error calculating gene position:", err);
-                setGenePositions([]);
-            } finally {
-                setGenePositionLoading(false);
+        // Find the gene in the genes list
+        const gene = genes.find(g => g.symbol === selectedGene);
+        
+        if (!gene) {
+            console.warn(`Gene ${selectedGene} not found in genes list`);
+            return [];
+        }
+        
+        const resolution = 5000;
+        const gene_begin = gene.start;
+        const gene_end = gene.end;
+        const orientation = gene.orientation;
+        
+        // Calculate gene bin indices (matching backend logic)
+        const relative_begin = gene_begin - startValue;
+        const relative_end = gene_end - startValue;
+        
+        const bin_start = Math.floor(Math.max(relative_begin, 0) / resolution);
+        const bin_end = Math.floor(Math.max(relative_end, 0) / resolution) + 1;
+        
+        let gene_bins: number[];
+        
+        if (tssMode) {
+            // TSS mode: get only the TSS position
+            if (orientation === 'plus') {
+                gene_bins = [bin_start];
+            } else if (orientation === 'minus') {
+                // For minus strand, TSS is at the end position
+                const tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
+                gene_bins = [tss_bin];
+            } else {
+                console.warn(`Unknown gene orientation: ${orientation}`);
+                gene_bins = [bin_start];
             }
-        };
-
-        calculateGenePosition();
+        } else {
+            // Full gene mode: get all bins in gene region
+            gene_bins = [];
+            for (let i = bin_start; i <= bin_end; i++) {
+                gene_bins.push(i);
+            }
+        }
+        
+        // Filter bins that exist in the beads array
+        return gene_bins.filter(b => b >= 0 && b < beads.length);
     }, [selectedGene, tssMode, genes, beads, startValue, endValue]);
 
     // Calculate TSS position for filtering enhancer bins (always calculates TSS regardless of tssMode)
@@ -2102,7 +2084,6 @@ export default function ChromosomeViewer3D({
                         <Switch
                             checked={tssMode}
                             onChange={setTssMode}
-                            loading={genePositionLoading}
                             disabled={!selectedGene}
                             size="small"
                             style={{ boxShadow: "none", outline: "none" }}
@@ -2208,7 +2189,6 @@ export default function ChromosomeViewer3D({
                                             disabled={selectedEnhancerBins.length < 2 || !selectedGene}
                                             onClick={handleEnhancerAnalysis}
                                             style={{
-                                                width: "200px",
                                                 background: selectedEnhancerBins.length < 2 || !selectedGene 
                                                     ? "rgba(55, 65, 81, 0.5)" 
                                                     : "rgba(55, 65, 81, 0.9)",
@@ -2218,7 +2198,7 @@ export default function ChromosomeViewer3D({
                                                     : "rgba(255, 255, 255, 0.85)",
                                             }}
                                         >
-                                            Analyze Enhancer-Promoter
+                                            Analyze E-P
                                         </Button>
                                     </div>
                                 </div>
