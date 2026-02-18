@@ -13,6 +13,7 @@ import apiClient, {
     type SignificantCombination,
     type BeadEnrichmentData,
 } from "../api/client";
+import { useLoading } from "../contexts/LoadingContext";
 
 interface ChromosomeViewerProps {
     cellLine?: string;
@@ -797,6 +798,7 @@ export default function ChromosomeViewer3D({
     trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3"],
     normalize = true,
 }: ChromosomeViewerProps) {
+    const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
     const [beads, setBeads] = useState<BeadData[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -885,6 +887,11 @@ export default function ChromosomeViewer3D({
         const fetchData = async () => {
             try {
                 setLoading(true);
+                
+                // Update global loading progress
+                if (globalLoading) {
+                    updateProgress(72, 'Processing 3D structure data...');
+                }
 
                 // Load sample data (3D positions) from local CSV (dynamic path based on props)
                 const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
@@ -920,6 +927,10 @@ export default function ChromosomeViewer3D({
                 }
                 
                 console.log('Loaded sample positions:', sampleData.length, 'for sampleId:', sampleId);
+                
+                if (globalLoading) {
+                    updateProgress(78, 'Processing tracks data...');
+                }
 
                 // Load tracks data from local JSON (dynamic path based on props)
                 const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
@@ -951,6 +962,10 @@ export default function ChromosomeViewer3D({
                 }
                 
                 console.log('Loaded tracks data:', Object.keys(tracksData.tracks));
+                
+                if (globalLoading) {
+                    updateProgress(85, 'Building 3D chromosome structure...');
+                }
 
                 // Match track values to sample positions
                 const beadsData = matchBeadsToTracks(
@@ -964,6 +979,9 @@ export default function ChromosomeViewer3D({
             } catch (err) {
                 setError(err instanceof Error ? err.message : "Failed to load data");
                 console.error("Error loading chromosome data:", err);
+                if (globalLoading) {
+                    finishLoading();
+                }
             } finally {
                 setLoading(false);
             }
@@ -971,6 +989,19 @@ export default function ChromosomeViewer3D({
 
         fetchData();
     }, [cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
+    
+    // Finish global loading after 3D rendering is complete
+    useEffect(() => {
+        if (beads.length > 0 && globalLoading) {
+            updateProgress(92, 'Rendering 3D visualization...');
+            // Wait for Three.js to complete rendering (use requestAnimationFrame for next frame)
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    finishLoading();
+                });
+            });
+        }
+    }, [beads, globalLoading, updateProgress, finishLoading]);
 
     // Fetch genes list from local CSV
     useEffect(() => {

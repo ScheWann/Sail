@@ -2,6 +2,7 @@ import './App.css'
 import { BrowserRouter, Routes, Route, useSearchParams } from 'react-router-dom'
 import HomePage from './pages/HomePage'
 import ChromosomeViewer3D from './components/ChromosomeViewer3D'
+import { LoadingProvider } from './contexts/LoadingContext'
 
 // Default values for example data
 const DEFAULT_EXAMPLE_DATA = {
@@ -37,12 +38,14 @@ function ViewerPage() {
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/viewer" element={<ViewerPage />} />
-      </Routes>
-    </BrowserRouter>
+    <LoadingProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/viewer" element={<ViewerPage />} />
+        </Routes>
+      </BrowserRouter>
+    </LoadingProvider>
   )
 }
 
