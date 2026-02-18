@@ -1242,6 +1242,37 @@ export default function ChromosomeViewer3D({
         calculateGenePosition();
     }, [selectedGene, tssMode, genes, beads, startValue, endValue]);
 
+    // Calculate TSS position for filtering enhancer bins (always calculates TSS regardless of tssMode)
+    const tssPosition = useMemo(() => {
+        if (!selectedGene || !genes.length || !beads.length) return null;
+        
+        const gene = genes.find(g => g.symbol === selectedGene);
+        if (!gene) return null;
+        
+        const resolution = 5000;
+        const gene_begin = gene.start;
+        const gene_end = gene.end;
+        const orientation = gene.orientation;
+        
+        const relative_begin = gene_begin - startValue;
+        const relative_end = gene_end - startValue;
+        
+        let tss_bin: number;
+        if (orientation === 'plus') {
+            tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
+        } else if (orientation === 'minus') {
+            tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
+        } else {
+            tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
+        }
+        
+        // Check if the bin is valid
+        if (tss_bin >= 0 && tss_bin < beads.length) {
+            return tss_bin;
+        }
+        return null;
+    }, [selectedGene, genes, beads, startValue]);
+
     // Fetch enhancer bins density from ChromHMM data (state="Enh")
     useEffect(() => {
         if (!chromHMMData.length) {
@@ -1281,23 +1312,25 @@ export default function ChromosomeViewer3D({
         return combined.sort((a, b) => a.start - b.start);
     }, [enhancerBinsDensity, customEnhancerBins]);
 
-    // Filter enhancer bins that don't overlap with TSS bead positions
+    // Filter enhancer bins that don't overlap with TSS bead position (only TSS, not entire gene region)
     const filteredEnhancerBins = useMemo(() => {
         if (!allEnhancerBins.length) return [];
         
         return allEnhancerBins
             .map((bin, idx) => ({ bin, originalIndex: idx }))
             .filter(({ bin }) => {
-                // Check if this enhancer bin overlaps with any gene position bead
-                const overlapsWithTss = genePositions.some(beadIndex => {
-                    const genomicStart = startValue + (beadIndex * 5000);
-                    const genomicEnd = genomicStart + 5000;
-                    return genomicStart < bin.end && genomicEnd > bin.start;
-                });
+                // If no TSS position, keep all bins
+                if (tssPosition === null) return true;
+                
+                // Check if this enhancer bin overlaps with TSS bead only
+                const tssGenomicStart = startValue + (tssPosition * 5000);
+                const tssGenomicEnd = tssGenomicStart + 5000;
+                const overlapsWithTss = tssGenomicStart < bin.end && tssGenomicEnd > bin.start;
+                
                 // Keep bins that don't overlap with TSS
                 return !overlapsWithTss;
             });
-    }, [allEnhancerBins, genePositions, startValue]);
+    }, [allEnhancerBins, tssPosition, startValue]);
 
     // Calculate enhancer bead indices
     useEffect(() => {
@@ -2052,13 +2085,29 @@ export default function ChromosomeViewer3D({
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px"}}>
                     <span style={{ fontSize: "12px" }}>TSS:</span>
-                    <Switch
-                        checked={tssMode}
-                        onChange={setTssMode}
-                        loading={genePositionLoading}
-                        disabled={!selectedGene}
-                        size="small"
-                    />
+                    <ConfigProvider
+                        theme={{
+                            components: {
+                                Switch: {
+                                    colorPrimary: "rgba(96, 165, 180, 0.95)",
+                                    colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
+                                    handleBg: "rgba(255, 255, 255, 0.95)",
+                                    colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
+                                    colorTextTertiary: "rgba(71, 85, 105, 0.7)",
+                                    trackPadding: 2,
+                                }
+                            }
+                        }}
+                    >
+                        <Switch
+                            checked={tssMode}
+                            onChange={setTssMode}
+                            loading={genePositionLoading}
+                            disabled={!selectedGene}
+                            size="small"
+                            style={{ boxShadow: "none", outline: "none" }}
+                        />
+                    </ConfigProvider>
                 </div>
                 
                 {/* ChromHMM State Selector */}
@@ -2107,7 +2156,7 @@ export default function ChromosomeViewer3D({
                         <Popover
                             title={<span style={{ color: "#fff" }}>Select Enhancer Bins</span>}
                             content={
-                                <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -16px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
                                     <div style={{ 
                                         maxHeight: "300px", 
                                         overflowY: "auto",
@@ -2206,12 +2255,28 @@ export default function ChromosomeViewer3D({
                                         {/* Show Analysis Results Switch */}
                                         <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
                                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                                <Switch
-                                                    size="small"
-                                                    checked={showAnalysisResult}
-                                                    onChange={setShowAnalysisResult}
-                                                    disabled={!isPromoterAnalysisActive}
-                                                />
+                                                <ConfigProvider
+                                                    theme={{
+                                                        components: {
+                                                            Switch: {
+                                                                colorPrimary: "rgba(96, 165, 180, 0.95)",
+                                                                colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
+                                                                handleBg: "rgba(255, 255, 255, 0.95)",
+                                                                colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
+                                                                colorTextTertiary: "rgba(71, 85, 105, 0.7)",
+                                                                trackPadding: 2,
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <Switch
+                                                        size="small"
+                                                        checked={showAnalysisResult}
+                                                        onChange={setShowAnalysisResult}
+                                                        disabled={!isPromoterAnalysisActive}
+                                                        style={{ boxShadow: "none", outline: "none" }}
+                                                    />
+                                                </ConfigProvider>
                                                 <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>Show Results</span>
                                             </div>
                                         </div>
@@ -2224,6 +2289,9 @@ export default function ChromosomeViewer3D({
                                             {availableKValues.length > 0 ? (
                                                 <ConfigProvider
                                                     theme={{
+                                                        token: {
+                                                            colorPrimary: "#64748b",
+                                                        },
                                                         components: {
                                                             Tree: {
                                                                 colorBgContainer: "transparent",
@@ -2231,6 +2299,14 @@ export default function ChromosomeViewer3D({
                                                                 colorTextDescription: "rgba(255,255,255,0.65)",
                                                                 controlItemBgHover: "rgba(100, 116, 139, 0.3)",
                                                                 controlItemBgActive: "rgba(100, 116, 139, 0.5)",
+                                                                colorPrimary: "#64748b",
+                                                                colorPrimaryHover: "#94a3b8",
+                                                            },
+                                                            Checkbox: {
+                                                                colorPrimary: "#64748b",
+                                                                colorPrimaryHover: "#94a3b8",
+                                                                colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                                colorBorder: "rgba(100, 116, 139, 0.6)",
                                                             }
                                                         }
                                                     }}

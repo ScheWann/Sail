@@ -38,3 +38,83 @@
 .read-the-docs {
   color: #888;
 }
+
+/* Remove focus ring from antd switches and checkboxes */
+.ant-switch:focus,
+.ant-switch:focus-visible,
+.ant-switch-checked:focus,
+.ant-switch-checked:focus-visible {
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.ant-switch:focus-within {
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.ant-checkbox-wrapper:focus-within .ant-checkbox-inner,
+.ant-checkbox-input:focus + .ant-checkbox-inner,
+.ant-checkbox-input:focus-visible + .ant-checkbox-inner {
+  border-color: rgba(71, 85, 105, 0.6) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.ant-tree-checkbox:focus-within .ant-tree-checkbox-inner,
+.ant-tree-checkbox-checked:focus-within .ant-tree-checkbox-inner {
+  border-color: rgba(71, 85, 105, 0.6) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+/* Tree checkbox checked state - match Enhancer Bins style */
+.ant-tree-checkbox-checked .ant-tree-checkbox-inner,
+.ant-tree .ant-tree-checkbox-checked .ant-tree-checkbox-inner,
+[class*="ant-tree"] [class*="checkbox-checked"] [class*="checkbox-inner"] {
+  background-color: rgba(100, 116, 139, 0.9) !important;
+  border-color: rgba(100, 116, 139, 0.9) !important;
+}
+
+.ant-tree-checkbox-checked:hover .ant-tree-checkbox-inner,
+.ant-tree .ant-tree-checkbox-checked:hover .ant-tree-checkbox-inner {
+  background-color: rgba(148, 163, 184, 0.9) !important;
+  border-color: rgba(148, 163, 184, 0.9) !important;
+}
+
+/* Tree checkbox indeterminate state */
+.ant-tree-checkbox-indeterminate .ant-tree-checkbox-inner::after,
+.ant-tree .ant-tree-checkbox-indeterminate .ant-tree-checkbox-inner::after,
+[class*="ant-tree"] [class*="checkbox-indeterminate"] [class*="checkbox-inner"]::after {
+  background-color: rgba(100, 116, 139, 0.9) !important;
+}
+
+/* Tree checkbox unchecked state */
+.ant-tree-checkbox .ant-tree-checkbox-inner,
+.ant-tree .ant-tree-checkbox .ant-tree-checkbox-inner {
+  background-color: rgba(55, 65, 81, 0.6) !important;
+  border-color: rgba(100, 116, 139, 0.6) !important;
+}
+
+.ant-tree-checkbox:hover .ant-tree-checkbox-inner,
+.ant-tree .ant-tree-checkbox:hover .ant-tree-checkbox-inner {
+  border-color: rgba(148, 163, 184, 0.9) !important;
+}
+
+/* Remove focus ring from antd buttons (but keep hover blue border) */
+.ant-btn:focus,
+.ant-btn:focus-visible {
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+/* Reset border on focus when not hovering */
+.ant-btn:focus:not(:hover),
+.ant-btn:focus-visible:not(:hover) {
+  border-color: rgba(100, 116, 139, 0.6) !important;
+}
+
+/* Keep blue border on hover */
+.ant-btn:hover {
+  border-color: #1677ff !important;
+}
