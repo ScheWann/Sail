@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -82,13 +82,16 @@ function matchBeadsToTracks(
 }
 
 // Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
-    const numTracks = beads[0]?.trackValues.length || 5;
+function ChromosomePipeline({ beads, enabledTrackIndices }: { beads: BeadData[]; enabledTrackIndices?: number[] }) {
+    const totalTracks = beads[0]?.trackValues.length || 5;
+    // Use all tracks if enabledTrackIndices is not provided
+    const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
+    const numTracks = activeTrackIndices.length;
     const beadRadius = 0.8;
     const maxRadarRadius = 20;
     const scale = 1;
 
-    if (beads.length < 2) return null;
+    if (beads.length < 2 || numTracks === 0) return null;
 
     // Calculate both baseline and actual radar vertices for each bead
     const beadBaselineVertices = beads.map((bead, beadIndex) => {
@@ -169,7 +172,9 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
         
         for (let i = 0; i < numTracks; i++) {
             const angle = (i / numTracks) * Math.PI * 2;
-            const trackValue = bead.trackValues[i];
+            // Use the actual track index to get the correct track value
+            const trackIdx = activeTrackIndices[i];
+            const trackValue = bead.trackValues[trackIdx];
             
             // Baseline vertex (white skeleton)
             const baselineX = Math.cos(angle) * baselineRadius;
@@ -310,8 +315,9 @@ function ChromosomePipeline({ beads }: { beads: BeadData[] }) {
             const segmentBaselinePoints = baselinePoints.slice(startIdx, endIdx);
             const segmentActualPoints = actualPoints.slice(startIdx, endIdx);
             
-            // Add track-specific color
-            const trackColor = new THREE.Color(TRACK_COLORS[trackIdx % TRACK_COLORS.length]);
+            // Add track-specific color based on original track index
+            const originalTrackIdx = activeTrackIndices[trackIdx];
+            const trackColor = new THREE.Color(TRACK_COLORS[originalTrackIdx % TRACK_COLORS.length]);
             
             // Create triangles between interpolated points
             for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
@@ -592,6 +598,7 @@ function ChromosomeScene({
     hoveredRing,
     setHoveredRing,
     selectedKValues,
+    enabledTrackIndices,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
@@ -607,6 +614,7 @@ function ChromosomeScene({
     hoveredRing: {type: string, index: number} | null;
     setHoveredRing: (ring: {type: string, index: number} | null) => void;
     selectedKValues: number[];
+    enabledTrackIndices: number[];
 }) {
     return (
         <group>
@@ -624,7 +632,7 @@ function ChromosomeScene({
             />
             
             {/* Connected pipeline with track surfaces */}
-            <ChromosomePipeline beads={beads} />
+            <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} />
             
             {/* Rings for significant combinations from API (filtered by k values) */}
             {showAnalysisResult && significantCombinations
@@ -709,12 +717,23 @@ function ChromosomeScene({
 
 // Main component
 // Component for 2D Radar Plot
-function RadarPlot2D({ beadData, trackNames }: { beadData: BeadData; trackNames: string[] }) {
+function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: BeadData; trackNames: string[]; enabledTrackIndices?: number[] }) {
     const size = 200;
     const centerX = size / 2;
     const centerY = size / 2;
     const radius = 60;
-    const numTracks = trackNames.length;
+    
+    // Use all tracks if enabledTrackIndices is not provided
+    const activeIndices = enabledTrackIndices ?? Array.from({ length: trackNames.length }, (_, i) => i);
+    const numTracks = activeIndices.length;
+    
+    if (numTracks === 0) {
+        return (
+            <div style={{ marginTop: "15px", color: "rgba(255,255,255,0.5)", fontSize: "12px", textAlign: "center" }}>
+                No tracks enabled
+            </div>
+        );
+    }
     
     // Calculate polygon points from origin to actual signal values
     const actualPoints = [];
@@ -722,8 +741,10 @@ function RadarPlot2D({ beadData, trackNames }: { beadData: BeadData; trackNames:
     for (let i = 0; i < numTracks; i++) {
         const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2; // Start from top
         
+        // Get the original track index
+        const originalIdx = activeIndices[i];
         // Actual signal point from center (origin)
-        const trackValue = beadData.trackValues[i] || 0;
+        const trackValue = beadData.trackValues[originalIdx] || 0;
         const actualRadius = trackValue * radius; // Direct scaling from origin
         const actualX = centerX + Math.cos(angle) * actualRadius;
         const actualY = centerY + Math.sin(angle) * actualRadius;
@@ -764,23 +785,23 @@ function RadarPlot2D({ beadData, trackNames }: { beadData: BeadData; trackNames:
                     strokeWidth="1.5"
                 />
                 
-                {/* Track labels */}
-                {trackNames.map((name, i) => {
+                {/* Track labels - use original indices for colors */}
+                {activeIndices.map((originalIdx, i) => {
                     const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2;
                     const labelRadius = radius + 12;
                     const x = centerX + Math.cos(angle) * labelRadius;
                     const y = centerY + Math.sin(angle) * labelRadius;
                     return (
                         <text 
-                            key={i} 
+                            key={originalIdx} 
                             x={x} 
                             y={y} 
-                            fill={TRACK_COLORS[i % TRACK_COLORS.length]} 
+                            fill={TRACK_COLORS[originalIdx % TRACK_COLORS.length]} 
                             fontSize="8" 
                             textAnchor="middle" 
                             dominantBaseline="central"
                         >
-                            {name}
+                            {trackNames[originalIdx]}
                         </text>
                     );
                 })}
@@ -843,6 +864,7 @@ export default function ChromosomeViewer3D({
     const [tableKey, setTableKey] = useState(0);
     const searchInput = useRef<any>(null);
     const [addedTracks, setAddedTracks] = useState<any[]>([]);
+    const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
 
     // ChromHMM states
     const [chromHMMData, setChromHMMData] = useState<ChromHMMBin[]>([]);
@@ -1140,6 +1162,24 @@ export default function ChromosomeViewer3D({
         setEnhancerBinsDensity(enhancerBins);
         setEnhancerBinsLoading(false);
     }, [chromHMMData]);
+
+    // Filter enhancer bins that don't overlap with TSS bead positions
+    const filteredEnhancerBins = useMemo(() => {
+        if (!enhancerBinsDensity.length) return [];
+        
+        return enhancerBinsDensity
+            .map((bin, idx) => ({ bin, originalIndex: idx }))
+            .filter(({ bin }) => {
+                // Check if this enhancer bin overlaps with any gene position bead
+                const overlapsWithTss = genePositions.some(beadIndex => {
+                    const genomicStart = startValue + (beadIndex * 5000);
+                    const genomicEnd = genomicStart + 5000;
+                    return genomicStart < bin.end && genomicEnd > bin.start;
+                });
+                // Keep bins that don't overlap with TSS
+                return !overlapsWithTss;
+            });
+    }, [enhancerBinsDensity, genePositions, startValue]);
 
     // Calculate enhancer bead indices
     useEffect(() => {
@@ -1622,6 +1662,27 @@ export default function ChromosomeViewer3D({
         message.info('Track removed');
     };
 
+    const toggleTrackVisibility = (trackId: string) => {
+        setDisabledTrackIds(prev => {
+            const newSet = new Set(prev);
+            if (newSet.has(trackId)) {
+                newSet.delete(trackId);
+            } else {
+                newSet.add(trackId);
+            }
+            return newSet;
+        });
+    };
+
+    // Calculate enabled track indices for initial tracks (used by ChromosomePipeline and RadarPlot2D)
+    const enabledTrackIndices = useMemo(() => {
+        const initialTracks = addedTracks.filter(t => t.type === 'initial');
+        return initialTracks
+            .map((track, index) => ({ index, id: track.id }))
+            .filter(item => !disabledTrackIds.has(item.id))
+            .map(item => item.index);
+    }, [addedTracks, disabledTrackIds]);
+
     if (error) {
         return (
             <div
@@ -1660,6 +1721,7 @@ export default function ChromosomeViewer3D({
                     hoveredRing={hoveredRing}
                     setHoveredRing={setHoveredRing}
                     selectedKValues={selectedKValues}
+                    enabledTrackIndices={enabledTrackIndices}
                 />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
@@ -1728,35 +1790,43 @@ export default function ChromosomeViewer3D({
                                     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
                                 };
                                 
+                                const isDisabled = disabledTrackIds.has(track.id);
                                 const baseColor = track.type === 'initial' ? track.color : '#52c41a';
-                                const bgColor = hexToRgba(baseColor, 0.7);
-                                const borderColor = baseColor;
+                                const bgColor = isDisabled 
+                                    ? 'rgba(100, 100, 100, 0.3)' 
+                                    : hexToRgba(baseColor, 0.7);
+                                const borderColor = isDisabled ? '#666' : baseColor;
+                                const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
                                 
                                 return (
                                     <Tag
                                         key={track.id}
                                         closable={track.type !== 'initial'}
                                         onClose={() => removeTrack(track.id)}
+                                        onClick={() => toggleTrackVisibility(track.id)}
                                         style={{ 
                                             fontSize: "10px",
                                             margin: 0,
                                             padding: "0 4px",
                                             lineHeight: "20px",
                                             backgroundColor: bgColor,
-                                            color: '#fff',
+                                            color: textColor,
                                             borderColor: borderColor,
                                             borderWidth: '1px',
-                                            borderStyle: 'solid',
+                                            borderStyle: isDisabled ? 'dashed' : 'solid',
                                             maxWidth: "100%",
                                             overflow: "hidden",
                                             textOverflow: "ellipsis",
                                             whiteSpace: "nowrap",
-                                            flex: "0 1 auto"
+                                            flex: "0 1 auto",
+                                            cursor: "pointer",
+                                            opacity: isDisabled ? 0.6 : 1,
+                                            transition: "all 0.2s ease"
                                         }}
-                                        title={track.type === 'initial' 
+                                        title={`${isDisabled ? '[Hidden] ' : ''}${track.type === 'initial' 
                                             ? `Initial: ${track.name}` 
                                             : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
-                                        }
+                                        } (Click to ${isDisabled ? 'show' : 'hide'})`}
                                     >
                                         {track.type === 'initial' 
                                             ? track.name 
@@ -1898,8 +1968,8 @@ export default function ChromosomeViewer3D({
                                                 onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
                                                 style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
                                             >
-                                                {enhancerBinsDensity.map((bin, idx) => (
-                                                    <Checkbox key={idx} value={idx} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
+                                                {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => (
+                                                    <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
                                                         <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
                                                             {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
                                                         </span>
@@ -1952,7 +2022,7 @@ export default function ChromosomeViewer3D({
                                     color: !selectedGene ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
                                 }}
                             >
-                                Enhancer Bins ({enhancerBinsDensity.length})
+                                Enhancer Bins
                             </Button>
                         </Popover>
 
@@ -2110,6 +2180,7 @@ export default function ChromosomeViewer3D({
                     <RadarPlot2D 
                         beadData={selectedBead} 
                         trackNames={trackNames}
+                        enabledTrackIndices={enabledTrackIndices}
                     />
                 )}
             </div>
