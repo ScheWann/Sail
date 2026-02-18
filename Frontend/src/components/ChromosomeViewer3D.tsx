@@ -2,8 +2,9 @@ import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider } from "antd";
-import { UnorderedListOutlined, SearchOutlined } from "@ant-design/icons";
+import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree } from "antd";
+import type { TreeDataNode } from "antd";
+import { UnorderedListOutlined, SearchOutlined, DownOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -682,7 +683,7 @@ function ChromosomeScene({
     significantCombinations,
     hoveredRing,
     setHoveredRing,
-    selectedKValues,
+    selectedCombinationKeys,
     enabledTrackIndices,
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
@@ -701,7 +702,7 @@ function ChromosomeScene({
     significantCombinations: SignificantCombination[];
     hoveredRing: {type: string, index: number} | null;
     setHoveredRing: (ring: {type: string, index: number} | null) => void;
-    selectedKValues: number[];
+    selectedCombinationKeys: string[];
     enabledTrackIndices: number[];
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
@@ -728,11 +729,11 @@ function ChromosomeScene({
             {/* Connected pipeline with track surfaces */}
             <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} />
             
-            {/* Rings for significant combinations from API (filtered by k values) */}
+            {/* Rings for significant combinations from API (filtered by selected combinations) */}
             {showAnalysisResult && significantCombinations
                 .map((combination, originalIdx) => {
-                    // Filter by selected k values and exclude k=1
-                    if (!selectedKValues.includes(combination.bead_ids.length) || combination.bead_ids.length <= 1) {
+                    // Filter by selected combination keys
+                    if (!selectedCombinationKeys.includes(`combo-${originalIdx}`)) {
                         return null;
                     }
                     
@@ -946,6 +947,7 @@ export default function ChromosomeViewer3D({
     // Combination filtering states
     const [availableKValues, setAvailableKValues] = useState<number[]>([]);
     const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
+    const [selectedCombinationKeys, setSelectedCombinationKeys] = useState<string[]>([]);
     const [kValuesPopoverOpen, setKValuesPopoverOpen] = useState(false);
 
     // Track table states
@@ -1440,12 +1442,15 @@ export default function ChromosomeViewer3D({
             setEnhancerGroups(groups);
             setSignificantCombinations(response.significant_combinations || []);
             
-            // Extract available k values from combinations (exclude k=1)
-            const kValues = [...new Set(response.significant_combinations.map(combo => combo.bead_ids.length))]
-                .filter(k => k > 1)  // Exclude k=1
+            // Extract available k values from combinations (now k > 2 from backend)
+            const kValues = [...new Set(response.significant_combinations.map(combo => combo.k))]
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
-            setSelectedKValues(kValues.filter(k => k >= 3)); // Default select k >= 3
+            setSelectedKValues(kValues); // Default select all k values
+            
+            // Default select all combination keys
+            const allCombinationKeys = response.significant_combinations.map((_, idx) => `combo-${idx}`);
+            setSelectedCombinationKeys(allCombinationKeys);
             setIsPromoterAnalysisActive(true);
             setShowAnalysisResult(true);
             message.success('Enhancer analysis completed');
@@ -1877,7 +1882,7 @@ export default function ChromosomeViewer3D({
                     significantCombinations={significantCombinations}
                     hoveredRing={hoveredRing}
                     setHoveredRing={setHoveredRing}
-                    selectedKValues={selectedKValues}
+                    selectedCombinationKeys={selectedCombinationKeys}
                     enabledTrackIndices={enabledTrackIndices}
                     pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                     onAddEnhancerConfirm={handleAddEnhancerConfirm}
@@ -2197,7 +2202,7 @@ export default function ChromosomeViewer3D({
                         <div style={{ marginTop: "8px" }}>
                             <Popover
                                 content={
-                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                    <div style={{ width: "320px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
                                         {/* Show Analysis Results Switch */}
                                         <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
                                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -2211,49 +2216,90 @@ export default function ChromosomeViewer3D({
                                             </div>
                                         </div>
                                         
-                                        {/* K Values Selection */}
-                                        <div style={{ maxHeight: "200px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
+                                        {/* Combination Tree Selection */}
+                                        <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
                                             <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff" }}>
-                                                Select Combination Sizes (k):
+                                                Select Combinations:
                                             </div>
-                                            <ConfigProvider
-                                                theme={{
-                                                    components: {
-                                                        Checkbox: {
-                                                            colorPrimary: "rgba(100, 116, 139, 0.9)",
-                                                            colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
-                                                            colorBgContainer: "rgba(55, 65, 81, 0.6)",
-                                                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                                            {availableKValues.length > 0 ? (
+                                                <ConfigProvider
+                                                    theme={{
+                                                        components: {
+                                                            Tree: {
+                                                                colorBgContainer: "transparent",
+                                                                colorText: "rgba(255,255,255,0.85)",
+                                                                colorTextDescription: "rgba(255,255,255,0.65)",
+                                                                controlItemBgHover: "rgba(100, 116, 139, 0.3)",
+                                                                controlItemBgActive: "rgba(100, 116, 139, 0.5)",
+                                                            }
                                                         }
-                                                    }
-                                                }}
-                                            >
-                                                {availableKValues.length > 0 ? (
-                                                    availableKValues.map(k => (
-                                                        <div key={k} style={{ marginBottom: "4px" }}>
-                                                            <Checkbox
-                                                                checked={selectedKValues.includes(k)}
-                                                                onChange={(e) => {
-                                                                    if (e.target.checked) {
-                                                                        setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
-                                                                    } else {
-                                                                        setSelectedKValues(selectedKValues.filter(v => v !== k));
-                                                                    }
-                                                                }}
-                                                                style={{ color: "rgba(255,255,255,0.85)" }}
-                                                            >
-                                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>
-                                                                    k={k} ({significantCombinations.filter(c => c.bead_ids.length === k).length})
-                                                                </span>
-                                                            </Checkbox>
-                                                        </div>
-                                                    ))
-                                                ) : (
-                                                    <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
-                                                        No combinations available. Run analysis first.
-                                                    </div>
-                                                )}
-                                            </ConfigProvider>
+                                                    }}
+                                                >
+                                                    <Tree
+                                                        checkable
+                                                        selectable={false}
+                                                        switcherIcon={<DownOutlined style={{ color: "rgba(255,255,255,0.65)" }} />}
+                                                        checkedKeys={selectedCombinationKeys}
+                                                        onCheck={(checkedKeys) => {
+                                                            const keys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
+                                                            setSelectedCombinationKeys(keys as string[]);
+                                                            // Update selectedKValues based on which k groups have any selected combinations
+                                                            const selectedKs = new Set<number>();
+                                                            (keys as string[]).forEach(key => {
+                                                                if (key.startsWith('combo-')) {
+                                                                    const idx = parseInt(key.replace('combo-', ''));
+                                                                    const combo = significantCombinations[idx];
+                                                                    if (combo) selectedKs.add(combo.k);
+                                                                }
+                                                            });
+                                                            setSelectedKValues([...selectedKs].sort((a, b) => a - b));
+                                                        }}
+                                                        treeData={(() => {
+                                                            // Group combinations by k value
+                                                            const groupedByK: Record<number, Array<{combo: SignificantCombination, originalIdx: number}>> = {};
+                                                            significantCombinations.forEach((combo, idx) => {
+                                                                if (!groupedByK[combo.k]) {
+                                                                    groupedByK[combo.k] = [];
+                                                                }
+                                                                groupedByK[combo.k].push({ combo, originalIdx: idx });
+                                                            });
+                                                            
+                                                            // Create tree data sorted by k, combinations sorted by global_percentage descending
+                                                            return availableKValues.map(k => {
+                                                                const combos = groupedByK[k] || [];
+                                                                // Sort by global_percentage descending
+                                                                combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
+                                                                
+                                                                return {
+                                                                    title: (
+                                                                        <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fff" }}>
+                                                                            k={k} <span style={{ fontWeight: "normal", color: "rgba(255,255,255,0.65)" }}>({combos.length} combinations)</span>
+                                                                        </span>
+                                                                    ),
+                                                                    key: `k-${k}`,
+                                                                    children: combos.map(({ combo, originalIdx }) => ({
+                                                                        title: (
+                                                                            <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
+                                                                                Beads: [{combo.bead_ids.join(', ')}]
+                                                                                <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
+                                                                                    {combo.global_percentage.toFixed(2)}%
+                                                                                </span>
+                                                                            </span>
+                                                                        ),
+                                                                        key: `combo-${originalIdx}`,
+                                                                    }))
+                                                                } as TreeDataNode;
+                                                            });
+                                                        })()}
+                                                        defaultExpandAll
+                                                        style={{ background: "transparent" }}
+                                                    />
+                                                </ConfigProvider>
+                                            ) : (
+                                                <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
+                                                    No combinations available. Run analysis first.
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 }
@@ -2276,7 +2322,7 @@ export default function ChromosomeViewer3D({
                                     }}
                                     disabled={!showEnhancerAnalysis || !analysisData}
                                 >
-                                    Filter Combinations{availableKValues.length > 0 ? ` (${selectedKValues.length}/${availableKValues.length})` : ''}
+                                    Filter Combinations{significantCombinations.length > 0 ? ` (${selectedCombinationKeys.filter(k => k.startsWith('combo-')).length}/${significantCombinations.length})` : ''}
                                 </Button>
                             </Popover>
                         </div>

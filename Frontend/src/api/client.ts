@@ -360,12 +360,15 @@ export interface SignificantCombination {
   count: number;
   k_category_total: number;
   proportion: number;
+  global_percentage: number;
+  k: number;
 }
 
 export interface EnhancerPromoterAnalysisResponse {
   beads: BeadEnrichmentData[];
   significant_combinations: SignificantCombination[];
   target_index: number;
+  total_samples: number;
 }
 
 // Export singleton instance

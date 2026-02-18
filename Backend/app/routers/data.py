@@ -749,25 +749,39 @@ async def enhancer_promoter_analysis(
             })
         
         # Prepare significant combinations in new format
+        # Calculate total samples for global percentage
+        total_samples = distance_df.shape[0]
+        
         significant_combinations_data = []
-        for record in joint_records[:10]:  # Top 10 combinations
+        for record in joint_records:
             k = record["regulation_k"]
+            # Only include combinations where k > 2
+            if k <= 2:
+                continue
+                
             bead_ids = record.get("enhancer_bead_indices", [])
             count = record["count"]
             k_category_total = category_counter.get(k, 0)
             proportion = count / k_category_total if k_category_total > 0 else 0.0
+            global_percentage = count / total_samples * 100 if total_samples > 0 else 0.0
             
             significant_combinations_data.append({
                 "bead_ids": bead_ids,
                 "count": count,
                 "k_category_total": k_category_total,
-                "proportion": float(proportion)
+                "proportion": float(proportion),
+                "global_percentage": float(global_percentage),
+                "k": int(k)
             })
+        
+        # Sort by k first, then by global_percentage descending within each k
+        significant_combinations_data.sort(key=lambda x: (x["k"], -x["global_percentage"]))
         
         return {
             "beads": beads_data,
             "significant_combinations": significant_combinations_data,
-            "target_index": target_index
+            "target_index": target_index,
+            "total_samples": total_samples
         }
         
     except HTTPException:
