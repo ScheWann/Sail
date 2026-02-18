@@ -30,6 +30,16 @@ interface BeadData {
     sampleData: SampleData;
 }
 
+interface ChromHMMBin {
+    state: string;
+    rgb: string;
+    bin_start: number;
+    bin_end: number;
+    center: number;
+    bead_index: number;
+    length: number;
+}
+
 // Color palette for different track regions
 const TRACK_COLORS = [
     "#ff6b6b", // Red
@@ -383,6 +393,7 @@ function BeadSphere({
     isSelected, 
     isGeneHighlighted,
     isEnhancerHighlighted,
+    isChromHMMHighlighted,
     beadIndex,
     showAnalysisResult,
     beadEnrichmentData,
@@ -394,6 +405,7 @@ function BeadSphere({
     isSelected: boolean;
     isGeneHighlighted: boolean;
     isEnhancerHighlighted: boolean;
+    isChromHMMHighlighted: boolean;
     beadIndex: number;
     showAnalysisResult: boolean;
     beadEnrichmentData: {[key: number]: number};
@@ -414,6 +426,8 @@ function BeadSphere({
         beadColor = "#ff4444"; // Red for gene highlight
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
+    } else if (isChromHMMHighlighted) {
+        beadColor = "#9C27B0"; // Purple for ChromHMM state highlight
     }
     
     return (
@@ -427,11 +441,11 @@ function BeadSphere({
                 <sphereGeometry args={[beadRadius, 16, 16]} />
                 <meshStandardMaterial
                     color={beadColor}
-                    transparent={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted}
-                    opacity={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted ? 0.15 : 0.9}
+                    transparent={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted}
+                    opacity={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted ? 0.15 : 0.9}
                     metalness={0.3}
                     roughness={0.1}
-                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted ? 0.5 : 0.3}
+                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted ? 0.5 : 0.3}
                 />
             </mesh>
             
@@ -514,6 +528,7 @@ function BeadsDisplay({
     onBeadClick,
     genePositions,
     enhancerBeadIndices,
+    chromHMMBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -523,6 +538,7 @@ function BeadsDisplay({
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
+    chromHMMBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: {[key: number]: number};
     isPromoterAnalysisActive: boolean;
@@ -546,6 +562,7 @@ function BeadsDisplay({
                         isSelected={selectedBead === bead}
                         isGeneHighlighted={genePositions.includes(index)}
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
+                        isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
                         beadIndex={index}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
@@ -565,6 +582,7 @@ function ChromosomeScene({
     onBeadClick,
     genePositions,
     enhancerBeadIndices,
+    chromHMMBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -579,6 +597,7 @@ function ChromosomeScene({
     onBeadClick: (bead: BeadData) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
+    chromHMMBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: {[key: number]: number};
     isPromoterAnalysisActive: boolean;
@@ -597,6 +616,7 @@ function ChromosomeScene({
                 onBeadClick={onBeadClick}
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
+                chromHMMBeadIndices={chromHMMBeadIndices}
                 showAnalysisResult={showAnalysisResult}
                 beadEnrichmentData={beadEnrichmentData}
                 isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -822,6 +842,12 @@ export default function ChromosomeViewer3D({
     const searchInput = useRef<any>(null);
     const [addedTracks, setAddedTracks] = useState<any[]>([]);
 
+    // ChromHMM states
+    const [chromHMMData, setChromHMMData] = useState<ChromHMMBin[]>([]);
+    const [chromHMMStates, setChromHMMStates] = useState<string[]>([]);
+    const [selectedChromHMMState, setSelectedChromHMMState] = useState<string | undefined>(undefined);
+    const [chromHMMBeadIndices, setChromHMMBeadIndices] = useState<number[]>([]);
+
     // Initialize addedTracks with trackNames from props
     useEffect(() => {
         const initialTracks = trackNames.map((name, index) => ({
@@ -860,29 +886,76 @@ export default function ChromosomeViewer3D({
             try {
                 setLoading(true);
 
-                // Fetch sample data (3D positions)
-                const sampleResponse = await apiClient.getSampleData({
-                    cell_line: cellLine,
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    sampleId: sampleId,
-                });
+                // Load sample data (3D positions) from local CSV
+                const positionCsvPath = '/Data/Example/Calu3_chr8_127200000_127750000_original_position.csv';
+                const positionResponse = await fetch(positionCsvPath);
+                const positionText = await positionResponse.text();
+                
+                // Parse CSV
+                const positionLines = positionText.trim().split('\n');
+                const allSampleData: SampleData[] = [];
+                
+                for (let i = 1; i < positionLines.length; i++) {
+                    const values = positionLines[i].split(',');
+                    allSampleData.push({
+                        pid: parseInt(values[0]),
+                        cell_line: values[1],
+                        chrId: values[2],
+                        sampleId: parseInt(values[3]),
+                        start_value: parseInt(values[4]),
+                        end_value: parseInt(values[5]),
+                        x: parseFloat(values[6]),
+                        y: parseFloat(values[7]),
+                        z: parseFloat(values[8])
+                    });
+                }
+                
+                // Filter by sampleId and sort by genomic position
+                const sampleData = allSampleData
+                    .filter(d => d.sampleId === sampleId)
+                    .sort((a, b) => a.start_value - b.start_value);
+                
+                if (sampleData.length === 0) {
+                    throw new Error(`No data found for sampleId: ${sampleId}`);
+                }
+                
+                console.log('Loaded sample positions:', sampleData.length, 'for sampleId:', sampleId);
 
-                // Fetch tracks data (binned values)
-                const tracksResponse = await apiClient.getTracksBinnedData({
+                // Load tracks data from local JSON
+                const tracksJsonPath = '/Data/Tracks/Calu3_chr8_127200000_127750000_tracks_data.json';
+                const tracksResponse = await fetch(tracksJsonPath);
+                const tracksJson = await tracksResponse.json();
+                
+                // Transform JSON data to match TracksBinnedDataResponse interface
+                const tracksData: TracksBinnedDataResponse = {
                     cell_line: cellLine,
                     chrId: chrId,
                     start_value: startValue,
                     end_value: endValue,
-                    tracks: trackNames,
-                    normalize: normalize,
-                });
+                    bin_size: tracksJson.region.bin_size,
+                    normalized: normalize,
+                    tracks: {}
+                };
+                
+                // Add each track's data (use normalized if requested, otherwise raw)
+                for (const trackName of trackNames) {
+                    if (tracksJson.tracks[trackName]) {
+                        const trackData = normalize 
+                            ? tracksJson.tracks[trackName].normalized 
+                            : tracksJson.tracks[trackName].raw;
+                        
+                        tracksData.tracks[trackName] = {
+                            data: trackData
+                        };
+                    }
+                }
+                
+                console.log('Loaded tracks data:', Object.keys(tracksData.tracks));
 
                 // Match track values to sample positions
                 const beadsData = matchBeadsToTracks(
-                    sampleResponse.data,
-                    tracksResponse,
+                    sampleData,
+                    tracksData,
                     trackNames,
                 );
 
@@ -899,20 +972,46 @@ export default function ChromosomeViewer3D({
         fetchData();
     }, [cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
 
-    // Fetch genes list when chromosome region changes
+    // Fetch genes list from local CSV
     useEffect(() => {
         const fetchGenes = async () => {
             try {
                 setGenesLoading(true);
-                const genesResponse = await apiClient.getGenesList({
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                });
                 
-                if (genesResponse.success) {
-                    setGenes(genesResponse.genes);
+                const genesCsvPath = '/Data/gene_list.csv';
+                const response = await fetch(genesCsvPath);
+                const csvText = await response.text();
+                
+                // Parse TSV
+                const lines = csvText.trim().split('\n');
+                const genesList: Gene[] = [];
+                
+                // Extract chromosome number from chrId (e.g., "chr8" -> "8")
+                const chrNumber = chrId.replace('chr', '');
+                
+                for (let i = 1; i < lines.length; i++) {
+                    const values = lines[i].split('\t');
+                    const chromosome = values[0];
+                    const start = parseInt(values[1]);
+                    const end = parseInt(values[2]);
+                    const orientation = values[3];
+                    const symbol = values[4];
+                    
+                    // Filter genes in the current region
+                    if (chromosome === chrNumber && start < endValue && end > startValue) {
+                        genesList.push({
+                            symbol: symbol,
+                            chromosome: chrId,
+                            start: start,
+                            end: end,
+                            orientation: orientation,
+                            length: end - start
+                        });
+                    }
                 }
+                
+                console.log('Loaded genes in region:', genesList.length);
+                setGenes(genesList);
             } catch (err) {
                 console.error("Error loading genes:", err);
                 setGenes([]);
@@ -924,73 +1023,108 @@ export default function ChromosomeViewer3D({
         fetchGenes();
     }, [chrId, startValue, endValue]);
 
-    // Fetch gene positions when selected gene or TSS mode changes
+    // Calculate gene positions locally when selected gene or TSS mode changes
     useEffect(() => {
-        const fetchGenePosition = async () => {
-            if (!selectedGene) {
+        const calculateGenePosition = async () => {
+            if (!selectedGene || !genes.length || !beads.length) {
                 setGenePositions([]);
                 return;
             }
 
             try {
                 setGenePositionLoading(true);
-                const genePositionResponse = await apiClient.getGenePosition({
-                    cell_line: cellLine,
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    sampleId: sampleId,
-                    gene_name: selectedGene,
-                    tss_mode: tssMode,
-                    resolution: 5000
-                });
-
-                if (genePositionResponse.success) {
-                    setGenePositions(genePositionResponse.bin_indices);
-                } else {
+                
+                // Find the gene in the genes list
+                const gene = genes.find(g => g.symbol === selectedGene);
+                
+                if (!gene) {
+                    console.warn(`Gene ${selectedGene} not found in genes list`);
                     setGenePositions([]);
+                    return;
                 }
+                
+                const resolution = 5000;
+                const gene_begin = gene.start;
+                const gene_end = gene.end;
+                const orientation = gene.orientation;
+                
+                // Calculate gene bin indices (matching backend logic)
+                const relative_begin = gene_begin - startValue;
+                const relative_end = gene_end - startValue;
+                
+                const bin_start = Math.floor(Math.max(relative_begin, 0) / resolution);
+                const bin_end = Math.floor(Math.max(relative_end, 0) / resolution) + 1;
+                
+                let gene_bins: number[];
+                
+                if (tssMode) {
+                    // TSS mode: get only the TSS position
+                    if (orientation === 'plus') {
+                        gene_bins = [bin_start];
+                    } else if (orientation === 'minus') {
+                        // For minus strand, TSS is at the end position
+                        const tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
+                        gene_bins = [tss_bin];
+                    } else {
+                        console.warn(`Unknown gene orientation: ${orientation}`);
+                        gene_bins = [bin_start];
+                    }
+                } else {
+                    // Full gene mode: get all bins in gene region
+                    gene_bins = [];
+                    for (let i = bin_start; i <= bin_end; i++) {
+                        gene_bins.push(i);
+                    }
+                }
+                
+                // Filter bins that exist in the beads array
+                const valid_bins = gene_bins.filter(b => b >= 0 && b < beads.length);
+                
+                console.log(`Gene ${selectedGene}:`, {
+                    start: gene_begin,
+                    end: gene_end,
+                    orientation: orientation,
+                    tssMode: tssMode,
+                    bin_start: bin_start,
+                    bin_end: bin_end,
+                    valid_bins: valid_bins
+                });
+                
+                setGenePositions(valid_bins);
             } catch (err) {
-                console.error("Error loading gene position:", err);
+                console.error("Error calculating gene position:", err);
                 setGenePositions([]);
             } finally {
                 setGenePositionLoading(false);
             }
         };
 
-        fetchGenePosition();
-    }, [selectedGene, tssMode, cellLine, chrId, startValue, endValue, sampleId]);
+        calculateGenePosition();
+    }, [selectedGene, tssMode, genes, beads, startValue, endValue]);
 
-    // Fetch enhancer bins density
+    // Fetch enhancer bins density from ChromHMM data (state="Enh")
     useEffect(() => {
-        const fetchEnhancerBinsDensity = async () => {
-            if (!cellLine || !chrId) return;
-            
-            try {
-                setEnhancerBinsLoading(true);
-                const response = await apiClient.getEnhancerBinsDensity({
-                    cell_line: cellLine,
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    resolution: 5000
-                });
-                
-                if (response.success && response.bins_density) {
-                    setEnhancerBinsDensity(response.bins_density);
-                } else {
-                    setEnhancerBinsDensity([]);
-                }
-            } catch (err) {
-                console.error("Error fetching enhancer bins density:", err);
-                setEnhancerBinsDensity([]);
-            } finally {
-                setEnhancerBinsLoading(false);
-            }
-        };
-
-        fetchEnhancerBinsDensity();
-    }, [cellLine, chrId, startValue, endValue]);
+        if (!chromHMMData.length) {
+            setEnhancerBinsDensity([]);
+            return;
+        }
+        
+        setEnhancerBinsLoading(true);
+        
+        // Filter ChromHMM data for "Enh" state and convert to EnhancerBin format
+        const enhancerBins = chromHMMData
+            .filter(bin => bin.state === 'Enh')
+            .map(bin => ({
+                start: bin.bin_start,
+                end: bin.bin_end,
+                center: bin.center,
+                length: bin.length
+            }));
+        
+        console.log('Extracted enhancer bins from ChromHMM data:', enhancerBins.length);
+        setEnhancerBinsDensity(enhancerBins);
+        setEnhancerBinsLoading(false);
+    }, [chromHMMData]);
 
     // Calculate enhancer bead indices
     useEffect(() => {
@@ -1017,6 +1151,69 @@ export default function ChromosomeViewer3D({
         
         setEnhancerBeadIndices(indices);
     }, [selectedEnhancerBins, enhancerBinsDensity, beads, startValue]);
+
+    // Load ChromHMM CSV data
+    useEffect(() => {
+        const loadChromHMMData = async () => {
+            try {
+                const csvPath = '/Data/Calu3_chr8_127200000_127750000_all_chromhmm_bins.csv';
+                const response = await fetch(csvPath);
+                
+                if (!response.ok) {
+                    throw new Error(`Failed to load CSV: ${response.status}`);
+                }
+                
+                const csvText = await response.text();
+
+                // Parse CSV with proper handling of quoted fields
+                const lines = csvText.trim().split('\n');
+                
+                const parsedData: ChromHMMBin[] = [];
+                const statesSet = new Set<string>();
+                
+                for (let i = 1; i < lines.length; i++) {
+                    const line = lines[i];
+                    // Parse CSV line handling quoted fields
+                    const regex = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+                    const values = line.split(regex).map(v => v.replace(/^"|"$/g, ''));
+                    
+                    const bin: ChromHMMBin = {
+                        state: values[0].trim(),
+                        rgb: values[1].trim(),
+                        bin_start: parseInt(values[2]),
+                        bin_end: parseInt(values[3]),
+                        center: parseInt(values[4]),
+                        bead_index: parseInt(values[5]),
+                        length: parseInt(values[6])
+                    };
+                    parsedData.push(bin);
+                    statesSet.add(bin.state);
+                }
+                
+                setChromHMMData(parsedData);
+                setChromHMMStates(Array.from(statesSet).sort());
+            } catch (err) {
+                console.error("Error loading ChromHMM data:", err);
+            }
+        };
+
+        loadChromHMMData();
+    }, []);
+
+    // Calculate ChromHMM bead indices when state is selected
+    useEffect(() => {
+        if (!selectedChromHMMState || !chromHMMData.length) {
+            setChromHMMBeadIndices([]);
+            return;
+        }
+
+        const indices = chromHMMData
+            .filter(bin => bin.state === selectedChromHMMState)
+            .map(bin => bin.bead_index);
+        
+        const uniqueIndices = [...new Set(indices)];
+        setChromHMMBeadIndices(uniqueIndices);
+    }, [selectedChromHMMState, chromHMMData]);
 
     // Handle enhancer analysis
     const handleEnhancerAnalysis = async () => {
@@ -1394,7 +1591,6 @@ export default function ChromosomeViewer3D({
             } else {
                 message.info('All selected tracks are already added');
             }
-            console.log('Selected tracks:', selectedTrackData);
             // TODO: Handle track selection (e.g., add to visualization)
         }
         closeTrackTableModal();
@@ -1458,6 +1654,7 @@ export default function ChromosomeViewer3D({
                     onBeadClick={handleBeadClick}
                     genePositions={genePositions}
                     enhancerBeadIndices={enhancerBeadIndices}
+                    chromHMMBeadIndices={chromHMMBeadIndices}
                     showAnalysisResult={showAnalysisResult}
                     beadEnrichmentData={beadEnrichmentData}
                     isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -1481,8 +1678,8 @@ export default function ChromosomeViewer3D({
                     color: "#fff",
                     padding: "10px",
                     borderRadius: "8px",
-                    width: "225px",
-                    maxWidth: "225px",
+                    width: "250px",
+                    maxWidth: "250px",
                 }}
             >
                 {/* Tracks Button */}
@@ -1597,6 +1794,28 @@ export default function ChromosomeViewer3D({
                         size="small"
                     />
                 </div>
+                
+                {/* ChromHMM State Selector */}
+                <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
+                        <span style={{ fontSize: "12px" }}>ChromHMM State:</span>
+                        <Select
+                            placeholder="Select a state"
+                            size="small"
+                            value={selectedChromHMMState}
+                            onChange={setSelectedChromHMMState}
+                            style={{ width: "100%" }}
+                            showSearch
+                            allowClear
+                            options={chromHMMStates.map((state) => ({
+                                label: state,
+                                value: state,
+                            }))}
+                            notFoundContent="No states found"
+                        />
+                    </div>
+                </div>
+                
                 {/* Enhancer Bins Selector */}
                 {enhancerBinsDensity.length > 0 && (
                     <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
