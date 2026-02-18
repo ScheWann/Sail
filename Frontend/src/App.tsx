@@ -10,6 +10,7 @@ const DEFAULT_EXAMPLE_DATA = {
   chrId: 'chr8',
   startValue: 127200000,
   endValue: 127750000,
+  sampleId: 1422,
 }
 
 function ViewerPage() {
@@ -20,6 +21,7 @@ function ViewerPage() {
   const chrId = searchParams.get('chrId') || DEFAULT_EXAMPLE_DATA.chrId
   const startValue = parseInt(searchParams.get('startValue') || '', 10) || DEFAULT_EXAMPLE_DATA.startValue
   const endValue = parseInt(searchParams.get('endValue') || '', 10) || DEFAULT_EXAMPLE_DATA.endValue
+  const sampleId = parseInt(searchParams.get('sampleId') || '', 10) || DEFAULT_EXAMPLE_DATA.sampleId
 
   return (
     <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden' }}>
@@ -28,7 +30,7 @@ function ViewerPage() {
         chrId={chrId}
         startValue={startValue}
         endValue={endValue}
-        sampleId={0}
+        sampleId={sampleId}
         trackNames={['DNase', 'H3K4me1', 'H3K4me3', 'H3K27ac', 'H3K27me3']}
         normalize={true}
       />

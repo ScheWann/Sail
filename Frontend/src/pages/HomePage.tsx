@@ -6,12 +6,13 @@ import { useLoading } from '../contexts/LoadingContext';
 
 const { Title, Text } = Typography;
 
-// Example data definitions - add more entries here for additional example datasets
-const EXAMPLE_DATA_OPTIONS = [
-  'Calu3-Chr8-127200000-127750000',
+// Example data definitions - key is display name, value is sampleId
+const EXAMPLE_DATA_OPTIONS: Record<string, number> = {
+  'Calu3-Chr8-127200000-127750000': 1422,
   // Add more example data options here in the future
-  // e.g., 'HeLa-Chr1-50000000-51000000',
-];
+  // 'GM12878-Chr8-127200000-127750000': 4193,
+  // 'monocytes-Chr8-127200000-127750000': 2805,
+};
 
 // Parse example data option string to extract parameters
 const parseExampleDataOption = (option: string) => {
@@ -25,6 +26,7 @@ const parseExampleDataOption = (option: string) => {
     chrId: parts[1].toLowerCase(), // Convert Chr8 to chr8
     startValue: parseInt(parts[2], 10),
     endValue: parseInt(parts[3], 10),
+    sampleId: EXAMPLE_DATA_OPTIONS[option],
   };
 };
 
@@ -79,6 +81,7 @@ const HomePage = () => {
         chrId: params.chrId,
         startValue: params.startValue.toString(),
         endValue: params.endValue.toString(),
+        sampleId: params.sampleId.toString(),
       });
       navigate(`/viewer?${searchParams.toString()}`);
     } catch (error) {
@@ -88,7 +91,7 @@ const HomePage = () => {
     }
   };
 
-  const items: MenuProps['items'] = EXAMPLE_DATA_OPTIONS.map((option, index) => ({
+  const items: MenuProps['items'] = Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => ({
     key: `example-${index}`,
     label: (
       <span style={{ padding: '4px 8px', display: 'block', color: 'rgba(255, 255, 255, 0.85)' }}>
