@@ -2363,7 +2363,7 @@ export default function ChromosomeViewer3D({
                                 open={kValuesPopoverOpen}
                                 onOpenChange={setKValuesPopoverOpen}
                                 placement="left"
-                                align={{ offset: [-10, 0] }}
+                                align={{ offset: [-18, 0] }}
                                 overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
                                 overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
                             >
