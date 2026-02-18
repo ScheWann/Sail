@@ -177,6 +177,7 @@ class ApiClient {
     promoter_bead_indices: number[];
     resolution?: number;
     regulation_threshold?: number;
+    enhancer_bins?: EnhancerBin[];
   }) {
     const queryParams = new URLSearchParams({
       cell_line: params.cell_line,
@@ -203,8 +204,14 @@ class ApiClient {
       queryParams.append("regulation_threshold", params.regulation_threshold.toString());
     }
 
+    // Prepare request body with enhancer bins if provided
+    const body = params.enhancer_bins ? {
+      enhancer_bins: params.enhancer_bins
+    } : undefined;
+
     return this.request<EnhancerPromoterAnalysisResponse>(`/api/data/enhancer-promoter-analysis?${queryParams}`, {
       method: 'POST',
+      body: body ? JSON.stringify(body) : undefined,
     });
   }
 }

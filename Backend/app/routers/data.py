@@ -1,13 +1,22 @@
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 from pathlib import Path
 import pandas as pd
 import numpy as np
 import scipy.sparse as sp
 import pyBigWig
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
 
 router = APIRouter()
+class EnhancerBinData(BaseModel):
+    start: int
+    end: int
+    center: int
+    length: int
+
+class EnhancerPromoterRequest(BaseModel):
+    enhancer_bins: Optional[List[EnhancerBinData]] = None
 
 # Get the base directory
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -509,11 +518,15 @@ async def enhancer_promoter_analysis(
     enhancer_indices: List[int] = Query(..., description="List of selected enhancer indices"),
     promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
-    regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)")
+    regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
+    request_body: Optional[EnhancerPromoterRequest] = None
 ):
     """
     Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
     Based on the logic from enhancer_process.ipynb.
+    
+    If enhancer_bins is provided in the request body, it will be used directly.
+    Otherwise, the endpoint will try to fetch enhancer bins from the backend data.
     """
     try:
         # Load distance data
@@ -532,9 +545,22 @@ async def enhancer_promoter_analysis(
                               shape=distance_data["shape"])
         distance_df = pd.DataFrame(matrix.toarray())
         
-        # Get enhancer bins
-        bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
-        all_bins_density = bins_response["bins_density"]
+        # Get enhancer bins - either from request body or from backend
+        all_bins_density = None
+        if request_body and request_body.enhancer_bins:
+            # Use enhancer bins from request body (example data mode)
+            all_bins_density = [bin.model_dump() for bin in request_body.enhancer_bins]
+        else:
+            # Try to fetch from backend (normal mode)
+            try:
+                bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
+                all_bins_density = bins_response["bins_density"]
+            except HTTPException:
+                # If backend data not found, return error
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enhancer bins data not provided and not found on server. Please provide enhancer_bins in request body."
+                )
         
         if not all_bins_density or not enhancer_indices:
             return {

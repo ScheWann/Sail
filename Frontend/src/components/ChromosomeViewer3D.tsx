@@ -926,8 +926,6 @@ export default function ChromosomeViewer3D({
                     throw new Error(`No data found for sampleId: ${sampleId}`);
                 }
                 
-                console.log('Loaded sample positions:', sampleData.length, 'for sampleId:', sampleId);
-                
                 if (globalLoading) {
                     updateProgress(78, 'Processing tracks data...');
                 }
@@ -960,9 +958,7 @@ export default function ChromosomeViewer3D({
                         };
                     }
                 }
-                
-                console.log('Loaded tracks data:', Object.keys(tracksData.tracks));
-                
+
                 if (globalLoading) {
                     updateProgress(85, 'Building 3D chromosome structure...');
                 }
@@ -1040,8 +1036,7 @@ export default function ChromosomeViewer3D({
                         });
                     }
                 }
-                
-                console.log('Loaded genes in region:', genesList.length);
+
                 setGenes(genesList);
             } catch (err) {
                 console.error("Error loading genes:", err);
@@ -1111,16 +1106,6 @@ export default function ChromosomeViewer3D({
                 // Filter bins that exist in the beads array
                 const valid_bins = gene_bins.filter(b => b >= 0 && b < beads.length);
                 
-                console.log(`Gene ${selectedGene}:`, {
-                    start: gene_begin,
-                    end: gene_end,
-                    orientation: orientation,
-                    tssMode: tssMode,
-                    bin_start: bin_start,
-                    bin_end: bin_end,
-                    valid_bins: valid_bins
-                });
-                
                 setGenePositions(valid_bins);
             } catch (err) {
                 console.error("Error calculating gene position:", err);
@@ -1151,8 +1136,7 @@ export default function ChromosomeViewer3D({
                 center: bin.center,
                 length: bin.length
             }));
-        
-        console.log('Extracted enhancer bins from ChromHMM data:', enhancerBins.length);
+
         setEnhancerBinsDensity(enhancerBins);
         setEnhancerBinsLoading(false);
     }, [chromHMMData]);
@@ -1264,7 +1248,8 @@ export default function ChromosomeViewer3D({
                 enhancer_indices: selectedEnhancerBins,
                 promoter_bead_indices: genePositions,
                 resolution: 5000,
-                regulation_threshold: 114.292
+                regulation_threshold: 114.292,
+                enhancer_bins: enhancerBinsDensity
             });
 
             setAnalysisData(response);
@@ -1811,6 +1796,7 @@ export default function ChromosomeViewer3D({
                         loading={genesLoading}
                         style={{ width: "100%" }}
                         showSearch
+                        allowClear
                         options={genes.map((gene) => ({
                             label: gene.symbol,
                             value: gene.symbol,
@@ -1957,12 +1943,13 @@ export default function ChromosomeViewer3D({
                             <Button
                                 size="small"
                                 loading={enhancerBinsLoading}
+                                disabled={!selectedGene}
                                 icon={<UnorderedListOutlined />}
                                 style={{ 
                                     width: "100%",
-                                    background: "rgba(55, 65, 81, 0.9)",
+                                    background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
                                     borderColor: "rgba(100, 116, 139, 0.6)",
-                                    color: "rgba(255, 255, 255, 0.85)"
+                                    color: !selectedGene ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
                                 }}
                             >
                                 Enhancer Bins ({enhancerBinsDensity.length})
