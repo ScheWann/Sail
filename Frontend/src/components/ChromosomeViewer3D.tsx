@@ -1886,8 +1886,15 @@ export default function ChromosomeViewer3D({
                         <Popover
                             title={<span style={{ color: "#fff" }}>Select Enhancer Bins</span>}
                             content={
-                                <div style={{ minWidth: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -16px", padding: "12px 16px" }}>
-                                    <div style={{ maxHeight: "300px", overflowY: "auto", marginBottom: "5px" }}>
+                                <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -16px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                    <div style={{ 
+                                        maxHeight: "300px", 
+                                        overflowY: "auto",
+                                        overflowX: "hidden",
+                                        marginBottom: "5px",
+                                        scrollbarWidth: "none",
+                                        msOverflowStyle: "none",
+                                    }} className="hide-scrollbar">
                                         <ConfigProvider
                                             theme={{
                                                 components: {
@@ -1903,11 +1910,11 @@ export default function ChromosomeViewer3D({
                                             <Checkbox.Group
                                                 value={selectedEnhancerBins}
                                                 onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
-                                                style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
+                                                style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
                                             >
                                                 {enhancerBinsDensity.map((bin, idx) => (
-                                                    <Checkbox key={idx} value={idx} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)" }}>
-                                                        <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)" }}>
+                                                    <Checkbox key={idx} value={idx} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
+                                                        <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
                                                             {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
                                                         </span>
                                                     </Checkbox>
@@ -1924,6 +1931,7 @@ export default function ChromosomeViewer3D({
                                             disabled={selectedEnhancerBins.length < 2 || !selectedGene}
                                             onClick={handleEnhancerAnalysis}
                                             style={{
+                                                width: "200px",
                                                 background: selectedEnhancerBins.length < 2 || !selectedGene 
                                                     ? "rgba(55, 65, 81, 0.5)" 
                                                     : "rgba(55, 65, 81, 0.9)",
@@ -1942,6 +1950,7 @@ export default function ChromosomeViewer3D({
                             open={enhancerBinsPopoverOpen}
                             onOpenChange={setEnhancerBinsPopoverOpen}
                             placement="left"
+                            align={{ offset: [-18, 0] }}
                             overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
                             overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
                         >
@@ -1951,9 +1960,9 @@ export default function ChromosomeViewer3D({
                                 icon={<UnorderedListOutlined />}
                                 style={{ 
                                     width: "100%",
-                                    background: "rgba(216, 168, 101, 0.15)",
-                                    borderColor: "rgba(216, 168, 101, 0.5)",
-                                    color: "#D8A865"
+                                    background: "rgba(55, 65, 81, 0.9)",
+                                    borderColor: "rgba(100, 116, 139, 0.6)",
+                                    color: "rgba(255, 255, 255, 0.85)"
                                 }}
                             >
                                 Enhancer Bins ({enhancerBinsDensity.length})
@@ -1964,7 +1973,7 @@ export default function ChromosomeViewer3D({
                         <div style={{ marginTop: "8px" }}>
                             <Popover
                                 content={
-                                    <div style={{ minWidth: "250px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -16px", padding: "12px 16px" }}>
+                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
                                         {/* Show Analysis Results Switch */}
                                         <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
                                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -1974,40 +1983,53 @@ export default function ChromosomeViewer3D({
                                                     onChange={setShowAnalysisResult}
                                                     disabled={!isPromoterAnalysisActive}
                                                 />
-                                                <span style={{ fontSize: "12px", color: "rgba(255,255,255,0.85)" }}>Show Analysis Results</span>
+                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>Show Results</span>
                                             </div>
                                         </div>
                                         
                                         {/* K Values Selection */}
-                                        <div style={{ maxHeight: "200px", overflowY: "auto" }}>
-                                            <div style={{ marginBottom: "8px", fontWeight: "bold", color: "#fff" }}>
+                                        <div style={{ maxHeight: "200px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
+                                            <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff" }}>
                                                 Select Combination Sizes (k):
                                             </div>
-                                            {availableKValues.length > 0 ? (
-                                                availableKValues.map(k => (
-                                                    <div key={k} style={{ marginBottom: "4px" }}>
-                                                        <Checkbox
-                                                            checked={selectedKValues.includes(k)}
-                                                            onChange={(e) => {
-                                                                if (e.target.checked) {
-                                                                    setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
-                                                                } else {
-                                                                    setSelectedKValues(selectedKValues.filter(v => v !== k));
-                                                                }
-                                                            }}
-                                                            style={{ color: "rgba(255,255,255,0.85)" }}
-                                                        >
-                                                            <span style={{ color: "rgba(255,255,255,0.85)" }}>
-                                                                k = {k} ({significantCombinations.filter(c => c.bead_ids.length === k).length} combinations)
-                                                            </span>
-                                                        </Checkbox>
+                                            <ConfigProvider
+                                                theme={{
+                                                    components: {
+                                                        Checkbox: {
+                                                            colorPrimary: "rgba(100, 116, 139, 0.9)",
+                                                            colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
+                                                            colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                        }
+                                                    }
+                                                }}
+                                            >
+                                                {availableKValues.length > 0 ? (
+                                                    availableKValues.map(k => (
+                                                        <div key={k} style={{ marginBottom: "4px" }}>
+                                                            <Checkbox
+                                                                checked={selectedKValues.includes(k)}
+                                                                onChange={(e) => {
+                                                                    if (e.target.checked) {
+                                                                        setSelectedKValues([...selectedKValues, k].sort((a, b) => a - b));
+                                                                    } else {
+                                                                        setSelectedKValues(selectedKValues.filter(v => v !== k));
+                                                                    }
+                                                                }}
+                                                                style={{ color: "rgba(255,255,255,0.85)" }}
+                                                            >
+                                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>
+                                                                    k={k} ({significantCombinations.filter(c => c.bead_ids.length === k).length})
+                                                                </span>
+                                                            </Checkbox>
+                                                        </div>
+                                                    ))
+                                                ) : (
+                                                    <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
+                                                        No combinations available. Run analysis first.
                                                     </div>
-                                                ))
-                                            ) : (
-                                                <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
-                                                    No combinations available. Run analysis first.
-                                                </div>
-                                            )}
+                                                )}
+                                            </ConfigProvider>
                                         </div>
                                     </div>
                                 }
@@ -2015,6 +2037,7 @@ export default function ChromosomeViewer3D({
                                 open={kValuesPopoverOpen}
                                 onOpenChange={setKValuesPopoverOpen}
                                 placement="left"
+                                align={{ offset: [-10, 0] }}
                                 overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
                                 overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
                             >
@@ -2023,9 +2046,9 @@ export default function ChromosomeViewer3D({
                                     icon={<UnorderedListOutlined />}
                                     style={{ 
                                         width: "100%",
-                                        background: "rgba(156, 39, 176, 0.15)",
-                                        borderColor: "rgba(156, 39, 176, 0.5)",
-                                        color: "#ba68c8"
+                                        background: "rgba(55, 65, 81, 0.9)",
+                                        borderColor: "rgba(100, 116, 139, 0.6)",
+                                        color: "rgba(255, 255, 255, 0.85)"
                                     }}
                                     disabled={!showEnhancerAnalysis || !analysisData}
                                 >

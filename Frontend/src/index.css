@@ -117,3 +117,13 @@ button:focus-visible {
 .ant-dropdown .ant-dropdown-menu-item:hover {
   background: rgba(0, 217, 255, 0.2) !important;
 }
+
+/* Hide scrollbar but keep scroll functionality */
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
