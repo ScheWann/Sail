@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider } from "antd";
 import { UnorderedListOutlined, SearchOutlined } from "@ant-design/icons";
@@ -405,7 +405,10 @@ function BeadSphere({
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
-    onClick 
+    onClick,
+    showAddEnhancerPopup,
+    onAddEnhancerConfirm,
+    onAddEnhancerCancel,
 }: { 
     position: [number, number, number]; 
     beadData: BeadData;
@@ -417,7 +420,10 @@ function BeadSphere({
     showAnalysisResult: boolean;
     beadEnrichmentData: {[key: number]: number};
     isPromoterAnalysisActive: boolean;
-    onClick: (bead: BeadData) => void;
+    onClick: (bead: BeadData, beadIndex: number) => void;
+    showAddEnhancerPopup: boolean;
+    onAddEnhancerConfirm: () => void;
+    onAddEnhancerCancel: () => void;
 }) {
     // Determine bead radius - enlarge enhancer beads when highlighted or showing analysis results
     const baseBeadRadius = 3.5;
@@ -442,7 +448,7 @@ function BeadSphere({
             <mesh 
                 onClick={(e) => {
                     e.stopPropagation();
-                    onClick(beadData);
+                    onClick(beadData, beadIndex);
                 }}
             >
                 <sphereGeometry args={[beadRadius, 16, 16]} />
@@ -455,6 +461,76 @@ function BeadSphere({
                     emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted ? 0.5 : 0.3}
                 />
             </mesh>
+            
+            {/* Add to Enhancer Popup */}
+            {showAddEnhancerPopup && (
+                <Html
+                    position={[beadRadius + 5, beadRadius + 5, 0]}
+                    style={{
+                        transform: 'translate3d(0, 0, 0)',
+                        pointerEvents: 'auto',
+                    }}
+                    center={false}
+                    zIndexRange={[100, 0]}
+                >
+                    <div
+                        style={{
+                            background: 'rgba(30, 41, 59, 0.98)',
+                            border: '2px solid rgba(100, 116, 139, 0.6)',
+                            borderRadius: '12px',
+                            padding: '10px 12px',
+                            minWidth: '150px',
+                            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+                            color: '#fff',
+                            fontSize: '14px',
+                            whiteSpace: 'nowrap',
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div style={{ marginBottom: '14px', fontWeight: 600, fontSize: '15px' }}>
+                            Add to Enhancer Bins?
+                        </div>
+                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between' }}>
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onAddEnhancerCancel();
+                                }}
+                                style={{
+                                    padding: '2px 10px',
+                                    border: '1px solid rgba(100, 116, 139, 0.6)',
+                                    borderRadius: '6px',
+                                    background: 'rgba(55, 65, 81, 0.9)',
+                                    color: 'rgba(255, 255, 255, 0.85)',
+                                    cursor: 'pointer',
+                                    fontSize: '14px',
+                                    fontWeight: 500,
+                                }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onAddEnhancerConfirm();
+                                }}
+                                style={{
+                                    padding: '8px 18px',
+                                    border: '1px solid #D8A865',
+                                    borderRadius: '6px',
+                                    background: 'rgba(216, 168, 101, 0.9)',
+                                    color: '#fff',
+                                    cursor: 'pointer',
+                                    fontSize: '14px',
+                                    fontWeight: 600,
+                                }}
+                            >
+                                Confirm
+                            </button>
+                        </div>
+                    </div>
+                </Html>
+            )}
             
             {/* Enhancer Stripes - display parallel horizontal stripes ONLY on selected enhancer beads */}
             {showAnalysisResult && isEnhancerHighlighted && (() => {
@@ -539,16 +615,22 @@ function BeadsDisplay({
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
+    pendingEnhancerBeadIndex,
+    onAddEnhancerConfirm,
+    onAddEnhancerCancel,
 }: { 
     beads: BeadData[];
     selectedBead: BeadData | null;
-    onBeadClick: (bead: BeadData) => void;
+    onBeadClick: (bead: BeadData, beadIndex: number) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: {[key: number]: number};
     isPromoterAnalysisActive: boolean;
+    pendingEnhancerBeadIndex: number | null;
+    onAddEnhancerConfirm: () => void;
+    onAddEnhancerCancel: () => void;
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     
@@ -575,6 +657,9 @@ function BeadsDisplay({
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
                         onClick={onBeadClick}
+                        showAddEnhancerPopup={pendingEnhancerBeadIndex === index}
+                        onAddEnhancerConfirm={onAddEnhancerConfirm}
+                        onAddEnhancerCancel={onAddEnhancerCancel}
                     />
                 );
             })}
@@ -599,10 +684,13 @@ function ChromosomeScene({
     setHoveredRing,
     selectedKValues,
     enabledTrackIndices,
+    pendingEnhancerBeadIndex,
+    onAddEnhancerConfirm,
+    onAddEnhancerCancel,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
-    onBeadClick: (bead: BeadData) => void;
+    onBeadClick: (bead: BeadData, beadIndex: number) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
@@ -615,6 +703,9 @@ function ChromosomeScene({
     setHoveredRing: (ring: {type: string, index: number} | null) => void;
     selectedKValues: number[];
     enabledTrackIndices: number[];
+    pendingEnhancerBeadIndex: number | null;
+    onAddEnhancerConfirm: () => void;
+    onAddEnhancerCancel: () => void;
 }) {
     return (
         <group>
@@ -629,6 +720,9 @@ function ChromosomeScene({
                 showAnalysisResult={showAnalysisResult}
                 beadEnrichmentData={beadEnrichmentData}
                 isPromoterAnalysisActive={isPromoterAnalysisActive}
+                pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
+                onAddEnhancerConfirm={onAddEnhancerConfirm}
+                onAddEnhancerCancel={onAddEnhancerCancel}
             />
             
             {/* Connected pipeline with track surfaces */}
@@ -872,6 +966,10 @@ export default function ChromosomeViewer3D({
     const [selectedChromHMMState, setSelectedChromHMMState] = useState<string | undefined>(undefined);
     const [chromHMMBeadIndices, setChromHMMBeadIndices] = useState<number[]>([]);
 
+    // Add to Enhancer popup states
+    const [pendingEnhancerBeadIndex, setPendingEnhancerBeadIndex] = useState<number | null>(null);
+    const [customEnhancerBins, setCustomEnhancerBins] = useState<EnhancerBin[]>([]);
+
     // Initialize addedTracks with trackNames from props
     useEffect(() => {
         const initialTracks = trackNames.map((name, index) => ({
@@ -903,6 +1001,8 @@ export default function ChromosomeViewer3D({
         setHoveredRing(null);
         setAvailableKValues([]);
         setSelectedKValues([]);
+        setCustomEnhancerBins([]);
+        setPendingEnhancerBeadIndex(null);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
 
     useEffect(() => {
@@ -1163,11 +1263,27 @@ export default function ChromosomeViewer3D({
         setEnhancerBinsLoading(false);
     }, [chromHMMData]);
 
+    // Combine ChromHMM-derived and custom enhancer bins
+    const allEnhancerBins = useMemo(() => {
+        const combined = [...enhancerBinsDensity];
+        // Add custom bins that don't already exist
+        customEnhancerBins.forEach(customBin => {
+            const exists = combined.some(
+                bin => bin.start === customBin.start && bin.end === customBin.end
+            );
+            if (!exists) {
+                combined.push(customBin);
+            }
+        });
+        // Sort by start position
+        return combined.sort((a, b) => a.start - b.start);
+    }, [enhancerBinsDensity, customEnhancerBins]);
+
     // Filter enhancer bins that don't overlap with TSS bead positions
     const filteredEnhancerBins = useMemo(() => {
-        if (!enhancerBinsDensity.length) return [];
+        if (!allEnhancerBins.length) return [];
         
-        return enhancerBinsDensity
+        return allEnhancerBins
             .map((bin, idx) => ({ bin, originalIndex: idx }))
             .filter(({ bin }) => {
                 // Check if this enhancer bin overlaps with any gene position bead
@@ -1179,7 +1295,7 @@ export default function ChromosomeViewer3D({
                 // Keep bins that don't overlap with TSS
                 return !overlapsWithTss;
             });
-    }, [enhancerBinsDensity, genePositions, startValue]);
+    }, [allEnhancerBins, genePositions, startValue]);
 
     // Calculate enhancer bead indices
     useEffect(() => {
@@ -1190,7 +1306,7 @@ export default function ChromosomeViewer3D({
 
         const indices: number[] = [];
         selectedEnhancerBins.forEach(binIdx => {
-            const bin = enhancerBinsDensity[binIdx];
+            const bin = allEnhancerBins[binIdx];
             if (bin) {
                 // Find beads that overlap with this enhancer bin
                 beads.forEach((_, beadIndex) => {
@@ -1205,7 +1321,7 @@ export default function ChromosomeViewer3D({
         });
         
         setEnhancerBeadIndices(indices);
-    }, [selectedEnhancerBins, enhancerBinsDensity, beads, startValue]);
+    }, [selectedEnhancerBins, allEnhancerBins, beads, startValue]);
 
     // Load ChromHMM CSV data
     useEffect(() => {
@@ -1289,7 +1405,7 @@ export default function ChromosomeViewer3D({
                 promoter_bead_indices: genePositions,
                 resolution: 5000,
                 regulation_threshold: 114.292,
-                enhancer_bins: enhancerBinsDensity
+                enhancer_bins: allEnhancerBins
             });
 
             setAnalysisData(response);
@@ -1341,14 +1457,55 @@ export default function ChromosomeViewer3D({
         }
     };
 
-    // Handle bead click with toggle functionality
-    const handleBeadClick = (bead: BeadData) => {
+    // Handle bead click with toggle functionality and enhancer popup
+    const handleBeadClick = useCallback((bead: BeadData, beadIndex: number) => {
         if (selectedBead === bead) {
             setSelectedBead(null); // Deselect if clicking the same bead
+            setPendingEnhancerBeadIndex(null);
         } else {
             setSelectedBead(bead); // Select the new bead
+            // Show popup to add to enhancer
+            setPendingEnhancerBeadIndex(beadIndex);
         }
-    };
+    }, [selectedBead]);
+
+    // Handle confirm adding bead to enhancer
+    const handleAddEnhancerConfirm = useCallback(() => {
+        if (pendingEnhancerBeadIndex === null) return;
+        
+        // Calculate genomic coordinates for this bead
+        const resolution = 5000;
+        const binStart = startValue + (pendingEnhancerBeadIndex * resolution);
+        const binEnd = binStart + resolution;
+        const center = Math.floor((binStart + binEnd) / 2);
+        
+        // Check if this enhancer bin already exists
+        const existingBin = [...enhancerBinsDensity, ...customEnhancerBins].find(
+            bin => bin.start === binStart && bin.end === binEnd
+        );
+        
+        if (existingBin) {
+            message.info('This bead is already in the Enhancer Bins list');
+        } else {
+            // Create a new enhancer bin
+            const newEnhancerBin: EnhancerBin = {
+                start: binStart,
+                end: binEnd,
+                center: center,
+                length: resolution
+            };
+            
+            setCustomEnhancerBins(prev => [...prev, newEnhancerBin]);
+            message.success(`Enhancer bin added: ${binStart.toLocaleString()} - ${binEnd.toLocaleString()}`);
+        }
+        
+        setPendingEnhancerBeadIndex(null);
+    }, [pendingEnhancerBeadIndex, startValue, enhancerBinsDensity, customEnhancerBins]);
+
+    // Handle cancel adding bead to enhancer
+    const handleAddEnhancerCancel = useCallback(() => {
+        setPendingEnhancerBeadIndex(null);
+    }, []);
 
     // Track table functions
     const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {
@@ -1722,6 +1879,9 @@ export default function ChromosomeViewer3D({
                     setHoveredRing={setHoveredRing}
                     selectedKValues={selectedKValues}
                     enabledTrackIndices={enabledTrackIndices}
+                    pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
+                    onAddEnhancerConfirm={handleAddEnhancerConfirm}
+                    onAddEnhancerCancel={handleAddEnhancerCancel}
                 />
                 <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
             </Canvas>
@@ -1937,7 +2097,7 @@ export default function ChromosomeViewer3D({
                 </div>
                 
                 {/* Enhancer Bins Selector */}
-                {enhancerBinsDensity.length > 0 && (
+                {allEnhancerBins.length > 0 && (
                     <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
                         <Popover
                             title={<span style={{ color: "#fff" }}>Select Enhancer Bins</span>}
@@ -1968,13 +2128,20 @@ export default function ChromosomeViewer3D({
                                                 onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
                                                 style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
                                             >
-                                                {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => (
-                                                    <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
-                                                        <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
-                                                            {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
-                                                        </span>
-                                                    </Checkbox>
-                                                ))}
+                                                {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
+                                                    // Check if this is a custom (manually added) enhancer bin
+                                                    const isCustomBin = customEnhancerBins.some(
+                                                        cb => cb.start === bin.start && cb.end === bin.end
+                                                    );
+                                                    return (
+                                                        <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
+                                                            <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
+                                                                {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                                {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
+                                                            </span>
+                                                        </Checkbox>
+                                                    );
+                                                })}
                                             </Checkbox.Group>
                                         </ConfigProvider>
                                     </div>
