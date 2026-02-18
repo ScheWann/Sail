@@ -2135,7 +2135,7 @@ export default function ChromosomeViewer3D({
                 {allEnhancerBins.length > 0 && (
                     <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
                         <Popover
-                            title={<span style={{ color: "#fff" }}>Select Enhancer Bins</span>}
+                            title={<span style={{ color: "#fff" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
                             content={
                                 <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
                                     <div style={{ 
