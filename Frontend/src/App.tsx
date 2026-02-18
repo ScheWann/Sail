@@ -1,16 +1,32 @@
 import './App.css'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useSearchParams } from 'react-router-dom'
 import HomePage from './pages/HomePage'
 import ChromosomeViewer3D from './components/ChromosomeViewer3D'
 
+// Default values for example data
+const DEFAULT_EXAMPLE_DATA = {
+  cellLine: 'Calu3',
+  chrId: 'chr8',
+  startValue: 127200000,
+  endValue: 127750000,
+}
+
 function ViewerPage() {
+  const [searchParams] = useSearchParams()
+  
+  // Parse parameters from URL, fallback to defaults
+  const cellLine = searchParams.get('cellLine') || DEFAULT_EXAMPLE_DATA.cellLine
+  const chrId = searchParams.get('chrId') || DEFAULT_EXAMPLE_DATA.chrId
+  const startValue = parseInt(searchParams.get('startValue') || '', 10) || DEFAULT_EXAMPLE_DATA.startValue
+  const endValue = parseInt(searchParams.get('endValue') || '', 10) || DEFAULT_EXAMPLE_DATA.endValue
+
   return (
     <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden' }}>
       <ChromosomeViewer3D
-        cellLine="Calu3"
-        chrId="chr8"
-        startValue={127200000}
-        endValue={127750000}
+        cellLine={cellLine}
+        chrId={chrId}
+        startValue={startValue}
+        endValue={endValue}
         sampleId={0}
         trackNames={['DNase', 'H3K4me1', 'H3K4me3', 'H3K27ac', 'H3K27me3']}
         normalize={true}
