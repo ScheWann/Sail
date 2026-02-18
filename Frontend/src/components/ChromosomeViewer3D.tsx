@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag } from "antd";
+import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider } from "antd";
 import { UnorderedListOutlined, SearchOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
@@ -1696,17 +1696,32 @@ export default function ChromosomeViewer3D({
             >
                 {/* Tracks Button */}
                 <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
-                    <Dropdown
-                        menu={{
-                            items: trackItems,
-                            onClick: onClickTrackItem,
+                    <ConfigProvider
+                        theme={{
+                            components: {
+                                Button: {
+                                    defaultBg: "rgba(55, 65, 81, 0.9)",
+                                    defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                    defaultColor: "rgba(255, 255, 255, 0.85)",
+                                    defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                    defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                    defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                }
+                            }
                         }}
-                        placement="bottomLeft"
                     >
-                        <Button size='small' style={{ width: "100%" }}>
-                            ENCODE Tracks
-                        </Button>
-                    </Dropdown>
+                        <Dropdown
+                            menu={{
+                                items: trackItems,
+                                onClick: onClickTrackItem,
+                            }}
+                            placement="bottomLeft"
+                        >
+                            <Button size='small' style={{ width: "100%" }}>
+                                ENCODE Tracks
+                            </Button>
+                        </Dropdown>
+                    </ConfigProvider>
                     
                     {/* Display all tracks (initial + added) as tags */}
                     {addedTracks.length > 0 && (
@@ -1771,31 +1786,48 @@ export default function ChromosomeViewer3D({
 
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
                 <span style={{ fontSize: "12px" }}>Gene:</span>
-                <Select
-                    placeholder="Select a gene"
-                    size="small"
-                    value={selectedGene}
-                    onChange={setSelectedGene}
-                    loading={genesLoading}
-                    style={{ width: "100%" }}
-                    showSearch
-                    options={genes.map((gene) => ({
-                        label: gene.symbol,
-                        value: gene.symbol,
-                        start: gene.start,
-                        end: gene.end
-                    }))}
-                    optionRender={(option) => (
-                        <div>
-                            <div>{option.data.label}</div>
-                            <div style={{ fontSize: "12px", color: "#888" }}>
-                                {option.data.start.toLocaleString()} - {option.data.end.toLocaleString()}
+                <ConfigProvider
+                    theme={{
+                        components: {
+                            Select: {
+                                colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                colorBgElevated: "rgba(45, 55, 72, 0.98)",
+                                colorBorder: "rgba(100, 116, 139, 0.6)",
+                                colorText: "rgba(255, 255, 255, 0.85)",
+                                colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                colorIcon: "rgba(255, 255, 255, 0.6)",
+                                optionSelectedBg: "rgba(100, 116, 139, 0.4)",
+                                optionActiveBg: "rgba(100, 116, 139, 0.25)",
+                                selectorBg: "rgba(55, 65, 81, 0.9)",
+                            }
+                        }
+                    }}
+                >
+                    <Select
+                        placeholder="Select a gene"
+                        size="small"
+                        value={selectedGene}
+                        onChange={setSelectedGene}
+                        loading={genesLoading}
+                        style={{ width: "100%" }}
+                        showSearch
+                        options={genes.map((gene) => ({
+                            label: gene.symbol,
+                            value: gene.symbol,
+                            start: gene.start,
+                            end: gene.end
+                        }))}
+                        optionRender={(option) => (
+                            <div>
+                                <div>{option.data.label}</div>
+                                <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.5)" }}>
+                                    {option.data.start.toLocaleString()} - {option.data.end.toLocaleString()}
+                                </div>
                             </div>
-                        </div>
-                    )}
-                    notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
-                    popupClassName="dark-select-dropdown"
-                />
+                        )}
+                        notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
+                    />
+                </ConfigProvider>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px"}}>
                     <span style={{ fontSize: "12px" }}>TSS:</span>
@@ -1811,22 +1843,40 @@ export default function ChromosomeViewer3D({
                 {/* ChromHMM State Selector */}
                 <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
-                        <span style={{ fontSize: "12px" }}>ChromHMM State:</span>
-                        <Select
-                            placeholder="Select a state"
-                            size="small"
-                            value={selectedChromHMMState}
-                            onChange={setSelectedChromHMMState}
-                            style={{ width: "100%" }}
-                            showSearch
-                            allowClear
-                            options={chromHMMStates.map((state) => ({
-                                label: state,
-                                value: state,
-                            }))}
-                            notFoundContent="No states found"
-                            popupClassName="dark-select-dropdown"
-                        />
+                        <span style={{ fontSize: "12px" }}>ChromHMM:</span>
+                        <ConfigProvider
+                            theme={{
+                                components: {
+                                    Select: {
+                                        colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                        colorBgElevated: "rgba(45, 55, 72, 0.98)",
+                                        colorBorder: "rgba(100, 116, 139, 0.6)",
+                                        colorText: "rgba(255, 255, 255, 0.85)",
+                                        colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                        colorIcon: "rgba(255, 255, 255, 0.6)",
+                                        optionSelectedBg: "rgba(100, 116, 139, 0.4)",
+                                        optionActiveBg: "rgba(100, 116, 139, 0.25)",
+                                        selectorBg: "rgba(55, 65, 81, 0.9)",
+                                        clearBg: "rgba(71, 85, 105, 0.8)",
+                                    }
+                                }
+                            }}
+                        >
+                            <Select
+                                placeholder="Select a state"
+                                size="small"
+                                value={selectedChromHMMState}
+                                onChange={setSelectedChromHMMState}
+                                style={{ width: "100%" }}
+                                showSearch
+                                allowClear
+                                options={chromHMMStates.map((state) => ({
+                                    label: state,
+                                    value: state,
+                                }))}
+                                notFoundContent="No states found"
+                            />
+                        </ConfigProvider>
                     </div>
                 </div>
                 
@@ -1838,32 +1888,49 @@ export default function ChromosomeViewer3D({
                             content={
                                 <div style={{ minWidth: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -16px", padding: "12px 16px" }}>
                                     <div style={{ maxHeight: "300px", overflowY: "auto", marginBottom: "5px" }}>
-                                        <Checkbox.Group
-                                            value={selectedEnhancerBins}
-                                            onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
-                                            style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
+                                        <ConfigProvider
+                                            theme={{
+                                                components: {
+                                                    Checkbox: {
+                                                        colorPrimary: "rgba(100, 116, 139, 0.9)",
+                                                        colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
+                                                        colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                        colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                    }
+                                                }
+                                            }}
                                         >
-                                            {enhancerBinsDensity.map((bin, idx) => (
-                                                <Checkbox key={idx} value={idx} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)" }}>
-                                                    <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)" }}>
-                                                        {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
-                                                    </span>
-                                                </Checkbox>
-                                            ))}
-                                        </Checkbox.Group>
+                                            <Checkbox.Group
+                                                value={selectedEnhancerBins}
+                                                onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
+                                                style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}
+                                            >
+                                                {enhancerBinsDensity.map((bin, idx) => (
+                                                    <Checkbox key={idx} value={idx} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)" }}>
+                                                        <span style={{ fontSize: "11px", lineHeight: '1', color: "rgba(255,255,255,0.85)" }}>
+                                                            {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                        </span>
+                                                    </Checkbox>
+                                                ))}
+                                            </Checkbox.Group>
+                                        </ConfigProvider>
                                     </div>
                                     
-                                    <div style={{ paddingTop: "5px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
+                                    <div style={{ paddingTop: "10px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
                                         <Button
-                                            type="primary"
                                             size="small"
                                             block
                                             loading={enhancerAnalysisLoading}
-                                            disabled={!selectedEnhancerBins.length || !selectedGene}
+                                            disabled={selectedEnhancerBins.length < 2 || !selectedGene}
                                             onClick={handleEnhancerAnalysis}
                                             style={{
-                                                background: "rgba(0, 217, 255, 0.8)",
-                                                borderColor: "#00d9ff",
+                                                background: selectedEnhancerBins.length < 2 || !selectedGene 
+                                                    ? "rgba(55, 65, 81, 0.5)" 
+                                                    : "rgba(55, 65, 81, 0.9)",
+                                                borderColor: "rgba(100, 116, 139, 0.6)",
+                                                color: selectedEnhancerBins.length < 2 || !selectedGene 
+                                                    ? "rgba(255, 255, 255, 0.35)" 
+                                                    : "rgba(255, 255, 255, 0.85)",
                                             }}
                                         >
                                             Analyze Enhancer-Promoter
