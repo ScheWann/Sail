@@ -2669,20 +2669,76 @@ export default function ChromosomeViewer3D({
     }
 
     return (
-        <div style={{ width: "100%", height: "100vh", position: "relative", display: "flex", flexDirection: "row" }}>
-            {/* Sample Comparison Panel */}
-            {showSampleComparison && selectedSubtypeKeys.size > 0 && (
-                <div style={{
-                    width: "550px",
-                    minWidth: "550px",
-                    maxWidth: "550px",
-                    height: "100vh",
-                    display: "flex",
-                    flexDirection: "column",
-                    background: "#0a1929",
-                    borderRight: "2px solid rgba(100, 116, 139, 0.5)",
-                    flexShrink: 0,
-                }}>
+        <div style={{ width: "100%", height: "100vh", position: "relative" }}>
+            {/* Main View - full size always, Canvas never resizes so 3D structure stays stable */}
+            <div style={{ position: "absolute", inset: 0 }}>
+                <Canvas
+                    camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                    style={{ background: "#0a1929", width: "100%", height: "100%" }}
+                >
+                    <ChromosomeScene
+                        beads={beads}
+                        selectedBead={selectedBead}
+                        onBeadClick={handleBeadClick}
+                        onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: "main", beadIndex: idx } : null)}
+                        hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
+                        genePositions={genePositions}
+                        enhancerBeadIndices={enhancerBeadIndices}
+                        chromHMMBeadIndices={chromHMMBeadIndices}
+                        showAnalysisResult={showAnalysisResult}
+                        beadEnrichmentData={beadEnrichmentData}
+                        isPromoterAnalysisActive={isPromoterAnalysisActive}
+                        enhancerGroups={enhancerGroups}
+                        significantCombinations={significantCombinations}
+                        hoveredRing={hoveredRing}
+                        setHoveredRing={setHoveredRing}
+                        selectedCombinationKeys={selectedCombinationKeys}
+                        enabledTrackIndices={enabledTrackIndices}
+                        pipelineOpacity={pipelineOpacity}
+                        pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
+                        onAddEnhancerConfirm={handleAddEnhancerConfirm}
+                        onAddEnhancerCancel={handleAddEnhancerCancel}
+                        tssPosition={tssPosition}
+                        highlightedTADRange={highlightedTADByView["main"] || null}
+                    />
+                    <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                </Canvas>
+
+                {/* Bead distance heatmap - bottom right corner (below control panel) */}
+                <BeadDistanceHeatmap
+                    beads={beads}
+                    hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
+                    viewKey="main"
+                    highlightedTAD={highlightedTADByView["main"]}
+                    onTADClick={(vk, tad) => setHighlightedTADByView((prev) => {
+                        if (!tad) {
+                            const next = { ...prev };
+                            delete next[vk];
+                            return next;
+                        }
+                        return { ...prev, [vk]: tad };
+                    })}
+                />
+
+            {/* Sample Comparison Panel - overlay with transform, main view Canvas never resizes */}
+            {selectedSubtypeKeys.size > 0 && (
+                <div
+                    style={{
+                        position: "absolute",
+                        left: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: "550px",
+                        zIndex: 10,
+                        transform: showSampleComparison ? "translateX(0)" : "translateX(-550px)",
+                        transition: "transform 0.4s cubic-bezier(0.32, 0.72, 0, 1)",
+                        display: "flex",
+                        flexDirection: "column",
+                        background: "#0a1929",
+                        borderRight: "2px solid rgba(100, 116, 139, 0.5)",
+                        boxShadow: "4px 0 24px rgba(0,0,0,0.3)",
+                    }}
+                >
                     {/* Close button */}
                     <div style={{
                         padding: "10px",
@@ -2821,58 +2877,8 @@ export default function ChromosomeViewer3D({
                 </div>
             )}
 
-            {/* Main View */}
-            <div style={{ flex: 1, position: "relative", height: "100vh", minWidth: 0, overflow: "hidden" }}>
-                <Canvas
-                    camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                    style={{ background: "#0a1929", width: "100%", height: "100%" }}
-                >
-                    <ChromosomeScene
-                        beads={beads}
-                        selectedBead={selectedBead}
-                        onBeadClick={handleBeadClick}
-                        onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: "main", beadIndex: idx } : null)}
-                        hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
-                        genePositions={genePositions}
-                        enhancerBeadIndices={enhancerBeadIndices}
-                        chromHMMBeadIndices={chromHMMBeadIndices}
-                        showAnalysisResult={showAnalysisResult}
-                        beadEnrichmentData={beadEnrichmentData}
-                        isPromoterAnalysisActive={isPromoterAnalysisActive}
-                        enhancerGroups={enhancerGroups}
-                        significantCombinations={significantCombinations}
-                        hoveredRing={hoveredRing}
-                        setHoveredRing={setHoveredRing}
-                        selectedCombinationKeys={selectedCombinationKeys}
-                        enabledTrackIndices={enabledTrackIndices}
-                        pipelineOpacity={pipelineOpacity}
-                        pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
-                        onAddEnhancerConfirm={handleAddEnhancerConfirm}
-                        onAddEnhancerCancel={handleAddEnhancerCancel}
-                        tssPosition={tssPosition}
-                        highlightedTADRange={highlightedTADByView["main"] || null}
-                    />
-                    <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
-                </Canvas>
-
-                {/* Bead distance heatmap - bottom right corner (below control panel) */}
-                <BeadDistanceHeatmap
-                    beads={beads}
-                    hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
-                    viewKey="main"
-                    highlightedTAD={highlightedTADByView["main"]}
-                    onTADClick={(vk, tad) => setHighlightedTADByView((prev) => {
-                        if (!tad) {
-                            const next = { ...prev };
-                            delete next[vk];
-                            return next;
-                        }
-                        return { ...prev, [vk]: tad };
-                    })}
-                />
-
-                {/* Right side: operation controls + radar plot */}
-                <div
+            {/* Right side: operation controls + radar plot - overlay on main view */}
+            <div
                     style={{
                         position: "absolute",
                         top: "10px",
