@@ -1022,20 +1022,6 @@ export default function ChromosomeViewer3D({
     }, [cellLine, chrId, startValue, endValue, sampleId]);
 
     // Create stable tracks configuration key to avoid dependency array size changes
-    const tracksConfigKey = useMemo(() => {
-        const activeTrackIds = addedTracks
-            .filter(track => !disabledTrackIds.has(track.id))
-            .map(track => track.id)
-            .sort()
-            .join(',');
-        return activeTrackIds;
-    }, [addedTracks, disabledTrackIds]);
-
-    // Reset sample comparison data when tracks change
-    useEffect(() => {
-        setSelectedSamplesData({});
-    }, [tracksConfigKey]);
-
     useEffect(() => {
         const fetchData = async () => {
             try {
@@ -1699,7 +1685,7 @@ export default function ChromosomeViewer3D({
         };
 
         loadSamples();
-    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, tracksConfigKey]);
+    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize]);
 
     // Handle show sample comparison button click
     const handleShowSampleComparison = useCallback(() => {
