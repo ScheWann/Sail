@@ -214,6 +214,42 @@ class ApiClient {
       body: body ? JSON.stringify(body) : undefined,
     });
   }
+
+  async combinationStructureAnalysis(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    bead_ids: number[];
+    promoter_bead_indices: number[];
+    enhancer_indices: number[];
+    enhancer_bins?: EnhancerBin[];
+    resolution?: number;
+    regulation_threshold?: number;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+    if (params.resolution) {
+      queryParams.append("resolution", params.resolution.toString());
+    }
+    if (params.regulation_threshold) {
+      queryParams.append("regulation_threshold", params.regulation_threshold.toString());
+    }
+    const body = {
+      bead_ids: params.bead_ids,
+      promoter_bead_indices: params.promoter_bead_indices,
+      enhancer_indices: params.enhancer_indices,
+      ...(params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : {}),
+    };
+    return this.request<CombinationStructureAnalysisResponse>(
+      `/api/data/combination-structure-analysis?${queryParams}`,
+      { method: "POST", body: JSON.stringify(body) }
+    );
+  }
 }
 
 // Types
@@ -369,6 +405,29 @@ export interface EnhancerPromoterAnalysisResponse {
   significant_combinations: SignificantCombination[];
   target_index: number;
   total_samples: number;
+}
+
+export interface CombinationStructureSubtype {
+  subtype_id: number;
+  sample_count: number;
+  sample_indices: number[];
+  medoid_sample_index: number;
+}
+
+export interface CombinationStructureAnalysisResponse {
+  success: boolean;
+  message?: string;
+  bead_ids: number[];
+  sample_count: number;
+  sample_indices?: number[];
+  heterogeneity: number | null;
+  structure_features?: {
+    geometric_mean: number[];
+    geometric_std: number[];
+  };
+  subtypes: CombinationStructureSubtype[];
+  medoids: number[];
+  total_samples_in_dataset?: number;
 }
 
 // Export singleton instance

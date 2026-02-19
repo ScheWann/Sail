@@ -101,6 +101,35 @@
   border-color: rgba(148, 163, 184, 0.9) !important;
 }
 
+/* Heterogeneity label: no hover effect, purely descriptive */
+.ant-tree-treenode.heterogeneity-label-node:hover,
+.ant-tree-treenode.heterogeneity-label-node .ant-tree-node-content-wrapper:hover {
+  background: transparent !important;
+}
+.ant-tree-treenode.heterogeneity-label-node .ant-tree-node-content-wrapper {
+  cursor: default !important;
+}
+
+/* Subtype nodes: force full width so checkmarks align right */
+.ant-tree-treenode.subtype-selectable-node .ant-tree-node-content-wrapper {
+  flex: 1 !important;
+  min-width: 0 !important;
+  width: 100% !important;
+}
+.ant-tree-treenode.subtype-selectable-node .ant-tree-title {
+  display: block !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+.subtype-row-wrapper {
+  box-sizing: border-box !important;
+}
+/* Ensure tree fills container for consistent column widths */
+.ant-tree.subtype-tree-container .ant-tree-list,
+.ant-tree.subtype-tree-container .ant-tree-list-holder {
+  width: 100% !important;
+}
+
 /* Remove focus ring from antd buttons (but keep hover blue border) */
 .ant-btn:focus,
 .ant-btn:focus-visible {

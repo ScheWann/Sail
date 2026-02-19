@@ -4,7 +4,7 @@ import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, SearchOutlined, DownOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -13,6 +13,7 @@ import apiClient, {
     type EnhancerPromoterAnalysisResponse,
     type SignificantCombination,
     type BeadEnrichmentData,
+    type CombinationStructureAnalysisResponse,
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 
@@ -948,6 +949,11 @@ export default function ChromosomeViewer3D({
     const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
     const [selectedCombinationKeys, setSelectedCombinationKeys] = useState<string[]>([]);
     const [kValuesPopoverOpen, setKValuesPopoverOpen] = useState(false);
+    const [combinationStructureData, setCombinationStructureData] = useState<Record<string, CombinationStructureAnalysisResponse | null>>({});
+    const [loadingCombinationKey, setLoadingCombinationKey] = useState<string | null>(null);
+    const [expandedComboKeys, setExpandedComboKeys] = useState<string[]>([]);
+    const [expandedKKeys, setExpandedKKeys] = useState<string[]>([]);
+    const [selectedSubtypeKeys, setSelectedSubtypeKeys] = useState<Set<string>>(new Set());
 
     // Track table states
     const [trackTableModalVisible, setTrackTableModalVisible] = useState(false);
@@ -1001,6 +1007,7 @@ export default function ChromosomeViewer3D({
         setSignificantCombinations([]);
         setHoveredRing(null);
         setAvailableKValues([]);
+        setExpandedKKeys([]);
         setSelectedKValues([]);
         setCustomEnhancerBins([]);
         setPendingEnhancerBeadIndex(null);
@@ -1456,11 +1463,16 @@ export default function ChromosomeViewer3D({
             }));
             setEnhancerGroups(groups);
             setSignificantCombinations(response.significant_combinations || []);
+            setCombinationStructureData({});
+            setLoadingCombinationKey(null);
+            setExpandedComboKeys([]);
+            setSelectedSubtypeKeys(new Set());
             
             // Extract available k values from combinations (now k > 2 from backend)
             const kValues = [...new Set(response.significant_combinations.map(combo => combo.k))]
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
+            setExpandedKKeys(kValues.map(k => `k-${k}`)); // Default expand all k groups
             setSelectedKValues(kValues); // Default select all k values
             
             // Default select all combination keys
@@ -1526,6 +1538,32 @@ export default function ChromosomeViewer3D({
     const handleAddEnhancerCancel = useCallback(() => {
         setPendingEnhancerBeadIndex(null);
     }, []);
+
+    // Load combination structure analysis when user expands a combo node
+    const loadCombinationStructure = useCallback(async (comboKey: string, beadIds: number[]) => {
+        setLoadingCombinationKey(comboKey);
+        try {
+            const response = await apiClient.combinationStructureAnalysis({
+                cell_line: cellLine,
+                chrId: chrId,
+                start_value: startValue,
+                end_value: endValue,
+                bead_ids: beadIds,
+                promoter_bead_indices: genePositions,
+                enhancer_indices: selectedEnhancerBins,
+                enhancer_bins: allEnhancerBins,
+                resolution: 5000,
+                regulation_threshold: 114.292,
+            });
+            setCombinationStructureData(prev => ({ ...prev, [comboKey]: response }));
+        } catch (error) {
+            console.error("Combination structure analysis failed:", error);
+            message.error("Failed to load structure analysis");
+            setCombinationStructureData(prev => ({ ...prev, [comboKey]: null }));
+        } finally {
+            setLoadingCombinationKey(null);
+        }
+    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins]);
 
     // Track table functions
     const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {
@@ -2292,14 +2330,36 @@ export default function ChromosomeViewer3D({
                                                     }}
                                                 >
                                                     <Tree
+                                                        className="subtype-tree-container"
                                                         checkable
                                                         selectable={false}
                                                         switcherIcon={<DownOutlined style={{ color: "rgba(255,255,255,0.65)" }} />}
                                                         checkedKeys={selectedCombinationKeys}
+                                                        expandedKeys={[...expandedKKeys, ...expandedComboKeys]}
+                                                        onExpand={(_expandedKeys, { node, expanded }) => {
+                                                            const key = node.key as string;
+                                                            if (key.startsWith('k-')) {
+                                                                if (expanded) {
+                                                                    setExpandedKKeys(prev => prev.includes(key) ? prev : [...prev, key]);
+                                                                } else {
+                                                                    setExpandedKKeys(prev => prev.filter(k => k !== key));
+                                                                }
+                                                            }
+                                                            if (key.startsWith('combo-') && expanded) {
+                                                                setExpandedComboKeys(prev => prev.includes(key) ? prev : [...prev, key]);
+                                                                const idx = parseInt(key.replace('combo-', ''));
+                                                                const combo = significantCombinations[idx];
+                                                                if (combo && combinationStructureData[key] === undefined && loadingCombinationKey !== key) {
+                                                                    loadCombinationStructure(key, combo.bead_ids);
+                                                                }
+                                                            }
+                                                            if (key.startsWith('combo-') && !expanded) {
+                                                                setExpandedComboKeys(prev => prev.filter(k => k !== key));
+                                                            }
+                                                        }}
                                                         onCheck={(checkedKeys) => {
                                                             const keys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
                                                             setSelectedCombinationKeys(keys as string[]);
-                                                            // Update selectedKValues based on which k groups have any selected combinations
                                                             const selectedKs = new Set<number>();
                                                             (keys as string[]).forEach(key => {
                                                                 if (key.startsWith('combo-')) {
@@ -2311,19 +2371,14 @@ export default function ChromosomeViewer3D({
                                                             setSelectedKValues([...selectedKs].sort((a, b) => a - b));
                                                         }}
                                                         treeData={(() => {
-                                                            // Group combinations by k value
                                                             const groupedByK: Record<number, Array<{combo: SignificantCombination, originalIdx: number}>> = {};
                                                             significantCombinations.forEach((combo, idx) => {
-                                                                if (!groupedByK[combo.k]) {
-                                                                    groupedByK[combo.k] = [];
-                                                                }
+                                                                if (!groupedByK[combo.k]) groupedByK[combo.k] = [];
                                                                 groupedByK[combo.k].push({ combo, originalIdx: idx });
                                                             });
                                                             
-                                                            // Create tree data sorted by k, combinations sorted by global_percentage descending
                                                             return availableKValues.map(k => {
                                                                 const combos = groupedByK[k] || [];
-                                                                // Sort by global_percentage descending
                                                                 combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
                                                                 
                                                                 return {
@@ -2333,22 +2388,103 @@ export default function ChromosomeViewer3D({
                                                                         </span>
                                                                     ),
                                                                     key: `k-${k}`,
-                                                                    children: combos.map(({ combo, originalIdx }) => ({
-                                                                        title: (
-                                                                            <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
-                                                                                Beads: [{combo.bead_ids.join(', ')}]
-                                                                                <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
-                                                                                    {combo.count} ({combo.global_percentage.toFixed(2)}%)
+                                                                    children: combos.map(({ combo, originalIdx }) => {
+                                                                        const comboKey = `combo-${originalIdx}`;
+                                                                        const structure = combinationStructureData[comboKey];
+                                                                        const isLoading = loadingCombinationKey === comboKey;
+                                                                        
+                                                                        let children: TreeDataNode[] = [];
+                                                                        if (isLoading) {
+                                                                            children = [{
+                                                                                key: `${comboKey}-loading`,
+                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
+                                                                                checkable: false,
+                                                                            }];
+                                                                        } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
+                                                                            const totalSamples = structure.sample_count;
+                                                                            const hNode: TreeDataNode = {
+                                                                                key: `${comboKey}-h`,
+                                                                                className: "heterogeneity-label-node",
+                                                                                title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
+                                                                                checkable: false,
+                                                                            };
+                                                                            const subtypeNodes: TreeDataNode[] = structure.subtypes.map((st, stIdx) => {
+                                                                                const pct = totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0";
+                                                                                const subtypeKey = `${comboKey}-subtype-${stIdx}`;
+                                                                                const isSelected = selectedSubtypeKeys.has(subtypeKey);
+                                                                                return {
+                                                                                    key: subtypeKey,
+                                                                                    className: "subtype-selectable-node",
+                                                                                    title: (
+                                                                                        <span
+                                                                                            className="subtype-row-wrapper"
+                                                                                            style={{
+                                                                                                fontSize: "11px",
+                                                                                                color: "rgba(255,255,255,0.85)",
+                                                                                                display: "table",
+                                                                                                tableLayout: "fixed",
+                                                                                                width: "100%",
+                                                                                                cursor: "pointer",
+                                                                                            }}
+                                                                                            onClick={(e) => {
+                                                                                                e.stopPropagation();
+                                                                                                setSelectedSubtypeKeys(prev => {
+                                                                                                    const next = new Set(prev);
+                                                                                                    if (next.has(subtypeKey)) next.delete(subtypeKey);
+                                                                                                    else next.add(subtypeKey);
+                                                                                                    return next;
+                                                                                                });
+                                                                                            }}
+                                                                                        >
+                                                                                            <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
+                                                                                                <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                                                                                    <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
+                                                                                                    {st.medoid_sample_index} <span style={{ color: "rgba(255,255,255,0.65)" }}>({st.sample_count} samples, {pct}%)</span>
+                                                                                                </span>
+                                                                                            </span>
+                                                                                            <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
+                                                                                                {isSelected && <CheckOutlined style={{ color: "#00d9ff" }} />}
+                                                                                            </span>
+                                                                                        </span>
+                                                                                    ),
+                                                                                    checkable: false,
+                                                                                };
+                                                                            });
+                                                                            children = [hNode, ...subtypeNodes];
+                                                                        } else if (structure && !structure.success) {
+                                                                            children = [{
+                                                                                key: `${comboKey}-error`,
+                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
+                                                                                checkable: false,
+                                                                            }];
+                                                                        } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
+                                                                            children = [{
+                                                                                key: `${comboKey}-empty`,
+                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,
+                                                                                checkable: false,
+                                                                            }];
+                                                                        }
+                                                                        
+                                                                        return {
+                                                                            title: (
+                                                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
+                                                                                    Beads: [{combo.bead_ids.join(', ')}]
+                                                                                    <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
+                                                                                        {combo.count} ({combo.global_percentage.toFixed(2)}%)
+                                                                                    </span>
                                                                                 </span>
-                                                                            </span>
-                                                                        ),
-                                                                        key: `combo-${originalIdx}`,
-                                                                    }))
+                                                                            ),
+                                                                            key: comboKey,
+                                                                            isLeaf: false,
+                                                                            children: children.length > 0 ? children : undefined,
+                                                                            checkable: true,
+                                                                        } as TreeDataNode;
+                                                                    }),
                                                                 } as TreeDataNode;
                                                             });
                                                         })()}
                                                         defaultExpandAll
-                                                        style={{ background: "transparent" }}
+                                                        style={{ background: "transparent", width: "100%" }}
                                                     />
                                                 </ConfigProvider>
                                             ) : (
