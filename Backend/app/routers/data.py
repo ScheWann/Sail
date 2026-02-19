@@ -4,6 +4,8 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import scipy.sparse as sp
+from scipy.cluster.hierarchy import linkage, fcluster
+from scipy.spatial.distance import pdist, squareform
 import pyBigWig
 from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
@@ -17,6 +19,14 @@ class EnhancerBinData(BaseModel):
 
 class EnhancerPromoterRequest(BaseModel):
     enhancer_bins: Optional[List[EnhancerBinData]] = None
+
+
+class CombinationStructureRequest(BaseModel):
+    """Request body for combination structure analysis (triggered by clicking a combination)."""
+    bead_ids: List[int]  # The enhancer bead indices of the clicked combination
+    promoter_bead_indices: List[int]
+    enhancer_indices: List[int]
+    enhancer_bins: Optional[List[EnhancerBinData]] = None  # Optional, for example data mode
 
 # Get the base directory
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -782,6 +792,273 @@ async def enhancer_promoter_analysis(
             "significant_combinations": significant_combinations_data,
             "target_index": target_index,
             "total_samples": total_samples
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/combination-structure-analysis")
+async def combination_structure_analysis(
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)"),
+    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
+    regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
+    alpha: float = Query(0.7, description="Weight for Jaccard distance in combined metric (default: 0.7)"),
+    min_cluster_size: int = Query(2, description="Min samples for a cluster subtype (default: 2)"),
+    request_body: CombinationStructureRequest = ...
+):
+    """
+    Perform structure analysis for a specific enhancer combination.
+    Triggered when user clicks on a combination text (e.g., "Beads: [77] 501 (10.02%)").
+    
+    Steps:
+    1. Build structure representation (member set E_s + geometric features) per sample
+    2. Compute structure distances (Jaccard + geometric, combined)
+    3. Quantify within-group heterogeneity H(G)
+    4. Find structure subtypes via hierarchical clustering
+    5. Select representative samples (medoid per subtype)
+    """
+    try:
+        bead_ids = request_body.bead_ids
+        promoter_bead_indices = request_body.promoter_bead_indices
+        enhancer_indices = request_body.enhancer_indices
+        
+        # Load distance data
+        distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+        distance_file_path = DATA_DIR / distance_filename
+        
+        if not distance_file_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Distance data file not found: {distance_filename}"
+            )
+        
+        distance_data = np.load(distance_file_path)
+        matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
+                              shape=distance_data["shape"])
+        distance_df = pd.DataFrame(matrix.toarray())
+        
+        # Get enhancer bins
+        all_bins_density = None
+        if request_body.enhancer_bins:
+            all_bins_density = [b.model_dump() for b in request_body.enhancer_bins]
+        else:
+            try:
+                bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
+                all_bins_density = bins_response["bins_density"]
+            except HTTPException:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Enhancer bins not provided and not found on server."
+                )
+        
+        if not all_bins_density or not enhancer_indices:
+            raise HTTPException(status_code=400, detail="Missing enhancer bins or indices")
+        
+        selected_enhancer_bins = [all_bins_density[i] for i in enhancer_indices if i < len(all_bins_density)]
+        if not selected_enhancer_bins:
+            raise HTTPException(status_code=400, detail="Invalid enhancer indices")
+        
+        n_beads = int((end_value - start_value) // resolution)
+        target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else int((127735000 - start_value) // resolution)
+        
+        def position_to_bead_index(pos):
+            return int((pos - start_value) // resolution)
+        
+        def build_pair_index_map(n_beads):
+            col = 0
+            pair_map = {}
+            for i in range(n_beads):
+                for j in range(i + 1, n_beads):
+                    pair_map[(i, j)] = col
+                    col += 1
+            return pair_map
+        
+        pair_to_col = build_pair_index_map(n_beads)
+        
+        # Build enhancer_df: idx -> bead_index, pair_col
+        enhancer_data = []
+        bead_id_to_enhancer_idx = {}
+        for idx, bin_data in enumerate(selected_enhancer_bins):
+            center = bin_data["center"]
+            bead_index = position_to_bead_index(center)
+            pair_col = pair_to_col.get((min(bead_index, target_index), max(bead_index, target_index)))
+            if pair_col is not None:
+                enhancer_data.append({
+                    "idx": int(idx),
+                    "bead_index": int(bead_index),
+                    "pair_col": int(pair_col)
+                })
+                bead_id_to_enhancer_idx[bead_index] = idx
+        
+        enhancer_df = pd.DataFrame(enhancer_data)
+        if enhancer_df.empty:
+            raise HTTPException(status_code=400, detail="No valid enhancer-promoter pairs")
+        
+        # Map bead_ids to enhancer indices (idx in enhancer_df)
+        combo_enhancer_indices = []
+        for bid in bead_ids:
+            if bid in bead_id_to_enhancer_idx:
+                combo_enhancer_indices.append(bead_id_to_enhancer_idx[bid])
+        combo_enhancer_indices = sorted(set(combo_enhancer_indices))
+        
+        if len(combo_enhancer_indices) != len(bead_ids):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Some bead_ids {bead_ids} do not match enhancer beads. Found: {combo_enhancer_indices}"
+            )
+        
+        combo_set = frozenset(combo_enhancer_indices)
+        
+        # Get bead indices and enhancer-enhancer pair columns for combo
+        combo_rows = enhancer_df[enhancer_df["idx"].isin(combo_enhancer_indices)]
+        combo_bead_indices = combo_rows["bead_index"].tolist()
+        
+        # Enhancer-enhancer pair columns
+        ee_pair_cols = []
+        for i, bi in enumerate(combo_bead_indices):
+            for bj in combo_bead_indices[i + 1:]:
+                pc = pair_to_col.get((min(bi, bj), max(bi, bj)))
+                if pc is not None:
+                    ee_pair_cols.append(pc)
+        
+        # Step 1: Find samples belonging to this combination and build structure representation
+        sample_indices_in_combo = []
+        structure_data = []
+        
+        for sample_idx in range(distance_df.shape[0]):
+            regulated = []
+            ep_distances = []
+            for _, row in enhancer_df.iterrows():
+                dist = float(distance_df.iloc[sample_idx, row["pair_col"]])
+                if dist <= regulation_threshold:
+                    regulated.append(int(row["idx"]))
+                    if row["idx"] in combo_enhancer_indices:
+                        ep_distances.append(dist)
+            
+            if frozenset(regulated) != combo_set:
+                continue
+            
+            sample_indices_in_combo.append(sample_idx)
+            
+            # Geometric features for this sample
+            ep_dists = np.array(ep_distances) if ep_distances else np.array([0.0])
+            min_d = float(np.min(ep_dists))
+            mean_d = float(np.mean(ep_dists))
+            std_d = float(np.std(ep_dists)) if len(ep_dists) > 1 else 0.0
+            q10 = float(np.percentile(ep_dists, 10))
+            q50 = float(np.percentile(ep_dists, 50))
+            q90 = float(np.percentile(ep_dists, 90))
+            
+            ee_dists = []
+            for pc in ee_pair_cols:
+                ee_dists.append(float(distance_df.iloc[sample_idx, pc]))
+            ee_mean = float(np.mean(ee_dists)) if ee_dists else 0.0
+            
+            geo_vec = np.array([min_d, mean_d, std_d, q10, q50, q90, ee_mean])
+            structure_data.append({
+                "sample_idx": sample_idx,
+                "E_s": list(combo_enhancer_indices),
+                "geometric": geo_vec,
+                "ep_distances": ep_dists.tolist(),
+            })
+        
+        n_samples = len(sample_indices_in_combo)
+        if n_samples == 0:
+            return {
+                "success": True,
+                "message": "No samples match this combination",
+                "bead_ids": bead_ids,
+                "sample_count": 0,
+                "heterogeneity": None,
+                "subtypes": [],
+                "medoids": []
+            }
+        
+        if n_samples == 1:
+            return {
+                "success": True,
+                "bead_ids": bead_ids,
+                "sample_count": 1,
+                "sample_indices": sample_indices_in_combo,
+                "heterogeneity": 0.0,
+                "structure_features": {
+                    "geometric_mean": structure_data[0]["geometric"].tolist(),
+                    "geometric_std": [0.0] * 7,
+                },
+                "subtypes": [{
+                    "subtype_id": 1,
+                    "sample_count": 1,
+                    "sample_indices": sample_indices_in_combo,
+                    "medoid_sample_index": sample_indices_in_combo[0],
+                }],
+                "medoids": [sample_indices_in_combo[0]],
+                "total_samples_in_dataset": distance_df.shape[0],
+            }
+        
+        # Normalize geometric vectors for distance computation
+        geo_matrix = np.array([s["geometric"] for s in structure_data])
+        geo_mean = np.mean(geo_matrix, axis=0)
+        geo_std = np.std(geo_matrix, axis=0)
+        geo_std[geo_std < 1e-10] = 1.0
+        geo_normalized = (geo_matrix - geo_mean) / geo_std
+        
+        # Step 2: Structure distances
+        # Jaccard: for this combination, all samples have same E_s, so d_set = 0
+        jaccard_dists = np.zeros((n_samples, n_samples))
+        geo_dists = squareform(pdist(geo_normalized, "euclidean"))
+        geo_max = np.max(geo_dists) if np.max(geo_dists) > 1e-10 else 1.0
+        geo_dists_norm = geo_dists / geo_max
+        combined_dists = alpha * jaccard_dists + (1 - alpha) * geo_dists_norm
+        
+        # Step 3: Heterogeneity H(G)
+        triu_indices = np.triu_indices(n_samples, k=1)
+        pair_dists = combined_dists[triu_indices]
+        H_G = float(2 * np.sum(pair_dists) / (n_samples * (n_samples - 1))) if n_samples > 1 else 0.0
+        
+        # Step 4: Hierarchical clustering (average linkage)
+        linkage_matrix = linkage(squareform(combined_dists), method="average")
+        max_d = np.max(combined_dists)
+        clusters = fcluster(linkage_matrix, t=max(0.01, max_d * 0.3), criterion="distance")
+        unique_labels = np.unique(clusters)
+        
+        # Filter subtypes by min_cluster_size
+        subtype_info = []
+        for lbl in unique_labels:
+            mask = clusters == lbl
+            count = int(np.sum(mask))
+            local_indices = np.where(mask)[0]
+            sub_dists = combined_dists[np.ix_(local_indices, local_indices)]
+            row_sums = np.sum(sub_dists, axis=1)
+            medoid_local_idx = int(np.argmin(row_sums))
+            medoid_global_idx = int(sample_indices_in_combo[local_indices[medoid_local_idx]])
+            subtype_info.append({
+                "subtype_id": int(lbl),
+                "sample_count": count,
+                "sample_indices": [int(sample_indices_in_combo[i]) for i in local_indices],
+                "medoid_sample_index": medoid_global_idx,
+            })
+        
+        subtype_info.sort(key=lambda x: -x["sample_count"])
+        
+        return {
+            "success": True,
+            "bead_ids": bead_ids,
+            "sample_count": n_samples,
+            "sample_indices": sample_indices_in_combo[:100],
+            "heterogeneity": H_G,
+            "structure_features": {
+                "geometric_mean": geo_mean.tolist(),
+                "geometric_std": geo_std.tolist(),
+            },
+            "subtypes": subtype_info,
+            "medoids": [s["medoid_sample_index"] for s in subtype_info],
+            "total_samples_in_dataset": distance_df.shape[0],
         }
         
     except HTTPException:
