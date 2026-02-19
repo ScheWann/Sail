@@ -1088,31 +1088,24 @@ function BeadDistanceHeatmap({ beads, size = 140, insetRight }: { beads: BeadDat
         const n = matrix.length;
         const cellW = size / n;
         const cellH = size / n;
-        const range = maxVal - minVal || 1;
+        const colorMax = maxVal * 0.4;
+        const range = colorMax - minVal || 1;
 
         const interpolateColor = (t: number) => {
             if (t <= 0) return "#0d1b2a";
-            if (t >= 1) return "#e53935";
-            if (t < 0.5) {
-                const s = t * 2;
-                const r = Math.round(13 + (33 - 13) * s);
-                const g = Math.round(27 + (150 - 27) * s);
-                const b = Math.round(42 + (243 - 42) * s);
-                return `rgb(${r},${g},${b})`;
-            } else {
-                const s = (t - 0.5) * 2;
-                const r = Math.round(33 + (229 - 33) * s);
-                const g = Math.round(150 + (76 - 150) * s);
-                const b = Math.round(243 + (54 - 243) * s);
-                return `rgb(${r},${g},${b})`;
-            }
+            if (t >= 1) return "#42a5f5";
+            const r = Math.round(13 + (66 - 13) * t);
+            const g = Math.round(27 + (165 - 27) * t);
+            const b = Math.round(42 + (245 - 42) * t);
+            return `rgb(${r},${g},${b})`;
         };
 
         for (let i = 0; i < n; i++) {
             for (let j = 0; j < n; j++) {
-                const t = range > 0 ? (matrix[i][j] - minVal) / range : 0;
+                const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
                 ctx.fillStyle = interpolateColor(t);
-                ctx.fillRect(j * cellW, i * cellH, cellW + 0.5, cellH + 0.5);
+                // Flip y so diagonal runs from bottom-left to top-right
+                ctx.fillRect(j * cellW, (n - 1 - i) * cellH, cellW + 0.5, cellH + 0.5);
             }
         }
     }, [matrix, minVal, maxVal, size]);
