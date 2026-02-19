@@ -399,10 +399,11 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
+    onHover: (beadIndex: number | null) => void;
     beadIndex: number;
     nextPosition?: [number, number, number];
 }) {
@@ -444,6 +445,8 @@ function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
+                onPointerOver={() => onHover(beadIndex)}
+                onPointerOut={() => onHover(null)}
             >
                 <coneGeometry args={[markerSize * 0.8, markerSize * 1.5, 6]} />
                 <meshStandardMaterial
@@ -461,10 +464,11 @@ function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, beadIndex }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
+    onHover: (beadIndex: number | null) => void;
     beadIndex: number;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
@@ -477,6 +481,8 @@ function EndMarker({ position, beadData, onClick, beadIndex }: {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
+                onPointerOver={() => onHover(beadIndex)}
+                onPointerOut={() => onHover(null)}
             >
                 <octahedronGeometry args={[markerSize * 0.9]} />
                 <meshStandardMaterial
@@ -506,6 +512,7 @@ function BeadSphere({
     beadEnrichmentData,
     isPromoterAnalysisActive,
     onClick,
+    onHover,
     showAddEnhancerPopup,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
@@ -521,6 +528,7 @@ function BeadSphere({
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
     onClick: (bead: BeadData, beadIndex: number) => void;
+    onHover: (beadIndex: number | null) => void;
     showAddEnhancerPopup: boolean;
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
@@ -553,6 +561,8 @@ function BeadSphere({
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
+                onPointerOver={() => onHover(beadIndex)}
+                onPointerOut={() => onHover(null)}
             >
                 <sphereGeometry args={[beadRadius, 16, 16]} />
                 <meshStandardMaterial
@@ -712,6 +722,7 @@ function BeadsDisplay({
     beads,
     selectedBead,
     onBeadClick,
+    onBeadHover,
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
@@ -725,6 +736,7 @@ function BeadsDisplay({
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
+    onBeadHover?: (beadIndex: number | null) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
@@ -761,6 +773,7 @@ function BeadsDisplay({
                             position={scaledPosition}
                             beadData={bead}
                             onClick={onBeadClick}
+                            onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
                         />
@@ -775,6 +788,7 @@ function BeadsDisplay({
                             position={scaledPosition}
                             beadData={bead}
                             onClick={onBeadClick}
+                            onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                         />
                     );
@@ -795,6 +809,7 @@ function BeadsDisplay({
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
                         onClick={onBeadClick}
+                        onHover={onBeadHover ?? (() => {})}
                         showAddEnhancerPopup={pendingEnhancerBeadIndex === index}
                         onAddEnhancerConfirm={onAddEnhancerConfirm}
                         onAddEnhancerCancel={onAddEnhancerCancel}
@@ -893,6 +908,7 @@ function ChromosomeScene({
     beads,
     selectedBead,
     onBeadClick,
+    onBeadHover,
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
@@ -914,6 +930,7 @@ function ChromosomeScene({
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
+    onBeadHover?: (beadIndex: number | null) => void;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
@@ -939,6 +956,7 @@ function ChromosomeScene({
                 beads={beads}
                 selectedBead={selectedBead}
                 onBeadClick={onBeadClick}
+                onBeadHover={onBeadHover}
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
@@ -1042,7 +1060,7 @@ function ChromosomeScene({
 }
 
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
-function BeadDistanceHeatmap({ beads, size = 140, insetRight }: { beads: BeadData[]; size?: number; insetRight?: number }) {
+function BeadDistanceHeatmap({ beads, size = 140, insetRight, hoveredBeadIndex }: { beads: BeadData[]; size?: number; insetRight?: number; hoveredBeadIndex?: number | null }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
     const { matrix, minVal, maxVal } = useMemo(() => {
@@ -1108,7 +1126,23 @@ function BeadDistanceHeatmap({ beads, size = 140, insetRight }: { beads: BeadDat
                 ctx.fillRect(j * cellW, (n - 1 - i) * cellH, cellW + 0.5, cellH + 0.5);
             }
         }
-    }, [matrix, minVal, maxVal, size]);
+
+        // Draw crosshair when bead is hovered
+        if (hoveredBeadIndex != null && hoveredBeadIndex >= 0 && hoveredBeadIndex < n) {
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([2, 2]);
+            const cx = (hoveredBeadIndex + 0.5) * cellW;
+            const cy = (n - 1 - hoveredBeadIndex + 0.5) * cellH;
+            ctx.beginPath();
+            ctx.moveTo(cx, 0);
+            ctx.lineTo(cx, size);
+            ctx.moveTo(0, cy);
+            ctx.lineTo(size, cy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+    }, [matrix, minVal, maxVal, size, hoveredBeadIndex]);
 
     if (!beads || beads.length < 2) return null;
 
@@ -1308,6 +1342,9 @@ export default function ChromosomeViewer3D({
     const [selectedSamplesData, setSelectedSamplesData] = useState<{ [key: string]: BeadData[] }>({});
     const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
 
+    // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
+    const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
+
     // Pipeline opacity state
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
@@ -1340,6 +1377,7 @@ export default function ChromosomeViewer3D({
         setEnhancerGroups([]);
         setSignificantCombinations([]);
         setHoveredRing(null);
+        setHoveredBead(null);
         setAvailableKValues([]);
         setExpandedKKeys([]);
         setSelectedKValues([]);
@@ -2572,10 +2610,11 @@ export default function ChromosomeViewer3D({
                                             camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                                             style={{ width: "100%", height: "100%", background: "#0a1929" }}
                                         >
-                                            <ChromosomeScene
-                                                beads={sampleBeads}
-                                                selectedBead={null}
-                                                onBeadClick={() => { }}
+                                        <ChromosomeScene
+                                            beads={sampleBeads}
+                                            selectedBead={null}
+                                            onBeadClick={() => { }}
+                                            onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
                                                 genePositions={genePositions}
                                                 enhancerBeadIndices={enhancerBeadIndices}
                                                 chromHMMBeadIndices={chromHMMBeadIndices}
@@ -2596,7 +2635,7 @@ export default function ChromosomeViewer3D({
                                             />
                                             <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                                         </Canvas>
-                                        <BeadDistanceHeatmap beads={sampleBeads} size={100} />
+                                        <BeadDistanceHeatmap beads={sampleBeads} size={100} hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null} />
                                     </>
                                 )}
                             </div>
@@ -2615,6 +2654,7 @@ export default function ChromosomeViewer3D({
                         beads={beads}
                         selectedBead={selectedBead}
                         onBeadClick={handleBeadClick}
+                        onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: "main", beadIndex: idx } : null)}
                         genePositions={genePositions}
                         enhancerBeadIndices={enhancerBeadIndices}
                         chromHMMBeadIndices={chromHMMBeadIndices}
@@ -2637,7 +2677,7 @@ export default function ChromosomeViewer3D({
                 </Canvas>
 
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
-                <BeadDistanceHeatmap beads={beads} />
+                <BeadDistanceHeatmap beads={beads} hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null} />
 
                 {/* Right side: operation controls + radar plot */}
                 <div
