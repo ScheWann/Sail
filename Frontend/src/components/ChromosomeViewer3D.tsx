@@ -2179,17 +2179,17 @@ export default function ChromosomeViewer3D({
                                             beads={sampleBeads} 
                                             selectedBead={null}
                                             onBeadClick={() => {}}
-                                            genePositions={[]}
-                                            enhancerBeadIndices={[]}
-                                            chromHMMBeadIndices={[]}
-                                            showAnalysisResult={false}
-                                            beadEnrichmentData={{}}
-                                            isPromoterAnalysisActive={false}
-                                            enhancerGroups={[]}
-                                            significantCombinations={[]}
-                                            hoveredRing={null}
-                                            setHoveredRing={() => {}}
-                                            selectedCombinationKeys={[]}
+                                            genePositions={genePositions}
+                                            enhancerBeadIndices={enhancerBeadIndices}
+                                            chromHMMBeadIndices={chromHMMBeadIndices}
+                                            showAnalysisResult={showAnalysisResult}
+                                            beadEnrichmentData={beadEnrichmentData}
+                                            isPromoterAnalysisActive={isPromoterAnalysisActive}
+                                            enhancerGroups={enhancerGroups}
+                                            significantCombinations={significantCombinations}
+                                            hoveredRing={hoveredRing}
+                                            setHoveredRing={setHoveredRing}
+                                            selectedCombinationKeys={selectedCombinationKeys}
                                             enabledTrackIndices={enabledTrackIndices}
                                             pendingEnhancerBeadIndex={null}
                                             onAddEnhancerConfirm={() => {}}
