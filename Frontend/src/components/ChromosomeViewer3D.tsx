@@ -1079,7 +1079,7 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
 
     return (
         <>
-            <svg width={size} height={size} style={{ background: "rgba(40, 40, 40, 0.8)", borderRadius: "4px" }}>
+            <svg width={size} height={size} style={{ background: "rgba(30, 41, 59, 0.6)", borderRadius: "4px" }}>
                 {/* Grid circles */}
                 <circle cx={centerX} cy={centerY} r={radius * 0.3} fill="none" stroke="#666" strokeWidth="0.5" />
                 <circle cx={centerX} cy={centerY} r={radius * 0.6} fill="none" stroke="#666" strokeWidth="0.5" />
