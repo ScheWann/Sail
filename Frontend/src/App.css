@@ -147,3 +147,10 @@
 .ant-btn:hover {
   border-color: #1677ff !important;
 }
+
+/* Pagination ellipsis - ensure enough width for "..." */
+.ant-pagination-item-ellipsis {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
