@@ -977,6 +977,11 @@ export default function ChromosomeViewer3D({
     const [pendingEnhancerBeadIndex, setPendingEnhancerBeadIndex] = useState<number | null>(null);
     const [customEnhancerBins, setCustomEnhancerBins] = useState<EnhancerBin[]>([]);
 
+    // Sample comparison states
+    const [showSampleComparison, setShowSampleComparison] = useState(false);
+    const [selectedSamplesData, setSelectedSamplesData] = useState<{[key: string]: BeadData[]}>({});
+    const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
+
     // Initialize addedTracks with trackNames from props
     useEffect(() => {
         const initialTracks = trackNames.map((name, index) => ({
@@ -1011,7 +1016,25 @@ export default function ChromosomeViewer3D({
         setSelectedKValues([]);
         setCustomEnhancerBins([]);
         setPendingEnhancerBeadIndex(null);
+        // Also clear sample comparison data
+        setSelectedSamplesData({});
+        setShowSampleComparison(false);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
+
+    // Create stable tracks configuration key to avoid dependency array size changes
+    const tracksConfigKey = useMemo(() => {
+        const activeTrackIds = addedTracks
+            .filter(track => !disabledTrackIds.has(track.id))
+            .map(track => track.id)
+            .sort()
+            .join(',');
+        return activeTrackIds;
+    }, [addedTracks, disabledTrackIds]);
+
+    // Reset sample comparison data when tracks change
+    useEffect(() => {
+        setSelectedSamplesData({});
+    }, [tracksConfigKey]);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -1539,6 +1562,155 @@ export default function ChromosomeViewer3D({
         setPendingEnhancerBeadIndex(null);
     }, []);
 
+    // Load sample data for comparison view
+    useEffect(() => {
+        if (!showSampleComparison || selectedSubtypeKeys.size === 0) return;
+
+        const loadSamples = async () => {
+            const samplesInfo = Array.from(selectedSubtypeKeys).map(key => {
+                // Parse key format: "combo-{idx}-subtype-{stIdx}"
+                const match = key.match(/combo-(\d+)-subtype-(\d+)/);
+                if (!match) return null;
+                
+                const comboIdx = parseInt(match[1]);
+                const subtypeIdx = parseInt(match[2]);
+                const comboKey = `combo-${comboIdx}`;
+                const structure = combinationStructureData[comboKey];
+                
+                if (!structure?.success || !structure.subtypes) return null;
+                const subtype = structure.subtypes[subtypeIdx];
+                if (!subtype) return null;
+                
+                return {
+                    key,
+                    sampleId: subtype.medoid_sample_index,
+                    comboIdx,
+                    subtypeIdx
+                };
+            }).filter(info => info !== null);
+
+            // Load track data from local JSON (same as main view) for consistent rendering
+            let tracksData: TracksBinnedDataResponse | null = null;
+            try {
+                const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
+                const tracksResponse = await fetch(tracksJsonPath);
+                const tracksJson = await tracksResponse.json();
+                
+                // Transform JSON data to match TracksBinnedDataResponse interface
+                tracksData = {
+                    cell_line: cellLine,
+                    chrId: chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                    bin_size: tracksJson.region.bin_size,
+                    normalized: normalize,
+                    tracks: {}
+                };
+                
+                // Add each track's data (use normalized if requested, otherwise raw)
+                for (const trackName of trackNames) {
+                    if (tracksJson.tracks[trackName]) {
+                        const trackDataValues = normalize 
+                            ? tracksJson.tracks[trackName].normalized 
+                            : tracksJson.tracks[trackName].raw;
+                        
+                        tracksData.tracks[trackName] = {
+                            data: trackDataValues
+                        };
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading tracks data:', error);
+                return;
+            }
+
+            if (!tracksData) return;
+
+            // Load data for samples that aren't already loaded
+            const loadingKeys = new Set<string>();
+            
+            // Start loading sample positions in parallel
+            const loadPromises = samplesInfo.map(async (info) => {
+                if (info && !selectedSamplesData[info.key]) {
+                    loadingKeys.add(info.key);
+                    try {
+                        // Load sample position data from local CSV (same as main view)
+                        const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
+                        const positionResponse = await fetch(positionCsvPath);
+                        const positionText = await positionResponse.text();
+                        
+                        // Parse CSV
+                        const positionLines = positionText.trim().split('\n');
+                        const allSampleData: SampleData[] = [];
+                        
+                        for (let i = 1; i < positionLines.length; i++) {
+                            const values = positionLines[i].split(',');
+                            allSampleData.push({
+                                pid: parseInt(values[0]),
+                                cell_line: values[1],
+                                chrId: values[2],
+                                sampleId: parseInt(values[3]),
+                                start_value: parseInt(values[4]),
+                                end_value: parseInt(values[5]),
+                                x: parseFloat(values[6]),
+                                y: parseFloat(values[7]),
+                                z: parseFloat(values[8])
+                            });
+                        }
+                        
+                        // Filter by sampleId and sort by genomic position
+                        const sampleData = allSampleData
+                            .filter(d => d.sampleId === info.sampleId)
+                            .sort((a, b) => a.start_value - b.start_value);
+                        
+                        if (sampleData.length === 0) {
+                            throw new Error(`No data found for sampleId: ${info.sampleId}`);
+                        }
+                        
+                        // Match beads to tracks using same logic as main view
+                        const beadsData = matchBeadsToTracks(sampleData, tracksData!, trackNames);
+                        return { key: info.key, data: beadsData };
+                    } catch (error) {
+                        console.error(`Error loading sample ${info.sampleId}:`, error);
+                        message.error(`Failed to load sample ${info.sampleId}`);
+                        return null;
+                    } finally {
+                        loadingKeys.delete(info.key);
+                    }
+                }
+                return null;
+            });
+
+            setLoadingSamples(loadingKeys);
+            
+            // Wait for all loads to complete and update state once
+            const results = await Promise.all(loadPromises);
+            const updates: {[key: string]: BeadData[]} = {};
+            results.forEach(result => {
+                if (result && result.data) {
+                    updates[result.key] = result.data;
+                }
+            });
+            
+            if (Object.keys(updates).length > 0) {
+                setSelectedSamplesData(prev => ({ ...prev, ...updates }));
+            }
+            setLoadingSamples(new Set());
+        };
+
+        loadSamples();
+    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, tracksConfigKey]);
+
+    // Handle show sample comparison button click
+    const handleShowSampleComparison = useCallback(() => {
+        if (selectedSubtypeKeys.size === 0) {
+            message.warning('Please select at least one sample');
+            return;
+        }
+        
+        setShowSampleComparison(true);
+    }, [selectedSubtypeKeys]);
+
     // Load combination structure analysis when user expands a combo node
     const loadCombinationStructure = useCallback(async (comboKey: string, beadIds: number[]) => {
         setLoadingCombinationKey(comboKey);
@@ -1916,10 +2088,141 @@ export default function ChromosomeViewer3D({
     }
 
     return (
-        <div style={{ width: "100%", height: "100vh", position: "relative" }}>
+        <div style={{ width: "100%", height: "100vh", position: "relative", display: "flex", flexDirection: "row" }}>
+            {/* Sample Comparison Panel */}
+            {showSampleComparison && selectedSubtypeKeys.size > 0 && (
+                <div style={{ 
+                    width: "350px", 
+                    minWidth: "350px",
+                    maxWidth: "350px",
+                    height: "100vh", 
+                    display: "flex", 
+                    flexDirection: "column",
+                    background: "#0a1929",
+                    borderRight: "2px solid rgba(100, 116, 139, 0.5)",
+                    flexShrink: 0,
+                }}>
+                    {/* Close button */}
+                    <div style={{
+                        padding: "10px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        borderBottom: "1px solid rgba(100, 116, 139, 0.3)",
+                        background: "rgba(30, 41, 59, 0.8)"
+                    }}>
+                        <span style={{ color: "#fff", fontSize: "12px", fontWeight: "bold" }}>
+                            Sample Comparison
+                        </span>
+                        <Button
+                            size="small"
+                            onClick={() => setShowSampleComparison(false)}
+                            style={{
+                                fontSize: "10px",
+                                padding: "0 8px",
+                                height: "22px",
+                            }}
+                        >
+                            Close
+                        </Button>
+                    </div>
+                    
+                    {/* Sample views grid */}
+                    {Array.from(selectedSubtypeKeys).map((key, index) => {
+                        const match = key.match(/combo-(\d+)-subtype-(\d+)/);
+                        if (!match) return null;
+                        
+                        const comboIdx = parseInt(match[1]);
+                        const subtypeIdx = parseInt(match[2]);
+                        const comboKey = `combo-${comboIdx}`;
+                        const structure = combinationStructureData[comboKey];
+                        
+                        if (!structure?.success || !structure.subtypes) return null;
+                        const subtype = structure.subtypes[subtypeIdx];
+                        if (!subtype) return null;
+                        
+                        const sampleBeads = selectedSamplesData[key];
+                        const isLoading = loadingSamples.has(key);
+                        
+                        return (
+                            <div 
+                                key={key} 
+                                style={{ 
+                                    flex: 1, 
+                                    minHeight: 0,
+                                    borderBottom: index < selectedSubtypeKeys.size - 1 ? "1px solid rgba(100, 116, 139, 0.3)" : "none",
+                                    position: "relative",
+                                    background: "#0a1929",
+                                    width: "100%",
+                                }}
+                            >
+                                {/* Sample label */}
+                                <div style={{
+                                    position: "absolute",
+                                    top: "5px",
+                                    left: "5px",
+                                    right: "5px",
+                                    zIndex: 10,
+                                    background: "rgba(30, 41, 59, 0.9)",
+                                    padding: "4px 8px",
+                                    borderRadius: "4px",
+                                    fontSize: "10px",
+                                    color: "#fff",
+                                    pointerEvents: "none",
+                                }}>
+                                    Sample {subtype.medoid_sample_index}
+                                </div>
+                                
+                                {isLoading || !sampleBeads || sampleBeads.length === 0 ? (
+                                    <div style={{ 
+                                        display: "flex", 
+                                        alignItems: "center", 
+                                        justifyContent: "center", 
+                                        height: "100%",
+                                        width: "100%",
+                                        color: "#fff"
+                                    }}>
+                                        {isLoading ? <Spin size="small" /> : <span style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)" }}>No data</span>}
+                                    </div>
+                                ) : (
+                                    <Canvas
+                                        camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                                        style={{ width: "100%", height: "100%", background: "#0a1929" }}
+                                    >
+                                        <ChromosomeScene 
+                                            beads={sampleBeads} 
+                                            selectedBead={null}
+                                            onBeadClick={() => {}}
+                                            genePositions={[]}
+                                            enhancerBeadIndices={[]}
+                                            chromHMMBeadIndices={[]}
+                                            showAnalysisResult={false}
+                                            beadEnrichmentData={{}}
+                                            isPromoterAnalysisActive={false}
+                                            enhancerGroups={[]}
+                                            significantCombinations={[]}
+                                            hoveredRing={null}
+                                            setHoveredRing={() => {}}
+                                            selectedCombinationKeys={[]}
+                                            enabledTrackIndices={enabledTrackIndices}
+                                            pendingEnhancerBeadIndex={null}
+                                            onAddEnhancerConfirm={() => {}}
+                                            onAddEnhancerCancel={() => {}}
+                                        />
+                                        <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                                    </Canvas>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+            
+            {/* Main View */}
+            <div style={{ flex: 1, position: "relative", height: "100vh", minWidth: 0, overflow: "hidden" }}>
             <Canvas
                 camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                style={{ background: "#0a1929" }}
+                style={{ background: "#0a1929", width: "100%", height: "100%" }}
             >
                 <ChromosomeScene 
                     beads={beads} 
@@ -1957,6 +2260,9 @@ export default function ChromosomeViewer3D({
                     borderRadius: "8px",
                     width: "250px",
                     maxWidth: "250px",
+                    maxHeight: "calc(100vh - 20px)",
+                    overflowY: "auto",
+                    zIndex: 1000,
                 }}
             >
                 {/* Tracks Button */}
@@ -2301,8 +2607,36 @@ export default function ChromosomeViewer3D({
                                         
                                         {/* Combination Tree Selection */}
                                         <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
-                                            <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff" }}>
-                                                Selected Samples ({selectedSubtypeKeys.size}/3)
+                                            <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                                <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
+                                                <ConfigProvider
+                                                    theme={{
+                                                        components: {
+                                                            Button: {
+                                                                defaultBg: "rgba(55, 65, 81, 0.9)",
+                                                                defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                                                defaultColor: "rgba(255, 255, 255, 0.85)",
+                                                                defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                                                defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                                defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    <Button
+                                                        size="small"
+                                                        onClick={handleShowSampleComparison}
+                                                        disabled={selectedSubtypeKeys.size === 0}
+                                                        style={{
+                                                            fontSize: "10px",
+                                                            padding: "0 6px",
+                                                            height: "20px",
+                                                            lineHeight: "18px",
+                                                        }}
+                                                    >
+                                                        Show
+                                                    </Button>
+                                                </ConfigProvider>
                                             </div>
                                             {availableKValues.length > 0 ? (
                                                 <ConfigProvider
@@ -2595,6 +2929,7 @@ export default function ChromosomeViewer3D({
                         enabledTrackIndices={enabledTrackIndices}
                     />
                 )}
+            </div>
             </div>
 
             {/* Track Table Modal */}
