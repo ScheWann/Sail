@@ -413,7 +413,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
     if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
-    else if (isInBox) markerColor = "#81D4FA"; // Light blue tint when in heatmap box
+    else if (isInBox) markerColor = "#FF7043"; // Coral orange when in heatmap box
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -482,7 +482,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
     if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
-    else if (isInBox) markerColor = "#CE93D8"; // Light purple tint when in heatmap box
+    else if (isInBox) markerColor = "#FF7043"; // Coral orange when in heatmap box
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
@@ -573,7 +573,7 @@ function BeadSphere({
     } else if (isChromHMMHighlighted) {
         beadColor = "#9C27B0"; // Purple for ChromHMM state highlight
     } else if (isInHeatmapBox) {
-        beadColor = "#81D4FA"; // Light blue tint when in heatmap box
+        beadColor = "#FF7043"; // Coral orange when in heatmap box (distinct from track blues)
     }
 
     return (
