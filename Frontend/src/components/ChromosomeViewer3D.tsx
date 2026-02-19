@@ -4,7 +4,7 @@ import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -3566,8 +3566,24 @@ export default function ChromosomeViewer3D({
                             padding: "10px",
                             borderRadius: "8px",
                             flexShrink: 0,
+                            position: "relative",
                         }}
                     >
+                        <span
+                            style={{
+                                position: "absolute",
+                                top: "8px",
+                                right: "8px",
+                                cursor: "pointer",
+                                color: "rgba(255,255,255,0.7)",
+                                fontSize: "8px",
+                            }}
+                            onClick={() => setSelectedBeadIndex(null)}
+                            onMouseEnter={(e) => { e.currentTarget.style.color = "#fff"; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.color = "rgba(255,255,255,0.7)"; }}
+                        >
+                            <CloseOutlined />
+                        </span>
                         <RadarPlot2D
                             beadData={beads[selectedBeadIndex]}
                             trackNames={allTrackNames}
@@ -3592,7 +3608,7 @@ export default function ChromosomeViewer3D({
                         maxWidth: "200px",
                     }}
                 >
-                    <div style={{ marginBottom: "10px", fontWeight: "bold" }}>Bead Colors:</div>
+                    <div style={{ marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                     <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                         <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
                         Default
