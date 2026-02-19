@@ -399,13 +399,14 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1 }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
     onHover: (beadIndex: number | null) => void;
     beadIndex: number;
     nextPosition?: [number, number, number];
+    scaleInBox?: number;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     const markerColor = "#42A5F5"; // Light blue for start
@@ -438,7 +439,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     }, [position, nextPosition]);
 
     return (
-        <group position={position}>
+        <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
                 rotation={rotation}
                 onClick={(e) => {
@@ -464,18 +465,19 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1 }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
     onHover: (beadIndex: number | null) => void;
     beadIndex: number;
+    scaleInBox?: number;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     const markerColor = "#AB47BC"; // Purple/magenta for end
 
     return (
-        <group position={position}>
+        <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
                 onClick={(e) => {
                     e.stopPropagation();
@@ -513,6 +515,7 @@ function BeadSphere({
     isPromoterAnalysisActive,
     onClick,
     onHover,
+    isInHeatmapBox = false,
     showAddEnhancerPopup,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
@@ -524,6 +527,7 @@ function BeadSphere({
     isEnhancerHighlighted: boolean;
     isChromHMMHighlighted: boolean;
     beadIndex: number;
+    isInHeatmapBox?: boolean;
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -533,14 +537,15 @@ function BeadSphere({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
 }) {
-    // Determine bead radius - enlarge enhancer and gene beads when highlighted or showing analysis results
+    // Determine bead radius - enlarge enhancer and gene beads when highlighted or showing analysis results; also enlarge beads in heatmap box
     const baseBeadRadius = 3.5;
     const enlargedRadius = baseBeadRadius * 3;
+    const boxEnlargedRadius = baseBeadRadius * 1.5;
     const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
     const shouldEnlargeGene = isGeneHighlighted;
     const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene)
         ? enlargedRadius
-        : baseBeadRadius;
+        : (isInHeatmapBox ? boxEnlargedRadius : baseBeadRadius);
 
     // Determine bead color based on selection and highlighting
     let beadColor = "#FFFFFF"; // Default white
@@ -723,6 +728,7 @@ function BeadsDisplay({
     selectedBead,
     onBeadClick,
     onBeadHover,
+    heatmapBoxRange,
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
@@ -737,6 +743,7 @@ function BeadsDisplay({
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
     onBeadHover?: (beadIndex: number | null) => void;
+    heatmapBoxRange?: HeatmapBox | null;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
@@ -767,6 +774,7 @@ function BeadsDisplay({
                         ? [nextBead.position[0] * scale, nextBead.position[1] * scale, nextBead.position[2] * scale]
                         : undefined;
 
+                    const isInBox = heatmapBoxRange && index >= heatmapBoxRange.minBead && index <= heatmapBoxRange.maxBead;
                     return (
                         <StartMarker
                             key={index}
@@ -776,12 +784,14 @@ function BeadsDisplay({
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
+                            scaleInBox={isInBox ? 1.5 : 1}
                         />
                     );
                 }
 
                 // Render special marker for end bead (last index)
                 if (index === lastIndex) {
+                    const isInBox = heatmapBoxRange && index >= heatmapBoxRange.minBead && index <= heatmapBoxRange.maxBead;
                     return (
                         <EndMarker
                             key={index}
@@ -790,11 +800,13 @@ function BeadsDisplay({
                             onClick={onBeadClick}
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
+                            scaleInBox={isInBox ? 1.5 : 1}
                         />
                     );
                 }
 
                 // Render regular bead sphere for all other beads
+                const isInBox = heatmapBoxRange && index >= heatmapBoxRange.minBead && index <= heatmapBoxRange.maxBead;
                 return (
                     <BeadSphere
                         key={index}
@@ -805,6 +817,7 @@ function BeadsDisplay({
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
                         isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
                         beadIndex={index}
+                        isInHeatmapBox={!!isInBox}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -926,6 +939,7 @@ function ChromosomeScene({
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
     tssPosition,
+    heatmapBoxRange,
 }: {
     beads: BeadData[];
     selectedBead: BeadData | null;
@@ -948,6 +962,7 @@ function ChromosomeScene({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
     tssPosition: number | null;
+    heatmapBoxRange?: HeatmapBox | null;
 }) {
     return (
         <group>
@@ -957,6 +972,7 @@ function ChromosomeScene({
                 selectedBead={selectedBead}
                 onBeadClick={onBeadClick}
                 onBeadHover={onBeadHover}
+                heatmapBoxRange={heatmapBoxRange}
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
@@ -1059,9 +1075,30 @@ function ChromosomeScene({
     );
 }
 
+// Heatmap box: bead index range [minBead, maxBead] (inclusive)
+export type HeatmapBox = { minBead: number; maxBead: number };
+
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
-function BeadDistanceHeatmap({ beads, size = 140, insetRight, hoveredBeadIndex }: { beads: BeadData[]; size?: number; insetRight?: number; hoveredBeadIndex?: number | null }) {
+function BeadDistanceHeatmap({
+    beads,
+    size = 140,
+    insetRight,
+    hoveredBeadIndex,
+    heatmapBox,
+    onBoxChange,
+    isMain = false,
+}: {
+    beads: BeadData[];
+    size?: number;
+    insetRight?: number;
+    hoveredBeadIndex?: number | null;
+    heatmapBox?: HeatmapBox | null;
+    onBoxChange?: (box: HeatmapBox | null) => void;
+    isMain?: boolean;
+}) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [dragState, setDragState] = useState<{ mode: "draw" | "move" | "resize"; startX: number; startY: number; startBox?: HeatmapBox } | null>(null);
 
     const { matrix, minVal, maxVal } = useMemo(() => {
         if (!beads || beads.length < 2) return { matrix: [] as number[][], minVal: 0, maxVal: 1 };
@@ -1142,12 +1179,134 @@ function BeadDistanceHeatmap({ beads, size = 140, insetRight, hoveredBeadIndex }
             ctx.stroke();
             ctx.setLineDash([]);
         }
-    }, [matrix, minVal, maxVal, size, hoveredBeadIndex]);
+
+        // Draw heatmap box (white border)
+        if (heatmapBox) {
+            const { minBead, maxBead } = heatmapBox;
+            const mb = Math.max(0, Math.min(minBead, maxBead));
+            const Mb = Math.min(n - 1, Math.max(minBead, maxBead));
+            const x = mb * cellW;
+            const y = (n - 1 - Mb) * cellH;
+            const w = (Mb - mb + 1) * cellW;
+            const h = (Mb - mb + 1) * cellH;
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x, y, w, h);
+        }
+    }, [matrix, minVal, maxVal, size, hoveredBeadIndex, heatmapBox]);
+
+    const n = beads.length;
+    const cellW = size / n;
+    const cellH = size / n;
+
+    const pixelToBead = (px: number, py: number): [number, number] => {
+        const j = Math.max(0, Math.min(n - 1, Math.floor(px / cellW)));
+        const i = Math.max(0, Math.min(n - 1, n - 1 - Math.floor(py / cellH)));
+        return [i, j];
+    };
+
+    const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!isMain || !onBoxChange) return;
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const [i, j] = pixelToBead(px, py);
+        const mb = Math.min(i, j);
+        const Mb = Math.max(i, j);
+
+        if (!heatmapBox) {
+            onBoxChange({ minBead: mb, maxBead: Mb });
+            setDragState({ mode: "draw", startX: px, startY: py, startBox: { minBead: mb, maxBead: Mb } });
+        } else {
+            const { minBead, maxBead } = heatmapBox;
+            const x = minBead * cellW;
+            const y = (n - 1 - maxBead) * cellH;
+            const w = (maxBead - minBead + 1) * cellW;
+            const h = (maxBead - minBead + 1) * cellH;
+            const margin = 6;
+            const inside = px >= x + margin && px <= x + w - margin && py >= y + margin && py <= y + h - margin;
+            const onLeft = px >= x - margin && px <= x + margin;
+            const onRight = px >= x + w - margin && px <= x + w + margin;
+            const onTop = py >= y - margin && py <= y + margin;
+            const onBottom = py >= y + h - margin && py <= y + h + margin;
+            if (inside && !onLeft && !onRight && !onTop && !onBottom) {
+                setDragState({ mode: "move", startX: px, startY: py, startBox: heatmapBox });
+            } else if (onLeft || onRight || onTop || onBottom) {
+                setDragState({ mode: "resize", startX: px, startY: py, startBox: heatmapBox });
+            }
+        }
+    };
+
+    const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!dragState || !onBoxChange) return;
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const [i, j] = pixelToBead(px, py);
+        const mb = Math.min(i, j);
+        const Mb = Math.max(i, j);
+
+        if (dragState.mode === "draw") {
+            const sb = dragState.startBox!;
+            const newMin = Math.min(sb.minBead, mb);
+            const newMax = Math.max(sb.maxBead, Mb);
+            onBoxChange({ minBead: newMin, maxBead: newMax });
+        } else if (dragState.mode === "move") {
+            const sb = dragState.startBox!;
+            const w = sb.maxBead - sb.minBead;
+            const [si, sj] = pixelToBead(dragState.startX, dragState.startY);
+            const di = i - si;
+            const dj = j - sj;
+            const d = Math.round((di + dj) / 2);
+            let newMin = Math.max(0, Math.min(n - 1 - w, sb.minBead + d));
+            let newMax = newMin + w;
+            if (newMax >= n) {
+                newMax = n - 1;
+                newMin = newMax - w;
+            }
+            onBoxChange({ minBead: newMin, maxBead: newMax });
+        } else if (dragState.mode === "resize") {
+            const sb = dragState.startBox!;
+            const boxX = sb.minBead * cellW;
+            const boxY = (n - 1 - sb.maxBead) * cellH;
+            const boxW = (sb.maxBead - sb.minBead + 1) * cellW;
+            const boxH = (sb.maxBead - sb.minBead + 1) * cellH;
+            const margin = 6;
+            const onLeft = px >= boxX - margin && px <= boxX + margin;
+            const onRight = px >= boxX + boxW - margin && px <= boxX + boxW + margin;
+            const onTop = py >= boxY - margin && py <= boxY + margin;
+            const onBottom = py >= boxY + boxH - margin && py <= boxY + boxH + margin;
+            let newMin = sb.minBead;
+            let newMax = sb.maxBead;
+            if (onLeft) newMin = Math.max(0, Math.min(sb.maxBead - 1, j));
+            else if (onRight) newMax = Math.min(n - 1, Math.max(sb.minBead + 1, j));
+            if (onTop) newMax = Math.min(n - 1, Math.max(sb.minBead + 1, i));
+            else if (onBottom) newMin = Math.max(0, Math.min(sb.maxBead - 1, i));
+            if (newMin < newMax) {
+                onBoxChange({ minBead: newMin, maxBead: newMax });
+                setDragState((s) => s ? { ...s, startBox: { minBead: newMin, maxBead: newMax } } : null);
+            }
+        }
+    };
+
+    const handleMouseUp = () => {
+        if (dragState?.mode === "draw") {
+            // Keep the box from the last mousemove
+        }
+        setDragState(null);
+    };
+
+    const handleMouseLeave = () => {
+        setDragState(null);
+    };
 
     if (!beads || beads.length < 2) return null;
 
     return (
         <div
+            ref={containerRef}
             style={{
                 position: "absolute",
                 bottom: "10px",
@@ -1163,7 +1322,38 @@ function BeadDistanceHeatmap({ beads, size = 140, insetRight, hoveredBeadIndex }
                 gap: "4px",
             }}
         >
-            <canvas ref={canvasRef} width={size} height={size} style={{ display: "block", borderRadius: "4px" }} />
+            <div style={{ position: "relative" }}>
+                <canvas
+                    ref={canvasRef}
+                    width={size}
+                    height={size}
+                    style={{ display: "block", borderRadius: "4px", cursor: isMain ? (dragState ? "grabbing" : heatmapBox ? "grab" : "crosshair") : undefined }}
+                    onMouseDown={isMain ? handleMouseDown : undefined}
+                    onMouseMove={isMain ? handleMouseMove : undefined}
+                    onMouseUp={isMain ? handleMouseUp : undefined}
+                    onMouseLeave={isMain ? handleMouseLeave : undefined}
+                />
+                {isMain && heatmapBox && onBoxChange && (
+                    <Button
+                        type="text"
+                        size="small"
+                        danger
+                        icon={<span style={{ fontSize: 10 }}>✕</span>}
+                        onClick={() => onBoxChange(null)}
+                        style={{
+                            position: "absolute",
+                            top: 2,
+                            right: 2,
+                            minWidth: 20,
+                            height: 20,
+                            padding: 0,
+                            color: "#fff",
+                            background: "rgba(0,0,0,0.5)",
+                            border: "none",
+                        }}
+                    />
+                )}
+            </div>
         </div>
     );
 }
@@ -1345,6 +1535,9 @@ export default function ChromosomeViewer3D({
     // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
     const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
 
+    // Heatmap box (bead index range) - drawn on main, synced to comparison; beads in range get enlarged
+    const [heatmapBox, setHeatmapBox] = useState<HeatmapBox | null>(null);
+
     // Pipeline opacity state
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
@@ -1378,6 +1571,7 @@ export default function ChromosomeViewer3D({
         setSignificantCombinations([]);
         setHoveredRing(null);
         setHoveredBead(null);
+        setHeatmapBox(null);
         setAvailableKValues([]);
         setExpandedKKeys([]);
         setSelectedKValues([]);
@@ -2632,10 +2826,11 @@ export default function ChromosomeViewer3D({
                                                 onAddEnhancerConfirm={() => { }}
                                                 onAddEnhancerCancel={() => { }}
                                                 tssPosition={tssPosition}
+                                                heatmapBoxRange={heatmapBox}
                                             />
                                             <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                                         </Canvas>
-                                        <BeadDistanceHeatmap beads={sampleBeads} size={100} hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null} />
+                                        <BeadDistanceHeatmap beads={sampleBeads} size={100} hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null} heatmapBox={heatmapBox} />
                                     </>
                                 )}
                             </div>
@@ -2672,12 +2867,19 @@ export default function ChromosomeViewer3D({
                         onAddEnhancerConfirm={handleAddEnhancerConfirm}
                         onAddEnhancerCancel={handleAddEnhancerCancel}
                         tssPosition={tssPosition}
+                        heatmapBoxRange={heatmapBox}
                     />
                     <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                 </Canvas>
 
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
-                <BeadDistanceHeatmap beads={beads} hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null} />
+                <BeadDistanceHeatmap
+                    beads={beads}
+                    hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
+                    heatmapBox={heatmapBox}
+                    onBoxChange={setHeatmapBox}
+                    isMain={true}
+                />
 
                 {/* Right side: operation controls + radar plot */}
                 <div
