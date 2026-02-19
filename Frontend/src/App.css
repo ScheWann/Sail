@@ -148,6 +148,16 @@
   border-color: #1677ff !important;
 }
 
+/* Table checkbox (ENCODE tracks) - softer color, fix hover reverting to antd default */
+.ant-checkbox-checked .ant-checkbox-inner {
+  background-color: rgba(100, 116, 139, 0.9) !important;
+  border-color: rgba(100, 116, 139, 0.9) !important;
+}
+.ant-checkbox-checked:hover .ant-checkbox-inner {
+  background-color: rgba(148, 163, 184, 0.9) !important;
+  border-color: rgba(148, 163, 184, 0.9) !important;
+}
+
 /* Pagination ellipsis - ensure enough width for "..." */
 .ant-pagination-item-ellipsis {
   display: inline-flex !important;

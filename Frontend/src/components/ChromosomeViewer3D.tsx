@@ -3628,6 +3628,8 @@ export default function ChromosomeViewer3D({
                             headerBg: "rgba(45, 55, 72, 0.98)",
                             headerColor: "rgba(255, 255, 255, 0.9)",
                             rowHoverBg: "rgba(100, 116, 139, 0.15)",
+                            rowSelectedBg: "rgba(100, 116, 139, 0.25)",
+                            rowSelectedHoverBg: "rgba(100, 116, 139, 0.35)",
                         },
                         Button: {
                             defaultBg: "rgba(55, 65, 81, 0.9)",
@@ -3652,7 +3654,7 @@ export default function ChromosomeViewer3D({
                             colorTextDisabled: "rgba(255, 255, 255, 0.35)",
                         },
                         Checkbox: {
-                            colorPrimary: "#00d9ff",
+                            colorPrimary: "rgba(100, 116, 139, 0.9)",
                             colorBgContainer: "rgba(55, 65, 81, 0.6)",
                             colorBorder: "rgba(100, 116, 139, 0.6)",
                         },
