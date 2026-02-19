@@ -2302,7 +2302,7 @@ export default function ChromosomeViewer3D({
                                         {/* Combination Tree Selection */}
                                         <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
                                             <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff" }}>
-                                                Select Combinations:
+                                                Selected Samples ({selectedSubtypeKeys.size}/3)
                                             </div>
                                             {availableKValues.length > 0 ? (
                                                 <ConfigProvider
@@ -2358,10 +2358,10 @@ export default function ChromosomeViewer3D({
                                                             }
                                                         }}
                                                         onCheck={(checkedKeys) => {
-                                                            const keys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
-                                                            setSelectedCombinationKeys(keys as string[]);
+                                                            const nextKeys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
+                                                            setSelectedCombinationKeys(nextKeys as string[]);
                                                             const selectedKs = new Set<number>();
-                                                            (keys as string[]).forEach(key => {
+                                                            (nextKeys as string[]).forEach(key => {
                                                                 if (key.startsWith('combo-')) {
                                                                     const idx = parseInt(key.replace('combo-', ''));
                                                                     const combo = significantCombinations[idx];
@@ -2430,8 +2430,15 @@ export default function ChromosomeViewer3D({
                                                                                                 e.stopPropagation();
                                                                                                 setSelectedSubtypeKeys(prev => {
                                                                                                     const next = new Set(prev);
-                                                                                                    if (next.has(subtypeKey)) next.delete(subtypeKey);
-                                                                                                    else next.add(subtypeKey);
+                                                                                                    if (next.has(subtypeKey)) {
+                                                                                                        next.delete(subtypeKey);
+                                                                                                    } else {
+                                                                                                        if (next.size >= 3) {
+                                                                                                            message.warning('Maximum 3 samples can be selected at once').then();
+                                                                                                            return prev;
+                                                                                                        }
+                                                                                                        next.add(subtypeKey);
+                                                                                                    }
                                                                                                     return next;
                                                                                                 });
                                                                                             }}
