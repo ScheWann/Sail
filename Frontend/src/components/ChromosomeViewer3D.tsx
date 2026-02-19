@@ -108,7 +108,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
 
         // Calculate local coordinate system for this bead
         let tangent = new THREE.Vector3(0, 0, 1); // default direction
-        
+
         // Calculate tangent direction from neighboring beads
         if (beadIndex > 0 && beadIndex < beads.length - 1) {
             const prevPos = [
@@ -121,7 +121,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                 beads[beadIndex + 1].position[1] * scale,
                 beads[beadIndex + 1].position[2] * scale,
             ];
-            
+
             tangent = new THREE.Vector3(
                 nextPos[0] - prevPos[0],
                 nextPos[1] - prevPos[1],
@@ -133,7 +133,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                 beads[1].position[1] * scale,
                 beads[1].position[2] * scale,
             ];
-            
+
             tangent = new THREE.Vector3(
                 nextPos[0] - position[0],
                 nextPos[1] - position[1],
@@ -145,7 +145,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                 beads[beadIndex - 1].position[1] * scale,
                 beads[beadIndex - 1].position[2] * scale,
             ];
-            
+
             tangent = new THREE.Vector3(
                 position[0] - prevPos[0],
                 position[1] - prevPos[1],
@@ -157,14 +157,14 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
         const globalUp = new THREE.Vector3(0, 0, 1);
         let right = new THREE.Vector3();
         let up = new THREE.Vector3();
-        
+
         right.crossVectors(tangent, globalUp);
-        
+
         if (right.length() < 0.001) {
             const altUp = new THREE.Vector3(1, 0, 0);
             right.crossVectors(tangent, altUp);
         }
-        
+
         right.normalize();
         up.crossVectors(right, tangent).normalize();
 
@@ -172,15 +172,15 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
         const baselineVertices: THREE.Vector3[] = [];
         // Calculate actual signal vertices  
         const actualVertices: THREE.Vector3[] = [];
-        
+
         const baselineRadius = beadRadius * 1.05; // Baseline radius (tangent to sphere)
-        
+
         for (let i = 0; i < numTracks; i++) {
             const angle = (i / numTracks) * Math.PI * 2;
             // Use the actual track index to get the correct track value
             const trackIdx = activeTrackIndices[i];
             const trackValue = bead.trackValues[trackIdx];
-            
+
             // Baseline vertex (white skeleton)
             const baselineX = Math.cos(angle) * baselineRadius;
             const baselineY = Math.sin(angle) * baselineRadius;
@@ -190,7 +190,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                 position[2] + right.z * baselineX + up.z * baselineY
             );
             baselineVertices.push(baselineWorldPos);
-            
+
             // Actual signal vertex
             const actualRadius = baselineRadius + trackValue * maxRadarRadius;
             const actualX = Math.cos(angle) * actualRadius;
@@ -202,7 +202,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
             );
             actualVertices.push(actualWorldPos);
         }
-        
+
         return { baseline: baselineVertices, actual: actualVertices };
     });
 
@@ -213,10 +213,10 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
         bead.position[1] * scale,
         bead.position[2] * scale
     ));
-    
+
     // Create a smooth curve through all bead centers
     const connectionCurve = new THREE.CatmullRomCurve3(beadCenterPoints, false, 'catmullrom', 0.3);
-    
+
     // Create tube geometry for the connection line
     const tubeRadius = 0.5; // Adjust this value to make the line thicker or thinner
     const tubularSegments = beads.length * 20; // More segments for smoother curves
@@ -243,10 +243,10 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
     // Build radar polygon outlines for each bead (baseline)
     for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
         const beadBaseline = beadBaselineVertices[beadIdx].baseline;
-        
+
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
             const nextTrackIdx = (trackIdx + 1) % numTracks;
-            
+
             const currentVertex = beadBaseline[trackIdx];
             const nextVertex = beadBaseline[nextTrackIdx];
 
@@ -264,7 +264,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
     // Build triangular fill areas between baseline and actual signal with smooth interpolation
     let vertexIndex = 0;
     const subdivisionsPerSegment = 8; // Number of interpolation points between each pair of beads
-    
+
     for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
             // Get vertices for the triangular area
@@ -277,20 +277,20 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
             // Use Catmull-Rom spline for smooth interpolation
             let prevBaseline = currentBaseline;
             let prevActual = currentActual;
-            
+
             if (beadIdx > 0) {
                 prevBaseline = beadBaselineVertices[beadIdx - 1].baseline[trackIdx];
                 prevActual = beadBaselineVertices[beadIdx - 1].actual[trackIdx];
             }
-            
+
             let nextNextBaseline = nextBaseline;
             let nextNextActual = nextActual;
-            
+
             if (beadIdx < beads.length - 2) {
                 nextNextBaseline = beadBaselineVertices[beadIdx + 2].baseline[trackIdx];
                 nextNextActual = beadBaselineVertices[beadIdx + 2].actual[trackIdx];
             }
-            
+
             // Create Catmull-Rom curves
             const baselineCurve = new THREE.CatmullRomCurve3(
                 [prevBaseline, currentBaseline, nextBaseline, nextNextBaseline],
@@ -298,39 +298,39 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                 'catmullrom',
                 0.3
             );
-            
+
             const actualCurve = new THREE.CatmullRomCurve3(
                 [prevActual, currentActual, nextActual, nextNextActual],
                 false,
                 'catmullrom',
                 0.3
             );
-            
+
             // Sample points along the curves (only the segment between current and next bead)
             const startT = beadIdx > 0 ? 0.33 : 0;
             const endT = beadIdx < beads.length - 2 ? 0.67 : 1.0;
-            
+
             const totalPoints = subdivisionsPerSegment * 3;
             const baselinePoints = baselineCurve.getPoints(totalPoints);
             const actualPoints = actualCurve.getPoints(totalPoints);
-            
+
             const startIdx = Math.floor(startT * baselinePoints.length);
             const endIdx = Math.floor(endT * baselinePoints.length);
-            
+
             const segmentBaselinePoints = baselinePoints.slice(startIdx, endIdx);
             const segmentActualPoints = actualPoints.slice(startIdx, endIdx);
-            
+
             // Add track-specific color based on original track index
             const originalTrackIdx = activeTrackIndices[trackIdx];
             const trackColor = new THREE.Color(TRACK_COLORS[originalTrackIdx % TRACK_COLORS.length]);
-            
+
             // Create triangles between interpolated points
             for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
                 const bl1 = segmentBaselinePoints[i];
                 const bl2 = segmentBaselinePoints[i + 1];
                 const ac1 = segmentActualPoints[i];
                 const ac2 = segmentActualPoints[i + 1];
-                
+
                 // Add vertices for this segment
                 triangleVertices.push(
                     bl1.x, bl1.y, bl1.z,
@@ -338,16 +338,16 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
                     ac1.x, ac1.y, ac1.z,
                     ac2.x, ac2.y, ac2.z
                 );
-                
+
                 // Add colors for all vertices
                 for (let j = 0; j < 4; j++) {
                     triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
                 }
-                
+
                 // Create triangles
                 triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
                 triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
-                
+
                 vertexIndex += 4;
             }
         }
@@ -399,8 +399,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: { 
-    position: [number, number, number]; 
+function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
+    position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
     beadIndex: number;
@@ -408,37 +408,37 @@ function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     const markerColor = "#42A5F5"; // Light blue for start
-    
+
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
         if (!nextPosition) {
             return new THREE.Euler(Math.PI / 2, 0, 0); // Default upward
         }
-        
+
         // Direction from current position to next position
         const direction = new THREE.Vector3(
             nextPosition[0] - position[0],
             nextPosition[1] - position[1],
             nextPosition[2] - position[2]
         ).normalize();
-        
+
         // Cone default direction is +Y (0, 1, 0)
         const defaultDir = new THREE.Vector3(0, 1, 0);
-        
+
         // Calculate quaternion to rotate from default to target direction
         const quaternion = new THREE.Quaternion();
         quaternion.setFromUnitVectors(defaultDir, direction);
-        
+
         // Convert to Euler angles
         const euler = new THREE.Euler();
         euler.setFromQuaternion(quaternion);
-        
+
         return euler;
     }, [position, nextPosition]);
-    
+
     return (
         <group position={position}>
-            <mesh 
+            <mesh
                 rotation={rotation}
                 onClick={(e) => {
                     e.stopPropagation();
@@ -461,18 +461,18 @@ function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: {
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, beadIndex }: { 
-    position: [number, number, number]; 
+function EndMarker({ position, beadData, onClick, beadIndex }: {
+    position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
     beadIndex: number;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     const markerColor = "#AB47BC"; // Purple/magenta for end
-    
+
     return (
         <group position={position}>
-            <mesh 
+            <mesh
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
@@ -494,10 +494,10 @@ function EndMarker({ position, beadData, onClick, beadIndex }: {
 }
 
 // Component for individual bead spheres with analysis results rendering
-function BeadSphere({ 
-    position, 
-    beadData, 
-    isSelected, 
+function BeadSphere({
+    position,
+    beadData,
+    isSelected,
     isGeneHighlighted,
     isEnhancerHighlighted,
     isChromHMMHighlighted,
@@ -509,8 +509,8 @@ function BeadSphere({
     showAddEnhancerPopup,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
-}: { 
-    position: [number, number, number]; 
+}: {
+    position: [number, number, number];
     beadData: BeadData;
     isSelected: boolean;
     isGeneHighlighted: boolean;
@@ -518,7 +518,7 @@ function BeadSphere({
     isChromHMMHighlighted: boolean;
     beadIndex: number;
     showAnalysisResult: boolean;
-    beadEnrichmentData: {[key: number]: number};
+    beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
     onClick: (bead: BeadData, beadIndex: number) => void;
     showAddEnhancerPopup: boolean;
@@ -530,10 +530,10 @@ function BeadSphere({
     const enlargedRadius = baseBeadRadius * 3;
     const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
     const shouldEnlargeGene = isGeneHighlighted;
-    const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene) 
-        ? enlargedRadius 
+    const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene)
+        ? enlargedRadius
         : baseBeadRadius;
-    
+
     // Determine bead color based on selection and highlighting
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
@@ -545,10 +545,10 @@ function BeadSphere({
     } else if (isChromHMMHighlighted) {
         beadColor = "#9C27B0"; // Purple for ChromHMM state highlight
     }
-    
+
     return (
         <group position={position}>
-            <mesh 
+            <mesh
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
@@ -564,7 +564,7 @@ function BeadSphere({
                     emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted ? 0.5 : 0.3}
                 />
             </mesh>
-            
+
             {/* Add to Enhancer Popup */}
             {showAddEnhancerPopup && (
                 <Html
@@ -634,19 +634,19 @@ function BeadSphere({
                     </div>
                 </Html>
             )}
-            
+
             {/* Enhancer Stripes - display parallel horizontal stripes ONLY on selected enhancer beads */}
             {showAnalysisResult && isEnhancerHighlighted && (() => {
                 const kValue = beadEnrichmentData[beadIndex];
-                
+
                 if (!kValue || kValue <= 0) return null;
-                
+
                 const totalStripes = Math.min(kValue, 5); // Use k value directly to determine stripe count
-                
+
                 // Calculate symmetric positions around center (y=0)
                 let yPositions: number[] = [];
                 const maxRange = 1.8;
-                
+
                 if (totalStripes % 2 === 1) {
                     // Odd number: include center stripe at y=0
                     const halfStripes = Math.floor(totalStripes / 2);
@@ -664,7 +664,7 @@ function BeadSphere({
                     }
                     yPositions.sort((a, b) => a - b);
                 }
-                
+
                 return (
                     <>
                         {yPositions.map((yOffset, idx) => {
@@ -672,7 +672,7 @@ function BeadSphere({
                             const stripeHeight = beadRadius * 0.15; // tape width
                             const thetaStart = Math.acos((stripeY + stripeHeight / 2) / beadRadius);
                             const thetaLength = Math.acos((stripeY - stripeHeight / 2) / beadRadius) - thetaStart;
-                            
+
                             return (
                                 <mesh key={`stripe-${idx}`}>
                                     <sphereGeometry
@@ -702,15 +702,15 @@ function BeadSphere({
                     </>
                 );
             })()}
-            
+
         </group>
     );
 }
 
 // Component to render all beads with analysis results 
-function BeadsDisplay({ 
-    beads, 
-    selectedBead, 
+function BeadsDisplay({
+    beads,
+    selectedBead,
     onBeadClick,
     genePositions,
     enhancerBeadIndices,
@@ -721,7 +721,7 @@ function BeadsDisplay({
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
-}: { 
+}: {
     beads: BeadData[];
     selectedBead: BeadData | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
@@ -729,7 +729,7 @@ function BeadsDisplay({
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
     showAnalysisResult: boolean;
-    beadEnrichmentData: {[key: number]: number};
+    beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
@@ -737,7 +737,7 @@ function BeadsDisplay({
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     const lastIndex = beads.length - 1;
-    
+
     return (
         <group>
             {beads.map((bead, index) => {
@@ -746,15 +746,15 @@ function BeadsDisplay({
                     bead.position[1] * scale,
                     bead.position[2] * scale,
                 ];
-                
+
                 // Render special marker for start bead (index 0)
                 if (index === 0) {
                     // Get next bead position for cone direction
                     const nextBead = beads[1];
-                    const nextScaledPosition: [number, number, number] | undefined = nextBead 
+                    const nextScaledPosition: [number, number, number] | undefined = nextBead
                         ? [nextBead.position[0] * scale, nextBead.position[1] * scale, nextBead.position[2] * scale]
                         : undefined;
-                    
+
                     return (
                         <StartMarker
                             key={index}
@@ -766,7 +766,7 @@ function BeadsDisplay({
                         />
                     );
                 }
-                
+
                 // Render special marker for end bead (last index)
                 if (index === lastIndex) {
                     return (
@@ -779,12 +779,12 @@ function BeadsDisplay({
                         />
                     );
                 }
-                
+
                 // Render regular bead sphere for all other beads
                 return (
-                    <BeadSphere 
-                        key={index} 
-                        position={scaledPosition} 
+                    <BeadSphere
+                        key={index}
+                        position={scaledPosition}
                         beadData={bead}
                         isSelected={selectedBead === bead}
                         isGeneHighlighted={genePositions.includes(index)}
@@ -837,7 +837,7 @@ function EnhancerTSSConnections({
 
     for (const enhancerIdx of enhancerBeadIndices) {
         if (enhancerIdx === tssPosition) continue; // Skip if enhancer is at TSS position
-        
+
         const enhancerBead = beads[enhancerIdx];
         if (!enhancerBead) continue;
 
@@ -918,12 +918,12 @@ function ChromosomeScene({
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
     showAnalysisResult: boolean;
-    beadEnrichmentData: {[key: number]: number};
+    beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
-    enhancerGroups: Array<{beadIndices: number[]}>;
+    enhancerGroups: Array<{ beadIndices: number[] }>;
     significantCombinations: SignificantCombination[];
-    hoveredRing: {type: string, index: number} | null;
-    setHoveredRing: (ring: {type: string, index: number} | null) => void;
+    hoveredRing: { type: string, index: number } | null;
+    setHoveredRing: (ring: { type: string, index: number } | null) => void;
     selectedCombinationKeys: string[];
     enabledTrackIndices: number[];
     pipelineOpacity: number;
@@ -935,8 +935,8 @@ function ChromosomeScene({
     return (
         <group>
             {/* Individual bead spheres */}
-            <BeadsDisplay 
-                beads={beads} 
+            <BeadsDisplay
+                beads={beads}
                 selectedBead={selectedBead}
                 onBeadClick={onBeadClick}
                 genePositions={genePositions}
@@ -949,17 +949,17 @@ function ChromosomeScene({
                 onAddEnhancerConfirm={onAddEnhancerConfirm}
                 onAddEnhancerCancel={onAddEnhancerCancel}
             />
-            
+
             {/* Connected pipeline with track surfaces */}
             <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} opacity={pipelineOpacity} />
-            
+
             {/* Connection lines between enhancers and TSS within proximity threshold */}
             <EnhancerTSSConnections
                 beads={beads}
                 tssPosition={tssPosition}
                 enhancerBeadIndices={enhancerBeadIndices}
             />
-            
+
             {/* Rings for significant combinations from API (filtered by selected combinations) */}
             {showAnalysisResult && significantCombinations
                 .map((combination, originalIdx) => {
@@ -967,12 +967,12 @@ function ChromosomeScene({
                     if (!selectedCombinationKeys.includes(`combo-${originalIdx}`)) {
                         return null;
                     }
-                    
+
                     const beadIds = combination.bead_ids;
-                    
+
                     // Need at least 2 beads to form a ring
                     if (!beadIds || beadIds.length < 2) return null;
-                    
+
                     // Get 3D coordinates for all beads in this combination
                     const points = beadIds.map(beadIdx => {
                         if (beadIdx >= beads.length) return null;
@@ -980,9 +980,9 @@ function ChromosomeScene({
                         if (!bead) return null;
                         return new THREE.Vector3(bead.position[0], bead.position[1], bead.position[2]);
                     }).filter(p => p !== null) as THREE.Vector3[];
-                    
+
                     if (points.length < 2) return null;
-                    
+
                     // For 2 points, create an elliptical loop
                     let curvePoints = points;
                     if (points.length === 2) {
@@ -995,23 +995,23 @@ function ChromosomeScene({
                         const offset2 = mid.clone().sub(perp);
                         curvePoints = [p1, offset1, p2, offset2];
                     }
-                    
+
                     const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.2);
                     const tubeGeometry = new THREE.TubeGeometry(curve, curvePoints.length * 64, 1, 16, true);
-                    
+
                     // Use different colors for different combinations
                     // Use originalIdx to ensure consistent color assignment
                     const colors = ['#FF6B9D', '#00FF88', '#FFD700', '#00BFFF', '#FF4500', '#9370DB'];
                     const color = colors[originalIdx % colors.length];
-                    
+
                     // Determine opacity based on hover state
                     const isHovered = hoveredRing?.type === 'combination' && hoveredRing?.index === originalIdx;
                     const opacity = hoveredRing && !isHovered ? 0.2 : 0.9;
                     const emissiveIntensity = isHovered ? 1.2 : 0.8;
-                    
+
                     return (
                         <group key={`significant-combination-ring-${originalIdx}`}>
-                            <mesh 
+                            <mesh
                                 geometry={tubeGeometry}
                                 onPointerOver={() => setHoveredRing({ type: 'combination', index: originalIdx })}
                                 onPointerOut={() => setHoveredRing(null)}
@@ -1044,15 +1044,15 @@ function ChromosomeScene({
 // Main component
 // Component for 2D Radar Plot
 function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: BeadData; trackNames: string[]; enabledTrackIndices?: number[] }) {
-    const size = 200;
+    const size = 230;
     const centerX = size / 2;
     const centerY = size / 2;
-    const radius = 60;
-    
+    const radius = 69;
+
     // Use all tracks if enabledTrackIndices is not provided
     const activeIndices = enabledTrackIndices ?? Array.from({ length: trackNames.length }, (_, i) => i);
     const numTracks = activeIndices.length;
-    
+
     if (numTracks === 0) {
         return (
             <div style={{ marginTop: "15px", color: "rgba(255,255,255,0.5)", fontSize: "12px", textAlign: "center" }}>
@@ -1060,13 +1060,13 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
             </div>
         );
     }
-    
+
     // Calculate polygon points from origin to actual signal values
     const actualPoints = [];
-    
+
     for (let i = 0; i < numTracks; i++) {
         const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2; // Start from top
-        
+
         // Get the original track index
         const originalIdx = activeIndices[i];
         // Actual signal point from center (origin)
@@ -1076,41 +1076,41 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
         const actualY = centerY + Math.sin(angle) * actualRadius;
         actualPoints.push(`${actualX},${actualY}`);
     }
-    
+
     return (
-        <div style={{ marginTop: "15px" }}>
+        <>
             <svg width={size} height={size} style={{ background: "rgba(40, 40, 40, 0.8)", borderRadius: "4px" }}>
                 {/* Grid circles */}
                 <circle cx={centerX} cy={centerY} r={radius * 0.3} fill="none" stroke="#666" strokeWidth="0.5" />
                 <circle cx={centerX} cy={centerY} r={radius * 0.6} fill="none" stroke="#666" strokeWidth="0.5" />
                 <circle cx={centerX} cy={centerY} r={radius} fill="none" stroke="#666" strokeWidth="0.5" />
-                
+
                 {/* Axis lines */}
                 {Array.from({ length: numTracks }, (_, i) => {
                     const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2;
                     const x2 = centerX + Math.cos(angle) * radius;
                     const y2 = centerY + Math.sin(angle) * radius;
                     return (
-                        <line 
-                            key={i} 
-                            x1={centerX} 
-                            y1={centerY} 
-                            x2={x2} 
-                            y2={y2} 
-                            stroke="#666" 
+                        <line
+                            key={i}
+                            x1={centerX}
+                            y1={centerY}
+                            x2={x2}
+                            y2={y2}
+                            stroke="#666"
                             strokeWidth="0.5"
                         />
                     );
                 })}
-                
+
                 {/* Signal polygon from origin with gradient fill */}
-                <polygon 
-                    points={actualPoints.join(' ')} 
-                    fill="rgba(100, 150, 255, 0.3)" 
-                    stroke="#64a6ff" 
+                <polygon
+                    points={actualPoints.join(' ')}
+                    fill="rgba(100, 150, 255, 0.3)"
+                    stroke="#64a6ff"
                     strokeWidth="1.5"
                 />
-                
+
                 {/* Track labels - use original indices for colors */}
                 {activeIndices.map((originalIdx, i) => {
                     const angle = (i / numTracks) * 2 * Math.PI - Math.PI / 2;
@@ -1118,13 +1118,13 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
                     const x = centerX + Math.cos(angle) * labelRadius;
                     const y = centerY + Math.sin(angle) * labelRadius;
                     return (
-                        <text 
-                            key={originalIdx} 
-                            x={x} 
-                            y={y} 
-                            fill={TRACK_COLORS[originalIdx % TRACK_COLORS.length]} 
-                            fontSize="8" 
-                            textAnchor="middle" 
+                        <text
+                            key={originalIdx}
+                            x={x}
+                            y={y}
+                            fill={TRACK_COLORS[originalIdx % TRACK_COLORS.length]}
+                            fontSize="8"
+                            textAnchor="middle"
                             dominantBaseline="central"
                         >
                             {trackNames[originalIdx]}
@@ -1132,7 +1132,7 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
                     );
                 })}
             </svg>
-        </div>
+        </>
     );
 }
 
@@ -1154,7 +1154,7 @@ export default function ChromosomeViewer3D({
     const [selectedGene, setSelectedGene] = useState<string | undefined>(undefined);
     const [tssMode, setTssMode] = useState(false);
     // genePositions calculated via useMemo for smooth TSS toggle
-    
+
     // Enhancer states
     const [enhancerBinsDensity, setEnhancerBinsDensity] = useState<EnhancerBin[]>([]);
     const [selectedEnhancerBins, setSelectedEnhancerBins] = useState<number[]>([]);
@@ -1164,15 +1164,15 @@ export default function ChromosomeViewer3D({
     const [enhancerBeadIndices, setEnhancerBeadIndices] = useState<number[]>([]);
     const [showEnhancerAnalysis, setShowEnhancerAnalysis] = useState(false);
     const [analysisData, setAnalysisData] = useState<EnhancerPromoterAnalysisResponse | null>(null);
-    
+
     // Enhancer-Promoter analysis result rendering states
     const [showAnalysisResult, setShowAnalysisResult] = useState(false);
-    const [beadEnrichmentData, setBeadEnrichmentData] = useState<{[key: number]: number}>({});
+    const [beadEnrichmentData, setBeadEnrichmentData] = useState<{ [key: number]: number }>({});
     const [isPromoterAnalysisActive, setIsPromoterAnalysisActive] = useState(false);
-    const [enhancerGroups, setEnhancerGroups] = useState<Array<{beadIndices: number[]}>>([]);
+    const [enhancerGroups, setEnhancerGroups] = useState<Array<{ beadIndices: number[] }>>([]);
     const [significantCombinations, setSignificantCombinations] = useState<SignificantCombination[]>([]);
-    const [hoveredRing, setHoveredRing] = useState<{type: string, index: number} | null>(null);
-    
+    const [hoveredRing, setHoveredRing] = useState<{ type: string, index: number } | null>(null);
+
     // Combination filtering states
     const [availableKValues, setAvailableKValues] = useState<number[]>([]);
     const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
@@ -1212,7 +1212,7 @@ export default function ChromosomeViewer3D({
 
     // Sample comparison states
     const [showSampleComparison, setShowSampleComparison] = useState(false);
-    const [selectedSamplesData, setSelectedSamplesData] = useState<{[key: string]: BeadData[]}>({});
+    const [selectedSamplesData, setSelectedSamplesData] = useState<{ [key: string]: BeadData[] }>({});
     const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
 
     // Pipeline opacity state
@@ -1229,7 +1229,7 @@ export default function ChromosomeViewer3D({
             Accession: `initial-${name}`,
             color: TRACK_COLORS[index % TRACK_COLORS.length]
         }));
-        
+
         // Only update initial tracks, preserve ENCODE tracks
         setAddedTracks(prevTracks => {
             const encodeTracks = prevTracks.filter(t => t.type === 'encode');
@@ -1264,7 +1264,7 @@ export default function ChromosomeViewer3D({
         const fetchData = async () => {
             try {
                 setLoading(true);
-                
+
                 // Update global loading progress
                 if (globalLoading) {
                     updateProgress(72, 'Processing 3D structure data...');
@@ -1274,11 +1274,11 @@ export default function ChromosomeViewer3D({
                 const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
                 const positionResponse = await fetch(positionCsvPath);
                 const positionText = await positionResponse.text();
-                
+
                 // Parse CSV
                 const positionLines = positionText.trim().split('\n');
                 const allSampleData: SampleData[] = [];
-                
+
                 for (let i = 1; i < positionLines.length; i++) {
                     const values = positionLines[i].split(',');
                     allSampleData.push({
@@ -1293,16 +1293,16 @@ export default function ChromosomeViewer3D({
                         z: parseFloat(values[8])
                     });
                 }
-                
+
                 // Filter by sampleId and sort by genomic position
                 const sampleData = allSampleData
                     .filter(d => d.sampleId === sampleId)
                     .sort((a, b) => a.start_value - b.start_value);
-                
+
                 if (sampleData.length === 0) {
                     throw new Error(`No data found for sampleId: ${sampleId}`);
                 }
-                
+
                 if (globalLoading) {
                     updateProgress(78, 'Processing tracks data...');
                 }
@@ -1311,7 +1311,7 @@ export default function ChromosomeViewer3D({
                 const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
                 const tracksResponse = await fetch(tracksJsonPath);
                 const tracksJson = await tracksResponse.json();
-                
+
                 // Transform JSON data to match TracksBinnedDataResponse interface
                 const tracksData: TracksBinnedDataResponse = {
                     cell_line: cellLine,
@@ -1322,14 +1322,14 @@ export default function ChromosomeViewer3D({
                     normalized: normalize,
                     tracks: {}
                 };
-                
+
                 // Add each track's data (use normalized if requested, otherwise raw)
                 for (const trackName of trackNames) {
                     if (tracksJson.tracks[trackName]) {
-                        const trackData = normalize 
-                            ? tracksJson.tracks[trackName].normalized 
+                        const trackData = normalize
+                            ? tracksJson.tracks[trackName].normalized
                             : tracksJson.tracks[trackName].raw;
-                        
+
                         tracksData.tracks[trackName] = {
                             data: trackData
                         };
@@ -1426,7 +1426,7 @@ export default function ChromosomeViewer3D({
 
         encodeTracks.forEach(t => processTrack(t));
     }, [addedTracks, chrId, startValue, endValue, normalize, initialTracksDataState]);
-    
+
     // Finish global loading after 3D rendering is complete
     useEffect(() => {
         if (beads.length > 0 && globalLoading) {
@@ -1445,18 +1445,18 @@ export default function ChromosomeViewer3D({
         const fetchGenes = async () => {
             try {
                 setGenesLoading(true);
-                
+
                 const genesCsvPath = '/Data/gene_list.csv';
                 const response = await fetch(genesCsvPath);
                 const csvText = await response.text();
-                
+
                 // Parse TSV
                 const lines = csvText.trim().split('\n');
                 const genesList: Gene[] = [];
-                
+
                 // Extract chromosome number from chrId (e.g., "chr8" -> "8")
                 const chrNumber = chrId.replace('chr', '');
-                
+
                 for (let i = 1; i < lines.length; i++) {
                     const values = lines[i].split('\t');
                     const chromosome = values[0];
@@ -1464,7 +1464,7 @@ export default function ChromosomeViewer3D({
                     const end = parseInt(values[2]);
                     const orientation = values[3];
                     const symbol = values[4];
-                    
+
                     // Filter genes in the current region
                     if (chromosome === chrNumber && start < endValue && end > startValue) {
                         genesList.push({
@@ -1498,26 +1498,26 @@ export default function ChromosomeViewer3D({
 
         // Find the gene in the genes list
         const gene = genes.find(g => g.symbol === selectedGene);
-        
+
         if (!gene) {
             console.warn(`Gene ${selectedGene} not found in genes list`);
             return [];
         }
-        
+
         const resolution = 5000;
         const gene_begin = gene.start;
         const gene_end = gene.end;
         const orientation = gene.orientation;
-        
+
         // Calculate gene bin indices (matching backend logic)
         const relative_begin = gene_begin - startValue;
         const relative_end = gene_end - startValue;
-        
+
         const bin_start = Math.floor(Math.max(relative_begin, 0) / resolution);
         const bin_end = Math.floor(Math.max(relative_end, 0) / resolution) + 1;
-        
+
         let gene_bins: number[];
-        
+
         if (tssMode) {
             // TSS mode: get only the TSS position
             if (orientation === 'plus') {
@@ -1537,7 +1537,7 @@ export default function ChromosomeViewer3D({
                 gene_bins.push(i);
             }
         }
-        
+
         // Filter bins that exist in the beads array
         return gene_bins.filter(b => b >= 0 && b < beads.length);
     }, [selectedGene, tssMode, genes, beads, startValue, endValue]);
@@ -1545,18 +1545,18 @@ export default function ChromosomeViewer3D({
     // Calculate TSS position for filtering enhancer bins (always calculates TSS regardless of tssMode)
     const tssPosition = useMemo(() => {
         if (!selectedGene || !genes.length || !beads.length) return null;
-        
+
         const gene = genes.find(g => g.symbol === selectedGene);
         if (!gene) return null;
-        
+
         const resolution = 5000;
         const gene_begin = gene.start;
         const gene_end = gene.end;
         const orientation = gene.orientation;
-        
+
         const relative_begin = gene_begin - startValue;
         const relative_end = gene_end - startValue;
-        
+
         let tss_bin: number;
         if (orientation === 'plus') {
             tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
@@ -1565,7 +1565,7 @@ export default function ChromosomeViewer3D({
         } else {
             tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
         }
-        
+
         // Check if the bin is valid
         if (tss_bin >= 0 && tss_bin < beads.length) {
             return tss_bin;
@@ -1579,9 +1579,9 @@ export default function ChromosomeViewer3D({
             setEnhancerBinsDensity([]);
             return;
         }
-        
+
         setEnhancerBinsLoading(true);
-        
+
         // Filter ChromHMM data for "Enh" state and convert to EnhancerBin format
         const enhancerBins = chromHMMData
             .filter(bin => bin.state === 'Enh')
@@ -1615,18 +1615,18 @@ export default function ChromosomeViewer3D({
     // Filter enhancer bins that don't overlap with TSS bead position (only TSS, not entire gene region)
     const filteredEnhancerBins = useMemo(() => {
         if (!allEnhancerBins.length) return [];
-        
+
         return allEnhancerBins
             .map((bin, idx) => ({ bin, originalIndex: idx }))
             .filter(({ bin }) => {
                 // If no TSS position, keep all bins
                 if (tssPosition === null) return true;
-                
+
                 // Check if this enhancer bin overlaps with TSS bead only
                 const tssGenomicStart = startValue + (tssPosition * 5000);
                 const tssGenomicEnd = tssGenomicStart + 5000;
                 const overlapsWithTss = tssGenomicStart < bin.end && tssGenomicEnd > bin.start;
-                
+
                 // Keep bins that don't overlap with TSS
                 return !overlapsWithTss;
             });
@@ -1647,14 +1647,14 @@ export default function ChromosomeViewer3D({
                 beads.forEach((_, beadIndex) => {
                     const genomicStart = startValue + (beadIndex * 5000);
                     const genomicEnd = genomicStart + 5000;
-                    
+
                     if (genomicStart < bin.end && genomicEnd > bin.start) {
                         indices.push(beadIndex);
                     }
                 });
             }
         });
-        
+
         setEnhancerBeadIndices(indices);
     }, [selectedEnhancerBins, allEnhancerBins, beads, startValue]);
 
@@ -1664,25 +1664,25 @@ export default function ChromosomeViewer3D({
             try {
                 const csvPath = `/Data/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`;
                 const response = await fetch(csvPath);
-                
+
                 if (!response.ok) {
                     throw new Error(`Failed to load CSV: ${response.status}`);
                 }
-                
+
                 const csvText = await response.text();
 
                 // Parse CSV with proper handling of quoted fields
                 const lines = csvText.trim().split('\n');
-                
+
                 const parsedData: ChromHMMBin[] = [];
                 const statesSet = new Set<string>();
-                
+
                 for (let i = 1; i < lines.length; i++) {
                     const line = lines[i];
                     // Parse CSV line handling quoted fields
                     const regex = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
                     const values = line.split(regex).map(v => v.replace(/^"|"$/g, ''));
-                    
+
                     const bin: ChromHMMBin = {
                         state: values[0].trim(),
                         rgb: values[1].trim(),
@@ -1695,7 +1695,7 @@ export default function ChromosomeViewer3D({
                     parsedData.push(bin);
                     statesSet.add(bin.state);
                 }
-                
+
                 setChromHMMData(parsedData);
                 setChromHMMStates(Array.from(statesSet).sort());
             } catch (err) {
@@ -1716,7 +1716,7 @@ export default function ChromosomeViewer3D({
         const indices = chromHMMData
             .filter(bin => bin.state === selectedChromHMMState)
             .map(bin => bin.bead_index);
-        
+
         const uniqueIndices = [...new Set(indices)];
         setChromHMMBeadIndices(uniqueIndices);
     }, [selectedChromHMMState, chromHMMData]);
@@ -1745,29 +1745,29 @@ export default function ChromosomeViewer3D({
 
             setAnalysisData(response);
             setShowEnhancerAnalysis(true);
-            
+
             // Process beads data - map bead_id to the k value with highest enrichment
-            const mappedEnrichmentData: {[key: number]: number} = {};
-            
+            const mappedEnrichmentData: { [key: number]: number } = {};
+
             response.beads.forEach((bead: BeadEnrichmentData) => {
                 const beadId = bead.bead_id;
                 // Find the k value with the highest enrichment
                 let maxK = 0;
                 let maxEnrichment = 0;
-                
+
                 Object.entries(bead.enrichment).forEach(([k, enrichmentValue]) => {
                     if (enrichmentValue > maxEnrichment) {
                         maxEnrichment = enrichmentValue;
                         maxK = parseInt(k);
                     }
                 });
-                
+
                 mappedEnrichmentData[beadId] = maxK; // Store the k value, not the enrichment value
             });
-            
+
             // Update analysis result rendering data
             setBeadEnrichmentData(mappedEnrichmentData);
-            
+
             // Transform significant combinations to enhancer groups
             const groups = response.significant_combinations.map(combo => ({
                 beadIndices: combo.bead_ids
@@ -1778,14 +1778,14 @@ export default function ChromosomeViewer3D({
             setLoadingCombinationKey(null);
             setExpandedComboKeys([]);
             setSelectedSubtypeKeys(new Set());
-            
+
             // Extract available k values from combinations (now k > 2 from backend)
             const kValues = [...new Set(response.significant_combinations.map(combo => combo.k))]
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
             setExpandedKKeys(kValues.map(k => `k-${k}`)); // Default expand all k groups
             setSelectedKValues(kValues); // Default select all k values
-            
+
             // Default select all combination keys
             const allCombinationKeys = response.significant_combinations.map((_, idx) => `combo-${idx}`);
             setSelectedCombinationKeys(allCombinationKeys);
@@ -1815,18 +1815,18 @@ export default function ChromosomeViewer3D({
     // Handle confirm adding bead to enhancer
     const handleAddEnhancerConfirm = useCallback(() => {
         if (pendingEnhancerBeadIndex === null) return;
-        
+
         // Calculate genomic coordinates for this bead
         const resolution = 5000;
         const binStart = startValue + (pendingEnhancerBeadIndex * resolution);
         const binEnd = binStart + resolution;
         const center = Math.floor((binStart + binEnd) / 2);
-        
+
         // Check if this enhancer bin already exists
         const existingBin = [...enhancerBinsDensity, ...customEnhancerBins].find(
             bin => bin.start === binStart && bin.end === binEnd
         );
-        
+
         if (existingBin) {
             message.info('This bead is already in the Enhancer Bins list');
         } else {
@@ -1837,11 +1837,11 @@ export default function ChromosomeViewer3D({
                 center: center,
                 length: resolution
             };
-            
+
             setCustomEnhancerBins(prev => [...prev, newEnhancerBin]);
             message.success(`Enhancer bin added: ${binStart.toLocaleString()} - ${binEnd.toLocaleString()}`);
         }
-        
+
         setPendingEnhancerBeadIndex(null);
     }, [pendingEnhancerBeadIndex, startValue, enhancerBinsDensity, customEnhancerBins]);
 
@@ -1859,16 +1859,16 @@ export default function ChromosomeViewer3D({
                 // Parse key format: "combo-{idx}-subtype-{stIdx}"
                 const match = key.match(/combo-(\d+)-subtype-(\d+)/);
                 if (!match) return null;
-                
+
                 const comboIdx = parseInt(match[1]);
                 const subtypeIdx = parseInt(match[2]);
                 const comboKey = `combo-${comboIdx}`;
                 const structure = combinationStructureData[comboKey];
-                
+
                 if (!structure?.success || !structure.subtypes) return null;
                 const subtype = structure.subtypes[subtypeIdx];
                 if (!subtype) return null;
-                
+
                 return {
                     key,
                     sampleId: subtype.medoid_sample_index,
@@ -1883,7 +1883,7 @@ export default function ChromosomeViewer3D({
                 const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
                 const tracksResponse = await fetch(tracksJsonPath);
                 const tracksJson = await tracksResponse.json();
-                
+
                 // Transform JSON data to match TracksBinnedDataResponse interface
                 tracksData = {
                     cell_line: cellLine,
@@ -1894,14 +1894,14 @@ export default function ChromosomeViewer3D({
                     normalized: normalize,
                     tracks: {}
                 };
-                
+
                 // Add each track's data (use normalized if requested, otherwise raw)
                 for (const trackName of trackNames) {
                     if (tracksJson.tracks[trackName]) {
-                        const trackDataValues = normalize 
-                            ? tracksJson.tracks[trackName].normalized 
+                        const trackDataValues = normalize
+                            ? tracksJson.tracks[trackName].normalized
                             : tracksJson.tracks[trackName].raw;
-                        
+
                         tracksData.tracks[trackName] = {
                             data: trackDataValues
                         };
@@ -1918,7 +1918,7 @@ export default function ChromosomeViewer3D({
 
             // Load data for samples that aren't already loaded
             const loadingKeys = new Set<string>();
-            
+
             // Start loading sample positions in parallel
             const loadPromises = samplesInfo.map(async (info) => {
                 if (info && !selectedSamplesData[info.key]) {
@@ -1928,11 +1928,11 @@ export default function ChromosomeViewer3D({
                         const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
                         const positionResponse = await fetch(positionCsvPath);
                         const positionText = await positionResponse.text();
-                        
+
                         // Parse CSV
                         const positionLines = positionText.trim().split('\n');
                         const allSampleData: SampleData[] = [];
-                        
+
                         for (let i = 1; i < positionLines.length; i++) {
                             const values = positionLines[i].split(',');
                             allSampleData.push({
@@ -1947,16 +1947,16 @@ export default function ChromosomeViewer3D({
                                 z: parseFloat(values[8])
                             });
                         }
-                        
+
                         // Filter by sampleId and sort by genomic position
                         const sampleData = allSampleData
                             .filter(d => d.sampleId === info.sampleId)
                             .sort((a, b) => a.start_value - b.start_value);
-                        
+
                         if (sampleData.length === 0) {
                             throw new Error(`No data found for sampleId: ${info.sampleId}`);
                         }
-                        
+
                         // Match beads to tracks using same logic as main view (include ENCODE tracks)
                         const beadsData = matchBeadsToTracks(sampleData, tracksData!, allTrackNames);
                         return { key: info.key, data: beadsData };
@@ -1972,16 +1972,16 @@ export default function ChromosomeViewer3D({
             });
 
             setLoadingSamples(loadingKeys);
-            
+
             // Wait for all loads to complete and update state once
             const results = await Promise.all(loadPromises);
-            const updates: {[key: string]: BeadData[]} = {};
+            const updates: { [key: string]: BeadData[] } = {};
             results.forEach(result => {
                 if (result && result.data) {
                     updates[result.key] = result.data;
                 }
             });
-            
+
             if (Object.keys(updates).length > 0) {
                 setSelectedSamplesData(prev => ({ ...prev, ...updates }));
             }
@@ -1997,7 +1997,7 @@ export default function ChromosomeViewer3D({
             message.warning('Please select at least one sample');
             return;
         }
-        
+
         setShowSampleComparison(true);
     }, [selectedSubtypeKeys]);
 
@@ -2317,7 +2317,7 @@ export default function ChromosomeViewer3D({
                 type: 'encode',
                 id: t.Accession
             }));
-            
+
             if (newTracks.length > 0) {
                 setAddedTracks([...addedTracks, ...newTracks]);
                 message.success(`${newTracks.length} track(s) added`);
@@ -2380,12 +2380,12 @@ export default function ChromosomeViewer3D({
         <div style={{ width: "100%", height: "100vh", position: "relative", display: "flex", flexDirection: "row" }}>
             {/* Sample Comparison Panel */}
             {showSampleComparison && selectedSubtypeKeys.size > 0 && (
-                <div style={{ 
-                    width: "550px", 
+                <div style={{
+                    width: "550px",
                     minWidth: "550px",
                     maxWidth: "550px",
-                    height: "100vh", 
-                    display: "flex", 
+                    height: "100vh",
+                    display: "flex",
                     flexDirection: "column",
                     background: "#0a1929",
                     borderRight: "2px solid rgba(100, 116, 139, 0.5)",
@@ -2415,29 +2415,29 @@ export default function ChromosomeViewer3D({
                             Close
                         </Button>
                     </div>
-                    
+
                     {/* Sample views grid */}
                     {Array.from(selectedSubtypeKeys).map((key, index) => {
                         const match = key.match(/combo-(\d+)-subtype-(\d+)/);
                         if (!match) return null;
-                        
+
                         const comboIdx = parseInt(match[1]);
                         const subtypeIdx = parseInt(match[2]);
                         const comboKey = `combo-${comboIdx}`;
                         const structure = combinationStructureData[comboKey];
-                        
+
                         if (!structure?.success || !structure.subtypes) return null;
                         const subtype = structure.subtypes[subtypeIdx];
                         if (!subtype) return null;
-                        
+
                         const sampleBeads = selectedSamplesData[key];
                         const isLoading = loadingSamples.has(key);
-                        
+
                         return (
-                            <div 
-                                key={key} 
-                                style={{ 
-                                    flex: 1, 
+                            <div
+                                key={key}
+                                style={{
+                                    flex: 1,
                                     minHeight: 0,
                                     borderBottom: index < selectedSubtypeKeys.size - 1 ? "1px solid rgba(100, 116, 139, 0.3)" : "none",
                                     position: "relative",
@@ -2461,12 +2461,12 @@ export default function ChromosomeViewer3D({
                                 }}>
                                     Sample {subtype.medoid_sample_index}
                                 </div>
-                                
+
                                 {isLoading || !sampleBeads || sampleBeads.length === 0 ? (
-                                    <div style={{ 
-                                        display: "flex", 
-                                        alignItems: "center", 
-                                        justifyContent: "center", 
+                                    <div style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
                                         height: "100%",
                                         width: "100%",
                                         color: "#fff"
@@ -2478,10 +2478,10 @@ export default function ChromosomeViewer3D({
                                         camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                                         style={{ width: "100%", height: "100%", background: "#0a1929" }}
                                     >
-                                        <ChromosomeScene 
-                                            beads={sampleBeads} 
+                                        <ChromosomeScene
+                                            beads={sampleBeads}
                                             selectedBead={null}
-                                            onBeadClick={() => {}}
+                                            onBeadClick={() => { }}
                                             genePositions={genePositions}
                                             enhancerBeadIndices={enhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
@@ -2496,8 +2496,8 @@ export default function ChromosomeViewer3D({
                                             enabledTrackIndices={enabledTrackIndices}
                                             pipelineOpacity={pipelineOpacity}
                                             pendingEnhancerBeadIndex={null}
-                                            onAddEnhancerConfirm={() => {}}
-                                            onAddEnhancerCancel={() => {}}
+                                            onAddEnhancerConfirm={() => { }}
+                                            onAddEnhancerCancel={() => { }}
                                             tssPosition={tssPosition}
                                         />
                                         <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
@@ -2508,236 +2508,174 @@ export default function ChromosomeViewer3D({
                     })}
                 </div>
             )}
-            
+
             {/* Main View */}
             <div style={{ flex: 1, position: "relative", height: "100vh", minWidth: 0, overflow: "hidden" }}>
-            <Canvas
-                camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                style={{ background: "#0a1929", width: "100%", height: "100%" }}
-            >
-                <ChromosomeScene 
-                    beads={beads} 
-                    selectedBead={selectedBead}
-                    onBeadClick={handleBeadClick}
-                    genePositions={genePositions}
-                    enhancerBeadIndices={enhancerBeadIndices}
-                    chromHMMBeadIndices={chromHMMBeadIndices}
-                    showAnalysisResult={showAnalysisResult}
-                    beadEnrichmentData={beadEnrichmentData}
-                    isPromoterAnalysisActive={isPromoterAnalysisActive}
-                    enhancerGroups={enhancerGroups}
-                    significantCombinations={significantCombinations}
-                    hoveredRing={hoveredRing}
-                    setHoveredRing={setHoveredRing}
-                    selectedCombinationKeys={selectedCombinationKeys}
-                    enabledTrackIndices={enabledTrackIndices}
-                    pipelineOpacity={pipelineOpacity}
-                    pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
-                    onAddEnhancerConfirm={handleAddEnhancerConfirm}
-                    onAddEnhancerCancel={handleAddEnhancerCancel}
-                    tssPosition={tssPosition}
-                />
-                <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
-            </Canvas>
+                <Canvas
+                    camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                    style={{ background: "#0a1929", width: "100%", height: "100%" }}
+                >
+                    <ChromosomeScene
+                        beads={beads}
+                        selectedBead={selectedBead}
+                        onBeadClick={handleBeadClick}
+                        genePositions={genePositions}
+                        enhancerBeadIndices={enhancerBeadIndices}
+                        chromHMMBeadIndices={chromHMMBeadIndices}
+                        showAnalysisResult={showAnalysisResult}
+                        beadEnrichmentData={beadEnrichmentData}
+                        isPromoterAnalysisActive={isPromoterAnalysisActive}
+                        enhancerGroups={enhancerGroups}
+                        significantCombinations={significantCombinations}
+                        hoveredRing={hoveredRing}
+                        setHoveredRing={setHoveredRing}
+                        selectedCombinationKeys={selectedCombinationKeys}
+                        enabledTrackIndices={enabledTrackIndices}
+                        pipelineOpacity={pipelineOpacity}
+                        pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
+                        onAddEnhancerConfirm={handleAddEnhancerConfirm}
+                        onAddEnhancerCancel={handleAddEnhancerCancel}
+                        tssPosition={tssPosition}
+                    />
+                    <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                </Canvas>
 
-            {/* Gene Selector */}
-            <div
-                style={{
-                    position: "absolute",
-                    top: "10px",
-                    right: "10px",
-                    background: "rgba(30, 41, 59, 0.95)",
-                    border: "1px solid rgba(100, 116, 139, 0.5)",
-                    color: "#fff",
-                    padding: "10px",
-                    borderRadius: "8px",
-                    width: "250px",
-                    maxWidth: "250px",
-                    maxHeight: "calc(100vh - 20px)",
-                    overflowY: "auto",
-                    zIndex: 1000,
-                }}
-            >
-                {/* Tracks Button */}
-                <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
-                    <ConfigProvider
-                        theme={{
-                            components: {
-                                Button: {
-                                    defaultBg: "rgba(55, 65, 81, 0.9)",
-                                    defaultBorderColor: "rgba(100, 116, 139, 0.6)",
-                                    defaultColor: "rgba(255, 255, 255, 0.85)",
-                                    defaultHoverBg: "rgba(71, 85, 105, 0.95)",
-                                    defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
-                                    defaultHoverColor: "rgba(255, 255, 255, 0.95)",
-                                }
-                            }
-                        }}
-                    >
-                        <Dropdown
-                            menu={{
-                                items: trackItems,
-                                onClick: onClickTrackItem,
-                            }}
-                            placement="bottomLeft"
-                        >
-                            <Button size='small' style={{ width: "100%" }}>
-                                ENCODE Tracks
-                            </Button>
-                        </Dropdown>
-                    </ConfigProvider>
-                    
-                    {/* Display all tracks (initial + added) as tags */}
-                    {addedTracks.length > 0 && (
-                        <div style={{ 
-                            marginTop: "8px", 
-                            maxHeight: "200px", 
-                            overflowY: "auto",
-                            display: "flex",
-                            flexWrap: "wrap",
-                            gap: "6px",
-                            width: "100%"
-                        }}>
-                            {addedTracks.map((track) => {
-                                // Helper function to convert hex to rgba
-                                const hexToRgba = (hex: string, alpha: number) => {
-                                    const r = parseInt(hex.slice(1, 3), 16);
-                                    const g = parseInt(hex.slice(3, 5), 16);
-                                    const b = parseInt(hex.slice(5, 7), 16);
-                                    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-                                };
-                                
-                                const isDisabled = disabledTrackIds.has(track.id);
-                                const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
-                                const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
-                                const bgColor = isDisabled 
-                                    ? 'rgba(100, 100, 100, 0.3)' 
-                                    : hexToRgba(baseColor, 0.7);
-                                const borderColor = isDisabled ? '#666' : baseColor;
-                                const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
-                                
-                                return (
-                                    <Tag
-                                        key={track.id}
-                                        closable={track.type !== 'initial'}
-                                        onClose={() => removeTrack(track.id)}
-                                        onClick={() => toggleTrackVisibility(track.id)}
-                                        style={{ 
-                                            fontSize: "10px",
-                                            margin: 0,
-                                            padding: "0 4px",
-                                            lineHeight: "20px",
-                                            backgroundColor: bgColor,
-                                            color: textColor,
-                                            borderColor: borderColor,
-                                            borderWidth: '1px',
-                                            borderStyle: isDisabled ? 'dashed' : 'solid',
-                                            maxWidth: "100%",
-                                            overflow: "hidden",
-                                            textOverflow: "ellipsis",
-                                            whiteSpace: "nowrap",
-                                            flex: "0 1 auto",
-                                            cursor: "pointer",
-                                            opacity: isDisabled ? 0.6 : 1,
-                                            transition: "all 0.2s ease"
-                                        }}
-                                        title={`${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' 
-                                            ? `Initial: ${track.name}` 
-                                            : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
-                                        } (Click to ${isDisabled ? 'show' : 'hide'})`}
-                                    >
-                                        {isEncodeLoading ? (
-                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '20px' }}>
-                                                <LoadingOutlined style={{ fontSize: 10, color: '#00d9ff', flexShrink: 0 }} spin />
-                                                <span style={{ lineHeight: '20px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.Target || track.Accession}</span>
-                                            </span>
-                                        ) : track.type === 'initial' 
-                                            ? track.name 
-                                            : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
-                                        }
-                                    </Tag>
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
-                <span style={{ fontSize: "12px" }}>Gene:</span>
-                <ConfigProvider
-                    theme={{
-                        components: {
-                            Select: {
-                                colorBgContainer: "rgba(55, 65, 81, 0.9)",
-                                colorBgElevated: "rgba(45, 55, 72, 0.98)",
-                                colorBorder: "rgba(100, 116, 139, 0.6)",
-                                colorText: "rgba(255, 255, 255, 0.85)",
-                                colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
-                                colorIcon: "rgba(255, 255, 255, 0.6)",
-                                optionSelectedBg: "rgba(100, 116, 139, 0.4)",
-                                optionActiveBg: "rgba(100, 116, 139, 0.25)",
-                                selectorBg: "rgba(55, 65, 81, 0.9)",
-                            }
-                        }
+                {/* Right side: operation controls + radar plot */}
+                <div
+                    style={{
+                        position: "absolute",
+                        top: "10px",
+                        right: "10px",
+                        width: "250px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
+                        alignItems: "stretch",
+                        zIndex: 1000,
+                        maxHeight: "calc(100vh - 20px)",
+                        overflowY: "auto",
                     }}
                 >
-                    <Select
-                        placeholder="Select a gene"
-                        size="small"
-                        value={selectedGene}
-                        onChange={setSelectedGene}
-                        loading={genesLoading}
-                        style={{ width: "100%" }}
-                        showSearch
-                        allowClear
-                        options={genes.map((gene) => ({
-                            label: gene.symbol,
-                            value: gene.symbol,
-                            start: gene.start,
-                            end: gene.end
-                        }))}
-                        optionRender={(option) => (
-                            <div>
-                                <div>{option.data.label}</div>
-                                <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.5)" }}>
-                                    {option.data.start.toLocaleString()} - {option.data.end.toLocaleString()}
-                                </div>
+                {/* Gene Selector / Operation controls */}
+                <div
+                    style={{
+                        width: "100%",
+                        boxSizing: "border-box",
+                        background: "rgba(30, 41, 59, 0.95)",
+                        border: "1px solid rgba(100, 116, 139, 0.5)",
+                        color: "#fff",
+                        padding: "10px",
+                        borderRadius: "8px",
+                        maxHeight: "calc(100vh - 240px)",
+                        overflowY: "auto",
+                    }}
+                >
+                    {/* Tracks Button */}
+                    <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
+                        <ConfigProvider
+                            theme={{
+                                components: {
+                                    Button: {
+                                        defaultBg: "rgba(55, 65, 81, 0.9)",
+                                        defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                        defaultColor: "rgba(255, 255, 255, 0.85)",
+                                        defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                        defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                        defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                    }
+                                }
+                            }}
+                        >
+                            <Dropdown
+                                menu={{
+                                    items: trackItems,
+                                    onClick: onClickTrackItem,
+                                }}
+                                placement="bottomLeft"
+                            >
+                                <Button size='small' style={{ width: "100%" }}>
+                                    ENCODE Tracks
+                                </Button>
+                            </Dropdown>
+                        </ConfigProvider>
+
+                        {/* Display all tracks (initial + added) as tags */}
+                        {addedTracks.length > 0 && (
+                            <div style={{
+                                marginTop: "8px",
+                                maxHeight: "200px",
+                                overflowY: "auto",
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: "6px",
+                                width: "100%"
+                            }}>
+                                {addedTracks.map((track) => {
+                                    // Helper function to convert hex to rgba
+                                    const hexToRgba = (hex: string, alpha: number) => {
+                                        const r = parseInt(hex.slice(1, 3), 16);
+                                        const g = parseInt(hex.slice(3, 5), 16);
+                                        const b = parseInt(hex.slice(5, 7), 16);
+                                        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+                                    };
+
+                                    const isDisabled = disabledTrackIds.has(track.id);
+                                    const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
+                                    const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
+                                    const bgColor = isDisabled
+                                        ? 'rgba(100, 100, 100, 0.3)'
+                                        : hexToRgba(baseColor, 0.7);
+                                    const borderColor = isDisabled ? '#666' : baseColor;
+                                    const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
+
+                                    return (
+                                        <Tag
+                                            key={track.id}
+                                            closable={track.type !== 'initial'}
+                                            onClose={() => removeTrack(track.id)}
+                                            onClick={() => toggleTrackVisibility(track.id)}
+                                            style={{
+                                                fontSize: "10px",
+                                                margin: 0,
+                                                padding: "0 4px",
+                                                lineHeight: "20px",
+                                                backgroundColor: bgColor,
+                                                color: textColor,
+                                                borderColor: borderColor,
+                                                borderWidth: '1px',
+                                                borderStyle: isDisabled ? 'dashed' : 'solid',
+                                                maxWidth: "100%",
+                                                overflow: "hidden",
+                                                textOverflow: "ellipsis",
+                                                whiteSpace: "nowrap",
+                                                flex: "0 1 auto",
+                                                cursor: "pointer",
+                                                opacity: isDisabled ? 0.6 : 1,
+                                                transition: "all 0.2s ease"
+                                            }}
+                                            title={`${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial'
+                                                ? `Initial: ${track.name}`
+                                                : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
+                                                } (Click to ${isDisabled ? 'show' : 'hide'})`}
+                                        >
+                                            {isEncodeLoading ? (
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '20px' }}>
+                                                    <LoadingOutlined style={{ fontSize: 10, color: '#00d9ff', flexShrink: 0 }} spin />
+                                                    <span style={{ lineHeight: '20px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.Target || track.Accession}</span>
+                                                </span>
+                                            ) : track.type === 'initial'
+                                                ? track.name
+                                                : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
+                                            }
+                                        </Tag>
+                                    );
+                                })}
                             </div>
                         )}
-                        notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
-                    />
-                </ConfigProvider>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px"}}>
-                    <span style={{ fontSize: "12px" }}>TSS:</span>
-                    <ConfigProvider
-                        theme={{
-                            components: {
-                                Switch: {
-                                    colorPrimary: "rgba(96, 165, 180, 0.95)",
-                                    colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
-                                    handleBg: "rgba(255, 255, 255, 0.95)",
-                                    colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
-                                    colorTextTertiary: "rgba(71, 85, 105, 0.7)",
-                                    trackPadding: 2,
-                                }
-                            }
-                        }}
-                    >
-                        <Switch
-                            checked={tssMode}
-                            onChange={setTssMode}
-                            disabled={!selectedGene}
-                            size="small"
-                            style={{ boxShadow: "none", outline: "none" }}
-                        />
-                    </ConfigProvider>
-                </div>
-                
-                {/* ChromHMM State Selector */}
-                <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
+                    </div>
+
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
-                        <span style={{ fontSize: "12px" }}>ChromHMM:</span>
+                        <span style={{ fontSize: "12px" }}>Gene:</span>
                         <ConfigProvider
                             theme={{
                                 components: {
@@ -2751,434 +2689,178 @@ export default function ChromosomeViewer3D({
                                         optionSelectedBg: "rgba(100, 116, 139, 0.4)",
                                         optionActiveBg: "rgba(100, 116, 139, 0.25)",
                                         selectorBg: "rgba(55, 65, 81, 0.9)",
-                                        clearBg: "rgba(71, 85, 105, 0.8)",
                                     }
                                 }
                             }}
                         >
                             <Select
-                                placeholder="Select a state"
+                                placeholder="Select a gene"
                                 size="small"
-                                value={selectedChromHMMState}
-                                onChange={setSelectedChromHMMState}
+                                value={selectedGene}
+                                onChange={setSelectedGene}
+                                loading={genesLoading}
                                 style={{ width: "100%" }}
                                 showSearch
                                 allowClear
-                                options={chromHMMStates.map((state) => ({
-                                    label: state,
-                                    value: state,
+                                options={genes.map((gene) => ({
+                                    label: gene.symbol,
+                                    value: gene.symbol,
+                                    start: gene.start,
+                                    end: gene.end
                                 }))}
-                                notFoundContent="No states found"
+                                optionRender={(option) => (
+                                    <div>
+                                        <div>{option.data.label}</div>
+                                        <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.5)" }}>
+                                            {option.data.start.toLocaleString()} - {option.data.end.toLocaleString()}
+                                        </div>
+                                    </div>
+                                )}
+                                notFoundContent={genesLoading ? "Loading genes..." : "No genes found in this region"}
                             />
                         </ConfigProvider>
                     </div>
-                </div>
-                
-                {/* Enhancer Bins Selector */}
-                {allEnhancerBins.length > 0 && (
-                    <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
-                        <Popover
-                            title={<span style={{ color: "#fff" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
-                            content={
-                                <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
-                                    <div style={{ 
-                                        maxHeight: "300px", 
-                                        overflowY: "auto",
-                                        overflowX: "hidden",
-                                        marginBottom: "5px",
-                                        scrollbarWidth: "none",
-                                        msOverflowStyle: "none",
-                                    }} className="hide-scrollbar">
-                                        <ConfigProvider
-                                            theme={{
-                                                components: {
-                                                    Checkbox: {
-                                                        colorPrimary: "rgba(100, 116, 139, 0.9)",
-                                                        colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
-                                                        colorBgContainer: "rgba(55, 65, 81, 0.6)",
-                                                        colorBorder: "rgba(100, 116, 139, 0.6)",
-                                                    }
-                                                }
-                                            }}
-                                        >
-                                            <Checkbox.Group
-                                                value={selectedEnhancerBins}
-                                                onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
-                                                style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
-                                            >
-                                                {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
-                                                    // Check if this is a custom (manually added) enhancer bin
-                                                    const isCustomBin = customEnhancerBins.some(
-                                                        cb => cb.start === bin.start && cb.end === bin.end
-                                                    );
-                                                    return (
-                                                        <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
-                                                            <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
-                                                                {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
-                                                                {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
-                                                            </span>
-                                                        </Checkbox>
-                                                    );
-                                                })}
-                                            </Checkbox.Group>
-                                        </ConfigProvider>
-                                    </div>
-                                    
-                                    <div style={{ paddingTop: "10px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
-                                        <Button
-                                            size="small"
-                                            block
-                                            loading={enhancerAnalysisLoading}
-                                            disabled={selectedEnhancerBins.length < 2 || !selectedGene}
-                                            onClick={handleEnhancerAnalysis}
-                                            style={{
-                                                background: selectedEnhancerBins.length < 2 || !selectedGene 
-                                                    ? "rgba(55, 65, 81, 0.5)" 
-                                                    : "rgba(55, 65, 81, 0.9)",
-                                                borderColor: "rgba(100, 116, 139, 0.6)",
-                                                color: selectedEnhancerBins.length < 2 || !selectedGene 
-                                                    ? "rgba(255, 255, 255, 0.35)" 
-                                                    : "rgba(255, 255, 255, 0.85)",
-                                            }}
-                                        >
-                                            Analyze E-P
-                                        </Button>
-                                    </div>
-                                </div>
-                            }
-                            trigger="click"
-                            open={enhancerBinsPopoverOpen}
-                            onOpenChange={setEnhancerBinsPopoverOpen}
-                            placement="left"
-                            align={{ offset: [-18, 0] }}
-                            overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
-                            overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <span style={{ fontSize: "12px" }}>TSS:</span>
+                        <ConfigProvider
+                            theme={{
+                                components: {
+                                    Switch: {
+                                        colorPrimary: "rgba(96, 165, 180, 0.95)",
+                                        colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
+                                        handleBg: "rgba(255, 255, 255, 0.95)",
+                                        colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
+                                        colorTextTertiary: "rgba(71, 85, 105, 0.7)",
+                                        trackPadding: 2,
+                                    }
+                                }
+                            }}
                         >
-                            <Button
-                                size="small"
-                                loading={enhancerBinsLoading}
+                            <Switch
+                                checked={tssMode}
+                                onChange={setTssMode}
                                 disabled={!selectedGene}
-                                icon={<UnorderedListOutlined />}
-                                style={{ 
-                                    width: "100%",
-                                    background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
-                                    borderColor: "rgba(100, 116, 139, 0.6)",
-                                    color: !selectedGene ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
-                                }}
-                            >
-                                Enhancer Bins
-                            </Button>
-                        </Popover>
+                                size="small"
+                                style={{ boxShadow: "none", outline: "none" }}
+                            />
+                        </ConfigProvider>
+                    </div>
 
-                        {/* Pipeline Opacity Slider */}
-                        <div style={{ marginTop: "10px" }}>
-                            <div style={{ 
-                                display: "flex", 
-                                justifyContent: "space-between", 
-                                alignItems: "center",
-                                marginBottom: "4px"
-                            }}>
-                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.7)" }}>
-                                    Track Opacity
-                                </span>
-                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)" }}>
-                                    {Math.round(pipelineOpacity * 100)}%
-                                </span>
-                            </div>
+                    {/* ChromHMM State Selector */}
+                    <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
+                            <span style={{ fontSize: "12px" }}>ChromHMM:</span>
                             <ConfigProvider
                                 theme={{
                                     components: {
-                                        Slider: {
-                                            trackBg: "rgba(96, 165, 180, 0.6)",
-                                            trackHoverBg: "rgba(96, 165, 180, 0.8)",
-                                            railBg: "rgba(100, 116, 139, 0.4)",
-                                            railHoverBg: "rgba(100, 116, 139, 0.6)",
-                                            handleColor: "rgba(96, 165, 180, 0.9)",
-                                            handleActiveColor: "rgba(96, 165, 180, 1)",
-                                            dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
+                                        Select: {
+                                            colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                            colorBgElevated: "rgba(45, 55, 72, 0.98)",
+                                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                                            colorText: "rgba(255, 255, 255, 0.85)",
+                                            colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                            colorIcon: "rgba(255, 255, 255, 0.6)",
+                                            optionSelectedBg: "rgba(100, 116, 139, 0.4)",
+                                            optionActiveBg: "rgba(100, 116, 139, 0.25)",
+                                            selectorBg: "rgba(55, 65, 81, 0.9)",
+                                            clearBg: "rgba(71, 85, 105, 0.8)",
                                         }
                                     }
                                 }}
                             >
-                                <Slider
-                                    min={0}
-                                    max={1}
-                                    step={0.05}
-                                    value={pipelineOpacity}
-                                    onChange={(value) => setPipelineOpacity(value)}
-                                    style={{ margin: "0" }}
+                                <Select
+                                    placeholder="Select a state"
+                                    size="small"
+                                    value={selectedChromHMMState}
+                                    onChange={setSelectedChromHMMState}
+                                    style={{ width: "100%" }}
+                                    showSearch
+                                    allowClear
+                                    options={chromHMMStates.map((state) => ({
+                                        label: state,
+                                        value: state,
+                                    }))}
+                                    notFoundContent="No states found"
                                 />
                             </ConfigProvider>
                         </div>
+                    </div>
 
-                        {/* K Values Filter - Always shown, disabled until analysis completes */}
-                        <div style={{ marginTop: "8px" }}>
+                    {/* Enhancer Bins Selector */}
+                    {allEnhancerBins.length > 0 && (
+                        <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
                             <Popover
+                                title={<span style={{ color: "#fff" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
                                 content={
-                                    <div style={{ width: "320px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
-                                        {/* Show Analysis Results Switch */}
-                                        <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
-                                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                                <ConfigProvider
-                                                    theme={{
-                                                        components: {
-                                                            Switch: {
-                                                                colorPrimary: "rgba(96, 165, 180, 0.95)",
-                                                                colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
-                                                                handleBg: "rgba(255, 255, 255, 0.95)",
-                                                                colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
-                                                                colorTextTertiary: "rgba(71, 85, 105, 0.7)",
-                                                                trackPadding: 2,
-                                                            }
+                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                        <div style={{
+                                            maxHeight: "300px",
+                                            overflowY: "auto",
+                                            overflowX: "hidden",
+                                            marginBottom: "5px",
+                                            scrollbarWidth: "none",
+                                            msOverflowStyle: "none",
+                                        }} className="hide-scrollbar">
+                                            <ConfigProvider
+                                                theme={{
+                                                    components: {
+                                                        Checkbox: {
+                                                            colorPrimary: "rgba(100, 116, 139, 0.9)",
+                                                            colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
+                                                            colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                            colorBorder: "rgba(100, 116, 139, 0.6)",
                                                         }
-                                                    }}
+                                                    }
+                                                }}
+                                            >
+                                                <Checkbox.Group
+                                                    value={selectedEnhancerBins}
+                                                    onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
+                                                    style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
                                                 >
-                                                    <Switch
-                                                        size="small"
-                                                        checked={showAnalysisResult}
-                                                        onChange={setShowAnalysisResult}
-                                                        disabled={!isPromoterAnalysisActive}
-                                                        style={{ boxShadow: "none", outline: "none" }}
-                                                    />
-                                                </ConfigProvider>
-                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>Show Results</span>
-                                            </div>
+                                                    {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
+                                                        // Check if this is a custom (manually added) enhancer bin
+                                                        const isCustomBin = customEnhancerBins.some(
+                                                            cb => cb.start === bin.start && cb.end === bin.end
+                                                        );
+                                                        return (
+                                                            <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
+                                                                <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
+                                                                    {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                                    {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
+                                                                </span>
+                                                            </Checkbox>
+                                                        );
+                                                    })}
+                                                </Checkbox.Group>
+                                            </ConfigProvider>
                                         </div>
-                                        
-                                        {/* Combination Tree Selection */}
-                                        <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
-                                            <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                                <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
-                                                <ConfigProvider
-                                                    theme={{
-                                                        components: {
-                                                            Button: {
-                                                                defaultBg: "rgba(55, 65, 81, 0.9)",
-                                                                defaultBorderColor: "rgba(100, 116, 139, 0.6)",
-                                                                defaultColor: "rgba(255, 255, 255, 0.85)",
-                                                                defaultHoverBg: "rgba(71, 85, 105, 0.95)",
-                                                                defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
-                                                                defaultHoverColor: "rgba(255, 255, 255, 0.95)",
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <Button
-                                                        size="small"
-                                                        onClick={handleShowSampleComparison}
-                                                        disabled={selectedSubtypeKeys.size === 0}
-                                                        style={{
-                                                            fontSize: "10px",
-                                                            padding: "0 6px",
-                                                            height: "20px",
-                                                            lineHeight: "18px",
-                                                        }}
-                                                    >
-                                                        Show
-                                                    </Button>
-                                                </ConfigProvider>
-                                            </div>
-                                            {availableKValues.length > 0 ? (
-                                                <ConfigProvider
-                                                    theme={{
-                                                        token: {
-                                                            colorPrimary: "#64748b",
-                                                        },
-                                                        components: {
-                                                            Tree: {
-                                                                colorBgContainer: "transparent",
-                                                                colorText: "rgba(255,255,255,0.85)",
-                                                                colorTextDescription: "rgba(255,255,255,0.65)",
-                                                                controlItemBgHover: "rgba(100, 116, 139, 0.3)",
-                                                                controlItemBgActive: "rgba(100, 116, 139, 0.5)",
-                                                                colorPrimary: "#64748b",
-                                                                colorPrimaryHover: "#94a3b8",
-                                                            },
-                                                            Checkbox: {
-                                                                colorPrimary: "#64748b",
-                                                                colorPrimaryHover: "#94a3b8",
-                                                                colorBgContainer: "rgba(55, 65, 81, 0.6)",
-                                                                colorBorder: "rgba(100, 116, 139, 0.6)",
-                                                            }
-                                                        }
-                                                    }}
-                                                >
-                                                    <Tree
-                                                        className="subtype-tree-container"
-                                                        checkable
-                                                        selectable={false}
-                                                        switcherIcon={<DownOutlined style={{ color: "rgba(255,255,255,0.65)" }} />}
-                                                        checkedKeys={selectedCombinationKeys}
-                                                        expandedKeys={[...expandedKKeys, ...expandedComboKeys]}
-                                                        onExpand={(_expandedKeys, { node, expanded }) => {
-                                                            const key = node.key as string;
-                                                            if (key.startsWith('k-')) {
-                                                                if (expanded) {
-                                                                    setExpandedKKeys(prev => prev.includes(key) ? prev : [...prev, key]);
-                                                                } else {
-                                                                    setExpandedKKeys(prev => prev.filter(k => k !== key));
-                                                                }
-                                                            }
-                                                            if (key.startsWith('combo-') && expanded) {
-                                                                setExpandedComboKeys(prev => prev.includes(key) ? prev : [...prev, key]);
-                                                                const idx = parseInt(key.replace('combo-', ''));
-                                                                const combo = significantCombinations[idx];
-                                                                if (combo && combinationStructureData[key] === undefined && loadingCombinationKey !== key) {
-                                                                    loadCombinationStructure(key, combo.bead_ids);
-                                                                }
-                                                            }
-                                                            if (key.startsWith('combo-') && !expanded) {
-                                                                setExpandedComboKeys(prev => prev.filter(k => k !== key));
-                                                            }
-                                                        }}
-                                                        onCheck={(checkedKeys) => {
-                                                            const nextKeys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
-                                                            setSelectedCombinationKeys(nextKeys as string[]);
-                                                            const selectedKs = new Set<number>();
-                                                            (nextKeys as string[]).forEach(key => {
-                                                                if (key.startsWith('combo-')) {
-                                                                    const idx = parseInt(key.replace('combo-', ''));
-                                                                    const combo = significantCombinations[idx];
-                                                                    if (combo) selectedKs.add(combo.k);
-                                                                }
-                                                            });
-                                                            setSelectedKValues([...selectedKs].sort((a, b) => a - b));
-                                                        }}
-                                                        treeData={(() => {
-                                                            const groupedByK: Record<number, Array<{combo: SignificantCombination, originalIdx: number}>> = {};
-                                                            significantCombinations.forEach((combo, idx) => {
-                                                                if (!groupedByK[combo.k]) groupedByK[combo.k] = [];
-                                                                groupedByK[combo.k].push({ combo, originalIdx: idx });
-                                                            });
-                                                            
-                                                            return availableKValues.map(k => {
-                                                                const combos = groupedByK[k] || [];
-                                                                combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
-                                                                
-                                                                return {
-                                                                    title: (
-                                                                        <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fff" }}>
-                                                                            k={k} <span style={{ fontWeight: "normal", color: "rgba(255,255,255,0.65)" }}>({combos.length} combinations)</span>
-                                                                        </span>
-                                                                    ),
-                                                                    key: `k-${k}`,
-                                                                    children: combos.map(({ combo, originalIdx }) => {
-                                                                        const comboKey = `combo-${originalIdx}`;
-                                                                        const structure = combinationStructureData[comboKey];
-                                                                        const isLoading = loadingCombinationKey === comboKey;
-                                                                        
-                                                                        let children: TreeDataNode[] = [];
-                                                                        if (isLoading) {
-                                                                            children = [{
-                                                                                key: `${comboKey}-loading`,
-                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
-                                                                                checkable: false,
-                                                                            }];
-                                                                        } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
-                                                                            const totalSamples = structure.sample_count;
-                                                                            const hNode: TreeDataNode = {
-                                                                                key: `${comboKey}-h`,
-                                                                                className: "heterogeneity-label-node",
-                                                                                title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
-                                                                                checkable: false,
-                                                                            };
-                                                                            const subtypeNodes: TreeDataNode[] = structure.subtypes.map((st, stIdx) => {
-                                                                                const pct = totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0";
-                                                                                const subtypeKey = `${comboKey}-subtype-${stIdx}`;
-                                                                                const isSelected = selectedSubtypeKeys.has(subtypeKey);
-                                                                                return {
-                                                                                    key: subtypeKey,
-                                                                                    className: "subtype-selectable-node",
-                                                                                    title: (
-                                                                                        <span
-                                                                                            className="subtype-row-wrapper"
-                                                                                            style={{
-                                                                                                fontSize: "11px",
-                                                                                                color: "rgba(255,255,255,0.85)",
-                                                                                                display: "table",
-                                                                                                tableLayout: "fixed",
-                                                                                                width: "100%",
-                                                                                                cursor: "pointer",
-                                                                                            }}
-                                                                                            onClick={(e) => {
-                                                                                                e.stopPropagation();
-                                                                                                setSelectedSubtypeKeys(prev => {
-                                                                                                    const next = new Set(prev);
-                                                                                                    if (next.has(subtypeKey)) {
-                                                                                                        next.delete(subtypeKey);
-                                                                                                    } else {
-                                                                                                        if (next.size >= 3) {
-                                                                                                            message.warning('Maximum 3 samples can be selected at once').then();
-                                                                                                            return prev;
-                                                                                                        }
-                                                                                                        next.add(subtypeKey);
-                                                                                                    }
-                                                                                                    return next;
-                                                                                                });
-                                                                                            }}
-                                                                                        >
-                                                                                            <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
-                                                                                                <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                                                                                    <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
-                                                                                                    {st.medoid_sample_index} <span style={{ color: "rgba(255,255,255,0.65)" }}>({st.sample_count} samples, {pct}%)</span>
-                                                                                                </span>
-                                                                                            </span>
-                                                                                            <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
-                                                                                                {isSelected && <CheckOutlined style={{ color: "#00d9ff" }} />}
-                                                                                            </span>
-                                                                                        </span>
-                                                                                    ),
-                                                                                    checkable: false,
-                                                                                };
-                                                                            });
-                                                                            children = [hNode, ...subtypeNodes];
-                                                                        } else if (structure && !structure.success) {
-                                                                            children = [{
-                                                                                key: `${comboKey}-error`,
-                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
-                                                                                checkable: false,
-                                                                            }];
-                                                                        } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
-                                                                            children = [{
-                                                                                key: `${comboKey}-empty`,
-                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,
-                                                                                checkable: false,
-                                                                            }];
-                                                                        }
-                                                                        
-                                                                        return {
-                                                                            title: (
-                                                                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
-                                                                                    Beads: [{combo.bead_ids.join(', ')}]
-                                                                                    <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
-                                                                                        {combo.count} ({combo.global_percentage.toFixed(2)}%)
-                                                                                    </span>
-                                                                                </span>
-                                                                            ),
-                                                                            key: comboKey,
-                                                                            isLeaf: false,
-                                                                            children: children.length > 0 ? children : undefined,
-                                                                            checkable: true,
-                                                                        } as TreeDataNode;
-                                                                    }),
-                                                                } as TreeDataNode;
-                                                            });
-                                                        })()}
-                                                        defaultExpandAll
-                                                        style={{ background: "transparent", width: "100%" }}
-                                                    />
-                                                </ConfigProvider>
-                                            ) : (
-                                                <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
-                                                    No combinations available.
-                                                </div>
-                                            )}
+
+                                        <div style={{ paddingTop: "10px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
+                                            <Button
+                                                size="small"
+                                                block
+                                                loading={enhancerAnalysisLoading}
+                                                disabled={selectedEnhancerBins.length < 2 || !selectedGene}
+                                                onClick={handleEnhancerAnalysis}
+                                                style={{
+                                                    background: selectedEnhancerBins.length < 2 || !selectedGene
+                                                        ? "rgba(55, 65, 81, 0.5)"
+                                                        : "rgba(55, 65, 81, 0.9)",
+                                                    borderColor: "rgba(100, 116, 139, 0.6)",
+                                                    color: selectedEnhancerBins.length < 2 || !selectedGene
+                                                        ? "rgba(255, 255, 255, 0.35)"
+                                                        : "rgba(255, 255, 255, 0.85)",
+                                                }}
+                                            >
+                                                Analyze E-P
+                                            </Button>
                                         </div>
                                     </div>
                                 }
                                 trigger="click"
-                                open={kValuesPopoverOpen}
-                                onOpenChange={setKValuesPopoverOpen}
+                                open={enhancerBinsPopoverOpen}
+                                onOpenChange={setEnhancerBinsPopoverOpen}
                                 placement="left"
                                 align={{ offset: [-18, 0] }}
                                 overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
@@ -3186,90 +2868,408 @@ export default function ChromosomeViewer3D({
                             >
                                 <Button
                                     size="small"
+                                    loading={enhancerBinsLoading}
+                                    disabled={!selectedGene}
                                     icon={<UnorderedListOutlined />}
-                                    style={{ 
+                                    style={{
                                         width: "100%",
-                                        background: "rgba(55, 65, 81, 0.9)",
+                                        background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
                                         borderColor: "rgba(100, 116, 139, 0.6)",
-                                        color: "rgba(255, 255, 255, 0.85)"
+                                        color: !selectedGene ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
                                     }}
-                                    disabled={!showEnhancerAnalysis || !analysisData}
                                 >
-                                    Filter Combinations{significantCombinations.length > 0 ? ` (${selectedCombinationKeys.filter(k => k.startsWith('combo-')).length}/${significantCombinations.length})` : ''}
+                                    Enhancer Bins
                                 </Button>
                             </Popover>
+
+                            {/* Pipeline Opacity Slider */}
+                            <div style={{ marginTop: "10px" }}>
+                                <div style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                    marginBottom: "4px"
+                                }}>
+                                    <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.7)" }}>
+                                        Track Opacity
+                                    </span>
+                                    <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)" }}>
+                                        {Math.round(pipelineOpacity * 100)}%
+                                    </span>
+                                </div>
+                                <ConfigProvider
+                                    theme={{
+                                        components: {
+                                            Slider: {
+                                                trackBg: "rgba(96, 165, 180, 0.6)",
+                                                trackHoverBg: "rgba(96, 165, 180, 0.8)",
+                                                railBg: "rgba(100, 116, 139, 0.4)",
+                                                railHoverBg: "rgba(100, 116, 139, 0.6)",
+                                                handleColor: "rgba(96, 165, 180, 0.9)",
+                                                handleActiveColor: "rgba(96, 165, 180, 1)",
+                                                dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
+                                            }
+                                        }
+                                    }}
+                                >
+                                    <Slider
+                                        min={0}
+                                        max={1}
+                                        step={0.05}
+                                        value={pipelineOpacity}
+                                        onChange={(value) => setPipelineOpacity(value)}
+                                        style={{ margin: "0" }}
+                                    />
+                                </ConfigProvider>
+                            </div>
+
+                            {/* K Values Filter - Always shown, disabled until analysis completes */}
+                            <div style={{ marginTop: "8px" }}>
+                                <Popover
+                                    content={
+                                        <div style={{ width: "320px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                            {/* Show Analysis Results Switch */}
+                                            <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
+                                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                                    <ConfigProvider
+                                                        theme={{
+                                                            components: {
+                                                                Switch: {
+                                                                    colorPrimary: "rgba(96, 165, 180, 0.95)",
+                                                                    colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
+                                                                    handleBg: "rgba(255, 255, 255, 0.95)",
+                                                                    colorTextQuaternary: "rgba(71, 85, 105, 0.9)",
+                                                                    colorTextTertiary: "rgba(71, 85, 105, 0.7)",
+                                                                    trackPadding: 2,
+                                                                }
+                                                            }
+                                                        }}
+                                                    >
+                                                        <Switch
+                                                            size="small"
+                                                            checked={showAnalysisResult}
+                                                            onChange={setShowAnalysisResult}
+                                                            disabled={!isPromoterAnalysisActive}
+                                                            style={{ boxShadow: "none", outline: "none" }}
+                                                        />
+                                                    </ConfigProvider>
+                                                    <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>Show Results</span>
+                                                </div>
+                                            </div>
+
+                                            {/* Combination Tree Selection */}
+                                            <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
+                                                <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                                    <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
+                                                    <ConfigProvider
+                                                        theme={{
+                                                            components: {
+                                                                Button: {
+                                                                    defaultBg: "rgba(55, 65, 81, 0.9)",
+                                                                    defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                                                    defaultColor: "rgba(255, 255, 255, 0.85)",
+                                                                    defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                                                    defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                                    defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                                }
+                                                            }
+                                                        }}
+                                                    >
+                                                        <Button
+                                                            size="small"
+                                                            onClick={handleShowSampleComparison}
+                                                            disabled={selectedSubtypeKeys.size === 0}
+                                                            style={{
+                                                                fontSize: "10px",
+                                                                padding: "0 6px",
+                                                                height: "20px",
+                                                                lineHeight: "18px",
+                                                            }}
+                                                        >
+                                                            Show
+                                                        </Button>
+                                                    </ConfigProvider>
+                                                </div>
+                                                {availableKValues.length > 0 ? (
+                                                    <ConfigProvider
+                                                        theme={{
+                                                            token: {
+                                                                colorPrimary: "#64748b",
+                                                            },
+                                                            components: {
+                                                                Tree: {
+                                                                    colorBgContainer: "transparent",
+                                                                    colorText: "rgba(255,255,255,0.85)",
+                                                                    colorTextDescription: "rgba(255,255,255,0.65)",
+                                                                    controlItemBgHover: "rgba(100, 116, 139, 0.3)",
+                                                                    controlItemBgActive: "rgba(100, 116, 139, 0.5)",
+                                                                    colorPrimary: "#64748b",
+                                                                    colorPrimaryHover: "#94a3b8",
+                                                                },
+                                                                Checkbox: {
+                                                                    colorPrimary: "#64748b",
+                                                                    colorPrimaryHover: "#94a3b8",
+                                                                    colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                                    colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                                }
+                                                            }
+                                                        }}
+                                                    >
+                                                        <Tree
+                                                            className="subtype-tree-container"
+                                                            checkable
+                                                            selectable={false}
+                                                            switcherIcon={<DownOutlined style={{ color: "rgba(255,255,255,0.65)" }} />}
+                                                            checkedKeys={selectedCombinationKeys}
+                                                            expandedKeys={[...expandedKKeys, ...expandedComboKeys]}
+                                                            onExpand={(_expandedKeys, { node, expanded }) => {
+                                                                const key = node.key as string;
+                                                                if (key.startsWith('k-')) {
+                                                                    if (expanded) {
+                                                                        setExpandedKKeys(prev => prev.includes(key) ? prev : [...prev, key]);
+                                                                    } else {
+                                                                        setExpandedKKeys(prev => prev.filter(k => k !== key));
+                                                                    }
+                                                                }
+                                                                if (key.startsWith('combo-') && expanded) {
+                                                                    setExpandedComboKeys(prev => prev.includes(key) ? prev : [...prev, key]);
+                                                                    const idx = parseInt(key.replace('combo-', ''));
+                                                                    const combo = significantCombinations[idx];
+                                                                    if (combo && combinationStructureData[key] === undefined && loadingCombinationKey !== key) {
+                                                                        loadCombinationStructure(key, combo.bead_ids);
+                                                                    }
+                                                                }
+                                                                if (key.startsWith('combo-') && !expanded) {
+                                                                    setExpandedComboKeys(prev => prev.filter(k => k !== key));
+                                                                }
+                                                            }}
+                                                            onCheck={(checkedKeys) => {
+                                                                const nextKeys = Array.isArray(checkedKeys) ? checkedKeys : checkedKeys.checked;
+                                                                setSelectedCombinationKeys(nextKeys as string[]);
+                                                                const selectedKs = new Set<number>();
+                                                                (nextKeys as string[]).forEach(key => {
+                                                                    if (key.startsWith('combo-')) {
+                                                                        const idx = parseInt(key.replace('combo-', ''));
+                                                                        const combo = significantCombinations[idx];
+                                                                        if (combo) selectedKs.add(combo.k);
+                                                                    }
+                                                                });
+                                                                setSelectedKValues([...selectedKs].sort((a, b) => a - b));
+                                                            }}
+                                                            treeData={(() => {
+                                                                const groupedByK: Record<number, Array<{ combo: SignificantCombination, originalIdx: number }>> = {};
+                                                                significantCombinations.forEach((combo, idx) => {
+                                                                    if (!groupedByK[combo.k]) groupedByK[combo.k] = [];
+                                                                    groupedByK[combo.k].push({ combo, originalIdx: idx });
+                                                                });
+
+                                                                return availableKValues.map(k => {
+                                                                    const combos = groupedByK[k] || [];
+                                                                    combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
+
+                                                                    return {
+                                                                        title: (
+                                                                            <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fff" }}>
+                                                                                k={k} <span style={{ fontWeight: "normal", color: "rgba(255,255,255,0.65)" }}>({combos.length} combinations)</span>
+                                                                            </span>
+                                                                        ),
+                                                                        key: `k-${k}`,
+                                                                        children: combos.map(({ combo, originalIdx }) => {
+                                                                            const comboKey = `combo-${originalIdx}`;
+                                                                            const structure = combinationStructureData[comboKey];
+                                                                            const isLoading = loadingCombinationKey === comboKey;
+
+                                                                            let children: TreeDataNode[] = [];
+                                                                            if (isLoading) {
+                                                                                children = [{
+                                                                                    key: `${comboKey}-loading`,
+                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
+                                                                                    checkable: false,
+                                                                                }];
+                                                                            } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
+                                                                                const totalSamples = structure.sample_count;
+                                                                                const hNode: TreeDataNode = {
+                                                                                    key: `${comboKey}-h`,
+                                                                                    className: "heterogeneity-label-node",
+                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
+                                                                                    checkable: false,
+                                                                                };
+                                                                                const subtypeNodes: TreeDataNode[] = structure.subtypes.map((st, stIdx) => {
+                                                                                    const pct = totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0";
+                                                                                    const subtypeKey = `${comboKey}-subtype-${stIdx}`;
+                                                                                    const isSelected = selectedSubtypeKeys.has(subtypeKey);
+                                                                                    return {
+                                                                                        key: subtypeKey,
+                                                                                        className: "subtype-selectable-node",
+                                                                                        title: (
+                                                                                            <span
+                                                                                                className="subtype-row-wrapper"
+                                                                                                style={{
+                                                                                                    fontSize: "11px",
+                                                                                                    color: "rgba(255,255,255,0.85)",
+                                                                                                    display: "table",
+                                                                                                    tableLayout: "fixed",
+                                                                                                    width: "100%",
+                                                                                                    cursor: "pointer",
+                                                                                                }}
+                                                                                                onClick={(e) => {
+                                                                                                    e.stopPropagation();
+                                                                                                    setSelectedSubtypeKeys(prev => {
+                                                                                                        const next = new Set(prev);
+                                                                                                        if (next.has(subtypeKey)) {
+                                                                                                            next.delete(subtypeKey);
+                                                                                                        } else {
+                                                                                                            if (next.size >= 3) {
+                                                                                                                message.warning('Maximum 3 samples can be selected at once').then();
+                                                                                                                return prev;
+                                                                                                            }
+                                                                                                            next.add(subtypeKey);
+                                                                                                        }
+                                                                                                        return next;
+                                                                                                    });
+                                                                                                }}
+                                                                                            >
+                                                                                                <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
+                                                                                                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                                                                                        <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
+                                                                                                        {st.medoid_sample_index} <span style={{ color: "rgba(255,255,255,0.65)" }}>({st.sample_count} samples, {pct}%)</span>
+                                                                                                    </span>
+                                                                                                </span>
+                                                                                                <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
+                                                                                                    {isSelected && <CheckOutlined style={{ color: "#00d9ff" }} />}
+                                                                                                </span>
+                                                                                            </span>
+                                                                                        ),
+                                                                                        checkable: false,
+                                                                                    };
+                                                                                });
+                                                                                children = [hNode, ...subtypeNodes];
+                                                                            } else if (structure && !structure.success) {
+                                                                                children = [{
+                                                                                    key: `${comboKey}-error`,
+                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
+                                                                                    checkable: false,
+                                                                                }];
+                                                                            } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
+                                                                                children = [{
+                                                                                    key: `${comboKey}-empty`,
+                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,
+                                                                                    checkable: false,
+                                                                                }];
+                                                                            }
+
+                                                                            return {
+                                                                                title: (
+                                                                                    <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
+                                                                                        Beads: [{combo.bead_ids.join(', ')}]
+                                                                                        <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
+                                                                                            {combo.count} ({combo.global_percentage.toFixed(2)}%)
+                                                                                        </span>
+                                                                                    </span>
+                                                                                ),
+                                                                                key: comboKey,
+                                                                                isLeaf: false,
+                                                                                children: children.length > 0 ? children : undefined,
+                                                                                checkable: true,
+                                                                            } as TreeDataNode;
+                                                                        }),
+                                                                    } as TreeDataNode;
+                                                                });
+                                                            })()}
+                                                            defaultExpandAll
+                                                            style={{ background: "transparent", width: "100%" }}
+                                                        />
+                                                    </ConfigProvider>
+                                                ) : (
+                                                    <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px" }}>
+                                                        No combinations available.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    }
+                                    trigger="click"
+                                    open={kValuesPopoverOpen}
+                                    onOpenChange={setKValuesPopoverOpen}
+                                    placement="left"
+                                    align={{ offset: [-18, 0] }}
+                                    overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
+                                    overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                                >
+                                    <Button
+                                        size="small"
+                                        icon={<UnorderedListOutlined />}
+                                        style={{
+                                            width: "100%",
+                                            background: "rgba(55, 65, 81, 0.9)",
+                                            borderColor: "rgba(100, 116, 139, 0.6)",
+                                            color: "rgba(255, 255, 255, 0.85)"
+                                        }}
+                                        disabled={!showEnhancerAnalysis || !analysisData}
+                                    >
+                                        Filter Combinations{significantCombinations.length > 0 ? ` (${selectedCombinationKeys.filter(k => k.startsWith('combo-')).length}/${significantCombinations.length})` : ''}
+                                    </Button>
+                                </Popover>
+                            </div>
                         </div>
+                    )}
+                </div>
+
+                {/* 2D Radar Plot - separate panel below operation controls */}
+                {selectedBead && (
+                    <div
+                        style={{
+                            width: "100%",
+                            boxSizing: "border-box",
+                            background: "rgba(30, 41, 59, 0.95)",
+                            border: "1px solid rgba(100, 116, 139, 0.5)",
+                            padding: "10px",
+                            borderRadius: "8px",
+                            flexShrink: 0,
+                        }}
+                    >
+                        <RadarPlot2D
+                            beadData={selectedBead}
+                            trackNames={allTrackNames}
+                            enabledTrackIndices={enabledTrackIndices}
+                        />
                     </div>
                 )}
-            </div>
+                </div>
 
-            {/* Legend */}
-            <div
-                style={{
-                    position: "absolute",
-                    top: "10px",
-                    left: "10px",
-                    background: "rgba(30, 41, 59, 0.95)",
-                    border: "1px solid rgba(100, 116, 139, 0.5)",
-                    color: "#fff",
-                    padding: "15px",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                    maxWidth: "200px",
-                }}
-            >
-                <div style={{ marginBottom: "10px", fontWeight: "bold" }}>Bead Colors:</div>
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                    <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
-                    Default
+                {/* Legend */}
+                <div
+                    style={{
+                        position: "absolute",
+                        top: "10px",
+                        left: "10px",
+                        background: "rgba(30, 41, 59, 0.95)",
+                        border: "1px solid rgba(100, 116, 139, 0.5)",
+                        color: "#fff",
+                        padding: "15px",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        maxWidth: "200px",
+                    }}
+                >
+                    <div style={{ marginBottom: "10px", fontWeight: "bold" }}>Bead Colors:</div>
+                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                        <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
+                        Default
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                        <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
+                        Selected
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                        <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
+                        Gene Region
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                        <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
+                        Enhancer Bins
+                    </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                    <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
-                    Selected
-                </div>
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                    <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
-                    Gene Region
-                </div>
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                    <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
-                    Enhancer Bins
-                </div>
-                {/* <div style={{ marginTop: "10px" }}>
-                    <strong>Track Colors:</strong>
-                    {trackNames.map((name, i) => (
-                        <div
-                            key={i}
-                            style={{
-                                marginLeft: "10px",
-                                display: "flex",
-                                alignItems: "center",
-                                marginTop: "4px",
-                            }}
-                        >
-                            <div
-                                style={{
-                                    width: "12px",
-                                    height: "12px",
-                                    backgroundColor: TRACK_COLORS[i % TRACK_COLORS.length],
-                                    marginRight: "6px",
-                                    borderRadius: "2px",
-                                }}
-                            />
-                            {name}
-                        </div>
-                    ))}
-                </div> */}
-                
-                {/* 2D Radar Plot for selected bead */}
-                {selectedBead && (
-                    <RadarPlot2D 
-                        beadData={selectedBead} 
-                        trackNames={allTrackNames}
-                        enabledTrackIndices={enabledTrackIndices}
-                    />
-                )}
-            </div>
             </div>
 
             {/* Track Table Modal */}
