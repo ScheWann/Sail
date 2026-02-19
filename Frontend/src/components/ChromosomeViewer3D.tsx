@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
-import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree } from "antd";
+import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { TreeDataNode } from "antd";
 import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined } from "@ant-design/icons";
 import apiClient, {
@@ -84,7 +84,7 @@ function matchBeadsToTracks(
 }
 
 // Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads, enabledTrackIndices }: { beads: BeadData[]; enabledTrackIndices?: number[] }) {
+function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads: BeadData[]; enabledTrackIndices?: number[]; opacity?: number }) {
     const totalTracks = beads[0]?.trackValues.length || 5;
     // Use all tracks if enabledTrackIndices is not provided
     const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
@@ -366,7 +366,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices }: { beads: BeadData[];
                 <meshBasicMaterial
                     vertexColors
                     transparent
-                    opacity={0.8}
+                    opacity={0.8 * opacity}
                     side={THREE.DoubleSide}
                 />
             </mesh>
@@ -376,7 +376,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices }: { beads: BeadData[];
                 <meshStandardMaterial
                     color="#ffffff"
                     transparent
-                    opacity={0.9}
+                    opacity={0.9 * opacity}
                     metalness={0.3}
                     roughness={0.4}
                 />
@@ -388,7 +388,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices }: { beads: BeadData[];
                     vertexColors
                     linewidth={3}
                     transparent
-                    opacity={0.9}
+                    opacity={0.9 * opacity}
                 />
             </lineSegments>
         </group>
@@ -686,6 +686,7 @@ function ChromosomeScene({
     setHoveredRing,
     selectedCombinationKeys,
     enabledTrackIndices,
+    pipelineOpacity,
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
@@ -705,6 +706,7 @@ function ChromosomeScene({
     setHoveredRing: (ring: {type: string, index: number} | null) => void;
     selectedCombinationKeys: string[];
     enabledTrackIndices: number[];
+    pipelineOpacity: number;
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
@@ -728,7 +730,7 @@ function ChromosomeScene({
             />
             
             {/* Connected pipeline with track surfaces */}
-            <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} />
+            <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} opacity={pipelineOpacity} />
             
             {/* Rings for significant combinations from API (filtered by selected combinations) */}
             {showAnalysisResult && significantCombinations
@@ -981,6 +983,9 @@ export default function ChromosomeViewer3D({
     const [showSampleComparison, setShowSampleComparison] = useState(false);
     const [selectedSamplesData, setSelectedSamplesData] = useState<{[key: string]: BeadData[]}>({});
     const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
+
+    // Pipeline opacity state
+    const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
     // Initialize addedTracks with trackNames from props
     useEffect(() => {
@@ -2078,9 +2083,9 @@ export default function ChromosomeViewer3D({
             {/* Sample Comparison Panel */}
             {showSampleComparison && selectedSubtypeKeys.size > 0 && (
                 <div style={{ 
-                    width: "350px", 
-                    minWidth: "350px",
-                    maxWidth: "350px",
+                    width: "550px", 
+                    minWidth: "550px",
+                    maxWidth: "550px",
                     height: "100vh", 
                     display: "flex", 
                     flexDirection: "column",
@@ -2191,6 +2196,7 @@ export default function ChromosomeViewer3D({
                                             setHoveredRing={setHoveredRing}
                                             selectedCombinationKeys={selectedCombinationKeys}
                                             enabledTrackIndices={enabledTrackIndices}
+                                            pipelineOpacity={pipelineOpacity}
                                             pendingEnhancerBeadIndex={null}
                                             onAddEnhancerConfirm={() => {}}
                                             onAddEnhancerCancel={() => {}}
@@ -2226,6 +2232,7 @@ export default function ChromosomeViewer3D({
                     setHoveredRing={setHoveredRing}
                     selectedCombinationKeys={selectedCombinationKeys}
                     enabledTrackIndices={enabledTrackIndices}
+                    pipelineOpacity={pipelineOpacity}
                     pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                     onAddEnhancerConfirm={handleAddEnhancerConfirm}
                     onAddEnhancerCancel={handleAddEnhancerCancel}
@@ -2556,6 +2563,47 @@ export default function ChromosomeViewer3D({
                                 Enhancer Bins
                             </Button>
                         </Popover>
+
+                        {/* Pipeline Opacity Slider */}
+                        <div style={{ marginTop: "10px" }}>
+                            <div style={{ 
+                                display: "flex", 
+                                justifyContent: "space-between", 
+                                alignItems: "center",
+                                marginBottom: "4px"
+                            }}>
+                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.7)" }}>
+                                    Track Opacity
+                                </span>
+                                <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)" }}>
+                                    {Math.round(pipelineOpacity * 100)}%
+                                </span>
+                            </div>
+                            <ConfigProvider
+                                theme={{
+                                    components: {
+                                        Slider: {
+                                            trackBg: "rgba(96, 165, 180, 0.6)",
+                                            trackHoverBg: "rgba(96, 165, 180, 0.8)",
+                                            railBg: "rgba(100, 116, 139, 0.4)",
+                                            railHoverBg: "rgba(100, 116, 139, 0.6)",
+                                            handleColor: "rgba(96, 165, 180, 0.9)",
+                                            handleActiveColor: "rgba(96, 165, 180, 1)",
+                                            dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
+                                        }
+                                    }
+                                }}
+                            >
+                                <Slider
+                                    min={0}
+                                    max={1}
+                                    step={0.05}
+                                    value={pipelineOpacity}
+                                    onChange={(value) => setPipelineOpacity(value)}
+                                    style={{ margin: "0" }}
+                                />
+                            </ConfigProvider>
+                        </div>
 
                         {/* K Values Filter - Always shown, disabled until analysis completes */}
                         <div style={{ marginTop: "8px" }}>
