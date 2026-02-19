@@ -4,7 +4,7 @@ import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -54,6 +54,8 @@ const TRACK_COLORS = [
     "#00d2d3", // Teal
     "#ff9ff3", // Pink
     "#54a0ff", // Light Blue
+    "#ff9f43", // Orange
+    "#a29bfe", // Lavender
 ];
 
 // Helper function to match beads to track data
@@ -2607,7 +2609,7 @@ export default function ChromosomeViewer3D({
                                 
                                 const isDisabled = disabledTrackIds.has(track.id);
                                 const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
-                                const baseColor = track.type === 'initial' ? track.color : '#52c41a';
+                                const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
                                 const bgColor = isDisabled 
                                     ? 'rgba(100, 100, 100, 0.3)' 
                                     : hexToRgba(baseColor, 0.7);
@@ -2645,9 +2647,9 @@ export default function ChromosomeViewer3D({
                                         } (Click to ${isDisabled ? 'show' : 'hide'})`}
                                     >
                                         {isEncodeLoading ? (
-                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                <Spin size="small" style={{ marginRight: 4 }} />
-                                                {track.Target || track.Accession}
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '20px' }}>
+                                                <LoadingOutlined style={{ fontSize: 10, color: '#00d9ff', flexShrink: 0 }} spin />
+                                                <span style={{ lineHeight: '20px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.Target || track.Accession}</span>
                                             </span>
                                         ) : track.type === 'initial' 
                                             ? track.name 
@@ -3271,50 +3273,107 @@ export default function ChromosomeViewer3D({
             </div>
 
             {/* Track Table Modal */}
-            <Modal
-                title="Select ENCODE Tracks"
-                width="80vw"
-                open={trackTableModalVisible}
-                onCancel={closeTrackTableModal}
-                footer={[
-                    <Button key="back" onClick={closeTrackTableModal}>
-                        Cancel
-                    </Button>,
-                    <Button 
-                        key="submit" 
-                        type="primary" 
-                        onClick={confirmTrackSelection}
-                        disabled={selectedTrackData.length === 0}
-                    >
-                        OK ({selectedTrackData.length} selected)
-                    </Button>
-                ]}
+            <ConfigProvider
+                theme={{
+                    components: {
+                        Modal: {
+                            contentBg: "rgba(30, 41, 59, 0.98)",
+                            headerBg: "rgba(30, 41, 59, 0.98)",
+                            titleColor: "rgba(255, 255, 255, 0.9)",
+                            colorText: "rgba(255, 255, 255, 0.85)",
+                            colorIcon: "rgba(255, 255, 255, 0.6)",
+                            colorIconHover: "rgba(255, 255, 255, 0.9)",
+                        },
+                        Table: {
+                            colorBgContainer: "rgba(30, 41, 59, 0.98)",
+                            colorBorderSecondary: "rgba(100, 116, 139, 0.5)",
+                            colorText: "rgba(255, 255, 255, 0.85)",
+                            headerBg: "rgba(45, 55, 72, 0.98)",
+                            headerColor: "rgba(255, 255, 255, 0.9)",
+                            rowHoverBg: "rgba(100, 116, 139, 0.15)",
+                        },
+                        Button: {
+                            defaultBg: "rgba(55, 65, 81, 0.9)",
+                            defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                            defaultColor: "rgba(255, 255, 255, 0.85)",
+                            defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                            defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                            defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                            primaryColor: "rgba(255, 255, 255, 0.95)",
+                            colorPrimary: "rgba(100, 116, 139, 0.9)",
+                            colorPrimaryHover: "rgba(148, 163, 184, 0.95)",
+                            colorPrimaryActive: "rgba(71, 85, 105, 0.95)",
+                        },
+                        Spin: {
+                            colorPrimary: "#00d9ff",
+                        },
+                        Pagination: {
+                            colorPrimary: "#00d9ff",
+                            colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                            colorText: "rgba(255, 255, 255, 0.85)",
+                            colorTextDisabled: "rgba(255, 255, 255, 0.35)",
+                        },
+                        Checkbox: {
+                            colorPrimary: "#00d9ff",
+                            colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                        },
+                    }
+                }}
             >
-                {trackDataSource.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '40px' }}>
-                        <Spin size="large" />
-                        <div style={{ marginTop: '20px', color: '#666' }}>Loading track data...</div>
-                    </div>
-                ) : (
-                    <Table
-                        key={tableKey}
-                        bordered
-                        dataSource={trackDataSource}
-                        columns={trackTableColumns}
-                        rowSelection={rowSelection}
-                        pagination={{
-                            pageSize: 10,
-                            showSizeChanger: true,
-                            showTotal: (total) => `Total ${total} tracks`,
-                        }}
-                        scroll={{
-                            x: "max-content",
-                            y: "60vh",
-                        }}
-                        size="small"
-                    />
-                )}
-            </Modal>
+                <Modal
+                    title="Select ENCODE Tracks"
+                    width="80vw"
+                    open={trackTableModalVisible}
+                    onCancel={closeTrackTableModal}
+                    styles={{
+                        mask: { backgroundColor: "rgba(0, 0, 0, 0.65)" },
+                        container: { border: "1px solid rgba(100, 116, 139, 0.5)", borderRadius: "8px", backgroundColor: "rgba(30, 41, 59, 0.98)" },
+                        header: { backgroundColor: "rgba(30, 41, 59, 0.98)", color: "rgba(255, 255, 255, 0.9)" },
+                        body: { borderBottom: "1px solid rgba(100, 116, 139, 0.3)", backgroundColor: "rgba(30, 41, 59, 0.98)" },
+                        footer: { backgroundColor: "rgba(30, 41, 59, 0.98)" },
+                    }}
+                    footer={[
+                        <Button key="back" onClick={closeTrackTableModal}>
+                            Cancel
+                        </Button>,
+                        <Button
+                            key="submit"
+                            type="primary"
+                            onClick={confirmTrackSelection}
+                            disabled={selectedTrackData.length === 0}
+                        >
+                            OK ({selectedTrackData.length} selected)
+                        </Button>
+                    ]}
+                >
+                    {trackDataSource.length === 0 ? (
+                        <div style={{ textAlign: 'center', padding: '40px' }}>
+                            <Spin size="large" />
+                            <div style={{ marginTop: '20px', color: 'rgba(255, 255, 255, 0.6)' }}>Loading track data...</div>
+                        </div>
+                    ) : (
+                        <Table
+                            key={tableKey}
+                            bordered
+                            dataSource={trackDataSource}
+                            columns={trackTableColumns}
+                            rowSelection={rowSelection}
+                            pagination={{
+                                pageSize: 10,
+                                showSizeChanger: false,
+                                showTotal: (total) => `Total ${total} tracks`,
+                            }}
+                            scroll={{
+                                x: "max-content",
+                                y: "60vh",
+                            }}
+                            size="small"
+                        />
+                    )}
+                </Modal>
+            </ConfigProvider>
         </div>
     );
 }
