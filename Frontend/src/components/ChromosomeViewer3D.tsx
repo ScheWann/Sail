@@ -2397,7 +2397,7 @@ export default function ChromosomeViewer3D({
                                                                         if (isLoading) {
                                                                             children = [{
                                                                                 key: `${comboKey}-loading`,
-                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
+                                                                                title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
                                                                                 checkable: false,
                                                                             }];
                                                                         } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
