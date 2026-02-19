@@ -2836,9 +2836,9 @@ export default function ChromosomeViewer3D({
                                             genePositions={genePositions}
                                             enhancerBeadIndices={enhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
-                                            showAnalysisResult={false}
+                                            showAnalysisResult={true}
                                             beadEnrichmentData={beadEnrichmentData}
-                                            isPromoterAnalysisActive={false}
+                                            isPromoterAnalysisActive={true}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
                                                 hoveredRing={hoveredRing}
