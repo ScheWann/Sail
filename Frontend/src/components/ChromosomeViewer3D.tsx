@@ -744,7 +744,7 @@ function BeadSphere({
 // Component to render all beads with analysis results 
 function BeadsDisplay({
     beads,
-    selectedBead,
+    selectedBeadIndex,
     onBeadClick,
     onBeadHover,
     hoveredBeadIndex,
@@ -760,7 +760,7 @@ function BeadsDisplay({
     onAddEnhancerCancel,
 }: {
     beads: BeadData[];
-    selectedBead: BeadData | null;
+    selectedBeadIndex: number | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
     onBeadHover?: (beadIndex: number | null) => void;
     hoveredBeadIndex?: number | null;
@@ -840,7 +840,7 @@ function BeadsDisplay({
                         key={index}
                         position={scaledPosition}
                         beadData={bead}
-                        isSelected={selectedBead === bead}
+                        isSelected={selectedBeadIndex === index}
                         isGeneHighlighted={genePositions.includes(index)}
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
                         isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
@@ -948,7 +948,7 @@ function EnhancerTSSConnections({
 // Main 3D scene component
 function ChromosomeScene({
     beads,
-    selectedBead,
+    selectedBeadIndex,
     onBeadClick,
     onBeadHover,
     hoveredBeadIndex,
@@ -972,7 +972,7 @@ function ChromosomeScene({
     highlightedTADRange,
 }: {
     beads: BeadData[];
-    selectedBead: BeadData | null;
+    selectedBeadIndex: number | null;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
     onBeadHover?: (beadIndex: number | null) => void;
     hoveredBeadIndex?: number | null;
@@ -1000,7 +1000,7 @@ function ChromosomeScene({
             {/* Individual bead spheres */}
             <BeadsDisplay
                 beads={beads}
-                selectedBead={selectedBead}
+                selectedBeadIndex={selectedBeadIndex}
                 onBeadClick={onBeadClick}
                 onBeadHover={onBeadHover}
                 hoveredBeadIndex={hoveredBeadIndex}
@@ -1432,7 +1432,7 @@ export default function ChromosomeViewer3D({
     const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [selectedBead, setSelectedBead] = useState<BeadData | null>(null);
+    const [selectedBeadIndex, setSelectedBeadIndex] = useState<number | null>(null);
     const [genes, setGenes] = useState<Gene[]>([]);
     const [genesLoading, setGenesLoading] = useState(false);
     const [selectedGene, setSelectedGene] = useState<string | undefined>(undefined);
@@ -2093,16 +2093,18 @@ export default function ChromosomeViewer3D({
     };
 
     // Handle bead click with toggle functionality and enhancer popup
-    const handleBeadClick = useCallback((bead: BeadData, beadIndex: number) => {
-        if (selectedBead === bead) {
-            setSelectedBead(null); // Deselect if clicking the same bead
+    // Use selectedBeadIndex (not bead ref) so RadarPlot2D always gets fresh trackValues
+    // when ENCODE tracks finish loading asynchronously
+    const handleBeadClick = useCallback((_bead: BeadData, beadIndex: number) => {
+        if (selectedBeadIndex === beadIndex) {
+            setSelectedBeadIndex(null); // Deselect if clicking the same bead
             setPendingEnhancerBeadIndex(null);
         } else {
-            setSelectedBead(bead); // Select the new bead
+            setSelectedBeadIndex(beadIndex); // Select the new bead by index
             // Show popup to add to enhancer
             setPendingEnhancerBeadIndex(beadIndex);
         }
-    }, [selectedBead]);
+    }, [selectedBeadIndex]);
 
     // Handle confirm adding bead to enhancer
     const handleAddEnhancerConfirm = useCallback(() => {
@@ -2678,7 +2680,7 @@ export default function ChromosomeViewer3D({
                 >
                     <ChromosomeScene
                         beads={beads}
-                        selectedBead={selectedBead}
+                        selectedBeadIndex={selectedBeadIndex}
                         onBeadClick={handleBeadClick}
                         onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: "main", beadIndex: idx } : null)}
                         hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
@@ -2829,7 +2831,7 @@ export default function ChromosomeViewer3D({
                                         >
                                         <ChromosomeScene
                                             beads={sampleBeads}
-                                            selectedBead={null}
+                                            selectedBeadIndex={null}
                                             onBeadClick={() => { }}
                                             onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
@@ -3553,7 +3555,8 @@ export default function ChromosomeViewer3D({
                 </div>
 
                 {/* 2D Radar Plot - separate panel below operation controls */}
-                {selectedBead && (
+                {/* Use beads[selectedBeadIndex] so ENCODE track values appear after async load */}
+                {selectedBeadIndex != null && selectedBeadIndex < beads.length && (
                     <div
                         style={{
                             width: "100%",
@@ -3566,7 +3569,7 @@ export default function ChromosomeViewer3D({
                         }}
                     >
                         <RadarPlot2D
-                            beadData={selectedBead}
+                            beadData={beads[selectedBeadIndex]}
                             trackNames={allTrackNames}
                             enabledTrackIndices={enabledTrackIndices}
                         />
