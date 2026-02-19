@@ -1165,7 +1165,7 @@ function BeadDistanceHeatmap({
     insetRight?: number;
     hoveredBeadIndex?: number | null;
     viewKey?: string;
-    highlightedTAD?: { viewKey: string; start: number; end: number } | null;
+    highlightedTAD?: { start: number; end: number } | null;
     onTADClick?: (viewKey: string, tad: { start: number; end: number } | null) => void;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1239,12 +1239,11 @@ function BeadDistanceHeatmap({
             }
         }
 
-        // Draw TAD boundaries (white boxes, highlighted one in #FF7043 and thicker)
-        const isThisViewHighlighted = highlightedTAD?.viewKey === viewKey;
+        // Draw TAD boundaries (white boxes, highlighted one in #FF7043, same line width)
+        ctx.lineWidth = 1;
         for (const { start, end } of tadIntervals) {
-            const isHighlighted = isThisViewHighlighted && highlightedTAD!.start === start && highlightedTAD!.end === end;
+            const isHighlighted = highlightedTAD && highlightedTAD.start === start && highlightedTAD.end === end;
             ctx.strokeStyle = isHighlighted ? "#FF7043" : "#ffffff";
-            ctx.lineWidth = isHighlighted ? 4 : 2;
             ctx.setLineDash([]);
             const x = start * cellW;
             const y = (n - end) * cellH;
@@ -1286,7 +1285,7 @@ function BeadDistanceHeatmap({
             const w = (end - start) * cellW;
             const h = (end - start) * cellH;
             if (px >= x && px <= x + w && py >= y && py <= y + h) {
-                if (highlightedTAD?.viewKey === viewKey && highlightedTAD.start === start && highlightedTAD.end === end) {
+                if (highlightedTAD && highlightedTAD.start === start && highlightedTAD.end === end) {
                     onTADClick(viewKey, null);
                 } else {
                     onTADClick(viewKey, { start, end });
@@ -1503,8 +1502,8 @@ export default function ChromosomeViewer3D({
     // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
     const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
 
-    // Highlighted TAD from heatmap click (viewKey + range)
-    const [highlightedTAD, setHighlightedTAD] = useState<{ viewKey: string; start: number; end: number } | null>(null);
+    // Highlighted TAD per view (each sample can have its own, independent)
+    const [highlightedTADByView, setHighlightedTADByView] = useState<Record<string, { start: number; end: number }>>({});
 
     // Pipeline opacity state
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
@@ -1539,7 +1538,7 @@ export default function ChromosomeViewer3D({
         setSignificantCombinations([]);
         setHoveredRing(null);
         setHoveredBead(null);
-        setHighlightedTAD(null);
+        setHighlightedTADByView({});
         setAvailableKValues([]);
         setExpandedKKeys([]);
         setSelectedKValues([]);
@@ -2795,7 +2794,7 @@ export default function ChromosomeViewer3D({
                                                 onAddEnhancerConfirm={() => { }}
                                                 onAddEnhancerCancel={() => { }}
                                                 tssPosition={tssPosition}
-                                                highlightedTADRange={highlightedTAD?.viewKey === key ? { start: highlightedTAD.start, end: highlightedTAD.end } : null}
+                                                highlightedTADRange={highlightedTADByView[key] || null}
                                             />
                                             <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                                         </Canvas>
@@ -2804,8 +2803,15 @@ export default function ChromosomeViewer3D({
                                             size={100}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
                                             viewKey={key}
-                                            highlightedTAD={highlightedTAD}
-                                            onTADClick={(vk, tad) => setHighlightedTAD(tad ? { viewKey: vk, start: tad.start, end: tad.end } : null)}
+                                            highlightedTAD={highlightedTADByView[key]}
+                                            onTADClick={(vk, tad) => setHighlightedTADByView((prev) => {
+                                                if (!tad) {
+                                                    const next = { ...prev };
+                                                    delete next[vk];
+                                                    return next;
+                                                }
+                                                return { ...prev, [vk]: tad };
+                                            })}
                                         />
                                     </>
                                 )}
@@ -2844,7 +2850,7 @@ export default function ChromosomeViewer3D({
                         onAddEnhancerConfirm={handleAddEnhancerConfirm}
                         onAddEnhancerCancel={handleAddEnhancerCancel}
                         tssPosition={tssPosition}
-                        highlightedTADRange={highlightedTAD?.viewKey === "main" ? { start: highlightedTAD.start, end: highlightedTAD.end } : null}
+                        highlightedTADRange={highlightedTADByView["main"] || null}
                     />
                     <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                 </Canvas>
@@ -2854,8 +2860,15 @@ export default function ChromosomeViewer3D({
                     beads={beads}
                     hoveredBeadIndex={hoveredBead?.viewKey === "main" ? hoveredBead.beadIndex : null}
                     viewKey="main"
-                    highlightedTAD={highlightedTAD}
-                    onTADClick={(vk, tad) => setHighlightedTAD(tad ? { viewKey: vk, start: tad.start, end: tad.end } : null)}
+                    highlightedTAD={highlightedTADByView["main"]}
+                    onTADClick={(vk, tad) => setHighlightedTADByView((prev) => {
+                        if (!tad) {
+                            const next = { ...prev };
+                            delete next[vk];
+                            return next;
+                        }
+                        return { ...prev, [vk]: tad };
+                    })}
                 />
 
                 {/* Right side: operation controls + radar plot */}
