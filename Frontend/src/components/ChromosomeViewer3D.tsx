@@ -1041,6 +1041,106 @@ function ChromosomeScene({
     );
 }
 
+// Component for Bead Distance Heatmap (bottom-right of 3D views)
+function BeadDistanceHeatmap({ beads, size = 140, insetRight }: { beads: BeadData[]; size?: number; insetRight?: number }) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    const { matrix, minVal, maxVal } = useMemo(() => {
+        if (!beads || beads.length < 2) return { matrix: [] as number[][], minVal: 0, maxVal: 1 };
+
+        const n = beads.length;
+        const mat: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+
+        let minD = Infinity;
+        let maxD = -Infinity;
+
+        for (let i = 0; i < n; i++) {
+            for (let j = i; j < n; j++) {
+                if (i === j) {
+                    mat[i][j] = 0;
+                    continue;
+                }
+                const [xi, yi, zi] = beads[i].position;
+                const [xj, yj, zj] = beads[j].position;
+                const d = Math.sqrt((xi - xj) ** 2 + (yi - yj) ** 2 + (zi - zj) ** 2);
+                mat[i][j] = mat[j][i] = d;
+                if (d > 0) {
+                    minD = Math.min(minD, d);
+                    maxD = Math.max(maxD, d);
+                }
+            }
+        }
+
+        return {
+            matrix: mat,
+            minVal: minD === Infinity ? 0 : minD,
+            maxVal: maxD === -Infinity ? 1 : maxD,
+        };
+    }, [beads]);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || matrix.length === 0) return;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        const n = matrix.length;
+        const cellW = size / n;
+        const cellH = size / n;
+        const range = maxVal - minVal || 1;
+
+        const interpolateColor = (t: number) => {
+            if (t <= 0) return "#0d1b2a";
+            if (t >= 1) return "#e53935";
+            if (t < 0.5) {
+                const s = t * 2;
+                const r = Math.round(13 + (33 - 13) * s);
+                const g = Math.round(27 + (150 - 27) * s);
+                const b = Math.round(42 + (243 - 42) * s);
+                return `rgb(${r},${g},${b})`;
+            } else {
+                const s = (t - 0.5) * 2;
+                const r = Math.round(33 + (229 - 33) * s);
+                const g = Math.round(150 + (76 - 150) * s);
+                const b = Math.round(243 + (54 - 243) * s);
+                return `rgb(${r},${g},${b})`;
+            }
+        };
+
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+                const t = range > 0 ? (matrix[i][j] - minVal) / range : 0;
+                ctx.fillStyle = interpolateColor(t);
+                ctx.fillRect(j * cellW, i * cellH, cellW + 0.5, cellH + 0.5);
+            }
+        }
+    }, [matrix, minVal, maxVal, size]);
+
+    if (!beads || beads.length < 2) return null;
+
+    return (
+        <div
+            style={{
+                position: "absolute",
+                bottom: "10px",
+                right: insetRight !== undefined ? `${insetRight}px` : "10px",
+                background: "rgba(30, 41, 59, 0.95)",
+                border: "1px solid rgba(100, 116, 139, 0.5)",
+                borderRadius: "6px",
+                padding: "6px",
+                zIndex: 900,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: "4px",
+            }}
+        >
+            <canvas ref={canvasRef} width={size} height={size} style={{ display: "block", borderRadius: "4px" }} />
+        </div>
+    );
+}
+
 // Main component
 // Component for 2D Radar Plot
 function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: BeadData; trackNames: string[]; enabledTrackIndices?: number[] }) {
@@ -2474,34 +2574,37 @@ export default function ChromosomeViewer3D({
                                         {isLoading ? <Spin size="small" /> : <span style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)" }}>No data</span>}
                                     </div>
                                 ) : (
-                                    <Canvas
-                                        camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                                        style={{ width: "100%", height: "100%", background: "#0a1929" }}
-                                    >
-                                        <ChromosomeScene
-                                            beads={sampleBeads}
-                                            selectedBead={null}
-                                            onBeadClick={() => { }}
-                                            genePositions={genePositions}
-                                            enhancerBeadIndices={enhancerBeadIndices}
-                                            chromHMMBeadIndices={chromHMMBeadIndices}
-                                            showAnalysisResult={showAnalysisResult}
-                                            beadEnrichmentData={beadEnrichmentData}
-                                            isPromoterAnalysisActive={isPromoterAnalysisActive}
-                                            enhancerGroups={enhancerGroups}
-                                            significantCombinations={significantCombinations}
-                                            hoveredRing={hoveredRing}
-                                            setHoveredRing={setHoveredRing}
-                                            selectedCombinationKeys={selectedCombinationKeys}
-                                            enabledTrackIndices={enabledTrackIndices}
-                                            pipelineOpacity={pipelineOpacity}
-                                            pendingEnhancerBeadIndex={null}
-                                            onAddEnhancerConfirm={() => { }}
-                                            onAddEnhancerCancel={() => { }}
-                                            tssPosition={tssPosition}
-                                        />
-                                        <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
-                                    </Canvas>
+                                    <>
+                                        <Canvas
+                                            camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                                            style={{ width: "100%", height: "100%", background: "#0a1929" }}
+                                        >
+                                            <ChromosomeScene
+                                                beads={sampleBeads}
+                                                selectedBead={null}
+                                                onBeadClick={() => { }}
+                                                genePositions={genePositions}
+                                                enhancerBeadIndices={enhancerBeadIndices}
+                                                chromHMMBeadIndices={chromHMMBeadIndices}
+                                                showAnalysisResult={showAnalysisResult}
+                                                beadEnrichmentData={beadEnrichmentData}
+                                                isPromoterAnalysisActive={isPromoterAnalysisActive}
+                                                enhancerGroups={enhancerGroups}
+                                                significantCombinations={significantCombinations}
+                                                hoveredRing={hoveredRing}
+                                                setHoveredRing={setHoveredRing}
+                                                selectedCombinationKeys={selectedCombinationKeys}
+                                                enabledTrackIndices={enabledTrackIndices}
+                                                pipelineOpacity={pipelineOpacity}
+                                                pendingEnhancerBeadIndex={null}
+                                                onAddEnhancerConfirm={() => { }}
+                                                onAddEnhancerCancel={() => { }}
+                                                tssPosition={tssPosition}
+                                            />
+                                            <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                                        </Canvas>
+                                        <BeadDistanceHeatmap beads={sampleBeads} size={100} />
+                                    </>
                                 )}
                             </div>
                         );
@@ -2539,6 +2642,9 @@ export default function ChromosomeViewer3D({
                     />
                     <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
                 </Canvas>
+
+                {/* Bead distance heatmap - bottom right corner (below control panel) */}
+                <BeadDistanceHeatmap beads={beads} />
 
                 {/* Right side: operation controls + radar plot */}
                 <div
