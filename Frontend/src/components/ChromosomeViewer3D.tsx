@@ -16,6 +16,7 @@ import apiClient, {
     type CombinationStructureAnalysisResponse,
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
+import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
 
 interface ChromosomeViewerProps {
     cellLine?: string;
@@ -1143,7 +1144,6 @@ export default function ChromosomeViewer3D({
     normalize = true,
 }: ChromosomeViewerProps) {
     const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
-    const [beads, setBeads] = useState<BeadData[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [selectedBead, setSelectedBead] = useState<BeadData | null>(null);
@@ -1193,6 +1193,10 @@ export default function ChromosomeViewer3D({
     const searchInput = useRef<any>(null);
     const [addedTracks, setAddedTracks] = useState<any[]>([]);
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
+    const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
+    const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
+    const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
+    const [encodeTracksLoading, setEncodeTracksLoading] = useState<Set<string>>(new Set());
 
     // ChromHMM states
     const [chromHMMData, setChromHMMData] = useState<ChromHMMBin[]>([]);
@@ -1246,6 +1250,8 @@ export default function ChromosomeViewer3D({
         setSelectedKValues([]);
         setCustomEnhancerBins([]);
         setPendingEnhancerBeadIndex(null);
+        // Clear encode track data when region changes (will be re-fetched)
+        setEncodeTracksDataState({});
         // Also clear sample comparison data
         setSelectedSamplesData({});
         setShowSampleComparison(false);
@@ -1332,14 +1338,8 @@ export default function ChromosomeViewer3D({
                     updateProgress(85, 'Building 3D chromosome structure...');
                 }
 
-                // Match track values to sample positions
-                const beadsData = matchBeadsToTracks(
-                    sampleData,
-                    tracksData,
-                    trackNames,
-                );
-
-                setBeads(beadsData);
+                setSampleDataState(sampleData);
+                setInitialTracksDataState(tracksData);
                 setError(null);
             } catch (err) {
                 setError(err instanceof Error ? err.message : "Failed to load data");
@@ -1354,6 +1354,76 @@ export default function ChromosomeViewer3D({
 
         fetchData();
     }, [cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
+
+    // All track names: initial + encode (by accession)
+    const allTrackNames = useMemo(() => {
+        const encodeNames = addedTracks.filter(t => t.type === 'encode').map(t => t.id);
+        return [...trackNames, ...encodeNames];
+    }, [trackNames, addedTracks]);
+
+    // Merge initial tracks with encode tracks and compute beads
+    const beads = useMemo(() => {
+        if (sampleDataState.length === 0 || !initialTracksDataState) return [];
+        const mergedTracks: Record<string, { data: number[] }> = {
+            ...initialTracksDataState.tracks,
+            ...encodeTracksDataState,
+        };
+        const mergedTracksResponse: TracksBinnedDataResponse = {
+            ...initialTracksDataState,
+            tracks: mergedTracks,
+        };
+        return matchBeadsToTracks(sampleDataState, mergedTracksResponse, allTrackNames);
+    }, [sampleDataState, initialTracksDataState, encodeTracksDataState, allTrackNames]);
+
+    // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
+    useEffect(() => {
+        const encodeTracks = addedTracks.filter(t => t.type === 'encode');
+        if (encodeTracks.length === 0 || !initialTracksDataState) return;
+
+        const processTrack = async (track: { id: string; Accession: string; Target?: string; trackUrl?: string; HREF?: string; url?: string }) => {
+            const key = track.Accession || track.id;
+            const url = buildEncodeTrackUrl(track);
+            if (!url) {
+                message.warning(`No track URL found for ${track.Target || track.id}`);
+                return;
+            }
+            setEncodeTracksLoading(prev => new Set(prev).add(key));
+            try {
+                let blob: Blob | null = await getTrackFromIndexedDB(key);
+                if (!blob) {
+                    const resp = await fetch(url);
+                    if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
+                    blob = await resp.blob();
+                    await storeTrackInIndexedDB(key, blob, url, track.Accession);
+                }
+                const result = await apiClient.processTrackFile({
+                    chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                    track_name: key,
+                    normalize,
+                    file: blob,
+                });
+                if (result.tracks && result.tracks[key]) {
+                    setEncodeTracksDataState(prev => ({
+                        ...prev,
+                        [key]: { data: result.tracks[key].data },
+                    }));
+                }
+            } catch (err) {
+                console.error(`Failed to process track ${key}:`, err);
+                message.error(`Failed to load track ${track.Target || key}: ${err instanceof Error ? err.message : 'Unknown error'}`);
+            } finally {
+                setEncodeTracksLoading(prev => {
+                    const next = new Set(prev);
+                    next.delete(key);
+                    return next;
+                });
+            }
+        };
+
+        encodeTracks.forEach(t => processTrack(t));
+    }, [addedTracks, chrId, startValue, endValue, normalize, initialTracksDataState]);
     
     // Finish global loading after 3D rendering is complete
     useEffect(() => {
@@ -1835,6 +1905,8 @@ export default function ChromosomeViewer3D({
                         };
                     }
                 }
+                // Merge ENCODE tracks (from IndexedDB processing)
+                Object.assign(tracksData.tracks, encodeTracksDataState);
             } catch (error) {
                 console.error('Error loading tracks data:', error);
                 return;
@@ -1883,8 +1955,8 @@ export default function ChromosomeViewer3D({
                             throw new Error(`No data found for sampleId: ${info.sampleId}`);
                         }
                         
-                        // Match beads to tracks using same logic as main view
-                        const beadsData = matchBeadsToTracks(sampleData, tracksData!, trackNames);
+                        // Match beads to tracks using same logic as main view (include ENCODE tracks)
+                        const beadsData = matchBeadsToTracks(sampleData, tracksData!, allTrackNames);
                         return { key: info.key, data: beadsData };
                     } catch (error) {
                         console.error(`Error loading sample ${info.sampleId}:`, error);
@@ -1915,7 +1987,7 @@ export default function ChromosomeViewer3D({
         };
 
         loadSamples();
-    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize]);
+    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, encodeTracksDataState, allTrackNames]);
 
     // Handle show sample comparison button click
     const handleShowSampleComparison = useCallback(() => {
@@ -2144,7 +2216,7 @@ export default function ChromosomeViewer3D({
         const rows = data.split('\n').filter(row => row.trim() !== '');
         const headers = rows[0].split('\t');
         const targetColumns = [
-            'Biosample', 'AssayType', 'Target', 'BioRep', 'TechRep', 'OutputType', 'Format', 'Lab', 'Accession', 'Experiment', 'HREF'
+            'Biosample', 'AssayType', 'Target', 'BioRep', 'TechRep', 'OutputType', 'Format', 'Lab', 'Accession', 'Experiment', 'HREF', 'trackUrl', 'url'
         ];
 
         return rows.slice(1).map((row, index) => {
@@ -2277,10 +2349,9 @@ export default function ChromosomeViewer3D({
         });
     };
 
-    // Calculate enabled track indices for initial tracks (used by ChromosomePipeline and RadarPlot2D)
+    // Calculate enabled track indices for all tracks (initial + encode, used by ChromosomePipeline and RadarPlot2D)
     const enabledTrackIndices = useMemo(() => {
-        const initialTracks = addedTracks.filter(t => t.type === 'initial');
-        return initialTracks
+        return addedTracks
             .map((track, index) => ({ index, id: track.id }))
             .filter(item => !disabledTrackIds.has(item.id))
             .map(item => item.index);
@@ -2535,6 +2606,7 @@ export default function ChromosomeViewer3D({
                                 };
                                 
                                 const isDisabled = disabledTrackIds.has(track.id);
+                                const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
                                 const baseColor = track.type === 'initial' ? track.color : '#52c41a';
                                 const bgColor = isDisabled 
                                     ? 'rgba(100, 100, 100, 0.3)' 
@@ -2567,12 +2639,17 @@ export default function ChromosomeViewer3D({
                                             opacity: isDisabled ? 0.6 : 1,
                                             transition: "all 0.2s ease"
                                         }}
-                                        title={`${isDisabled ? '[Hidden] ' : ''}${track.type === 'initial' 
+                                        title={`${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' 
                                             ? `Initial: ${track.name}` 
                                             : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
                                         } (Click to ${isDisabled ? 'show' : 'hide'})`}
                                     >
-                                        {track.type === 'initial' 
+                                        {isEncodeLoading ? (
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                <Spin size="small" style={{ marginRight: 4 }} />
+                                                {track.Target || track.Accession}
+                                            </span>
+                                        ) : track.type === 'initial' 
                                             ? track.name 
                                             : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
                                         }
@@ -3186,7 +3263,7 @@ export default function ChromosomeViewer3D({
                 {selectedBead && (
                     <RadarPlot2D 
                         beadData={selectedBead} 
-                        trackNames={trackNames}
+                        trackNames={allTrackNames}
                         enabledTrackIndices={enabledTrackIndices}
                     />
                 )}

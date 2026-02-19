@@ -70,6 +70,64 @@ class ApiClient {
     );
   }
 
+  /**
+   * Process an uploaded bigWig track file (e.g., from ENCODE, cached in IndexedDB).
+   * Returns binned data for the given genomic region.
+   */
+  async processTrackFile(params: {
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    track_name: string;
+    normalize?: boolean;
+    file: Blob;
+  }) {
+    const formData = new FormData();
+    formData.append("file", params.file, "track.bigWig");
+    const queryParams = new URLSearchParams({
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      track_name: params.track_name,
+      normalize: (params.normalize ?? false).toString(),
+    });
+    const url = `${this.baseUrl}/api/tracks/process-file?${queryParams}`;
+    const response = await fetch(url, {
+      method: "POST",
+      body: formData,
+      headers: {}, // Let browser set Content-Type for FormData
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(err.detail || `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  /**
+   * Process a track file from URL (fallback when not in IndexedDB).
+   */
+  async processTrackUrl(params: {
+    track_url: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    track_name: string;
+    normalize?: boolean;
+  }) {
+    const queryParams = new URLSearchParams({
+      track_url: params.track_url,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      track_name: params.track_name,
+      normalize: (params.normalize ?? false).toString(),
+    });
+    return this.request<{ tracks: Record<string, { data: number[]; num_bins: number }> }>(
+      `/api/tracks/process-url?${queryParams}`,
+    );
+  }
+
   // Data endpoints
   async getSampleData(params: {
     cell_line: string;

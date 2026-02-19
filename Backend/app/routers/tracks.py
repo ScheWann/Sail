@@ -1,9 +1,11 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pathlib import Path
 from typing import List
 import pyBigWig
 import numpy as np
 import os
+import tempfile
+import urllib.request
 
 router = APIRouter()
 
@@ -135,5 +137,109 @@ async def get_tracks_binned_data(
         
         return result
         
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/process-file")
+async def process_track_file(
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position"),
+    end_value: int = Query(..., description="End position"),
+    track_name: str = Query(..., description="Display name for the track (e.g., Accession)"),
+    normalize: bool = Query(False, description="Whether to normalize the data"),
+    file: UploadFile = File(...),
+):
+    """
+    Process an uploaded bigWig file and return binned data.
+    Used for ENCODE tracks downloaded to IndexedDB and sent from the frontend.
+    """
+    if file.filename and not file.filename.lower().endswith(('.bigwig', '.bw')):
+        raise HTTPException(status_code=400, detail="File must be a bigWig (.bigWig or .bw)")
+    
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".bigWig", delete=False) as tmp:
+            content = await file.read()
+            tmp.write(content)
+            tmp_path = tmp.name
+        
+        try:
+            bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, bin_size=5000)
+            if bin_values is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Chromosome {chrId} not found in track file"
+                )
+            if normalize:
+                bin_values = normalize_data(bin_values)
+            return {
+                "track_name": track_name,
+                "chrId": chrId,
+                "start_value": start_value,
+                "end_value": end_value,
+                "bin_size": 5000,
+                "normalized": normalize,
+                "tracks": {
+                    track_name: {
+                        "data": bin_values,
+                        "num_bins": len(bin_values),
+                    }
+                }
+            }
+        finally:
+            os.unlink(tmp_path)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/process-url")
+async def process_track_url(
+    track_url: str = Query(..., description="Full URL to bigWig file (e.g., from encodeproject.org)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position"),
+    end_value: int = Query(..., description="End position"),
+    track_name: str = Query(..., description="Display name for the track"),
+    normalize: bool = Query(False, description="Whether to normalize the data"),
+):
+    """
+    Download a bigWig file from URL and return binned data.
+    Fallback when file is not yet in IndexedDB.
+    """
+    if not track_url or not (track_url.startswith("http://") or track_url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Valid track_url is required")
+    
+    try:
+        tmp_path = tempfile.mktemp(suffix=".bigWig")
+        urllib.request.urlretrieve(track_url, tmp_path)
+        
+        try:
+            bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, bin_size=5000)
+            if bin_values is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Chromosome {chrId} not found in track file"
+                )
+            if normalize:
+                bin_values = normalize_data(bin_values)
+            return {
+                "track_name": track_name,
+                "chrId": chrId,
+                "start_value": start_value,
+                "end_value": end_value,
+                "bin_size": 5000,
+                "normalized": normalize,
+                "tracks": {
+                    track_name: {
+                        "data": bin_values,
+                        "num_bins": len(bin_values),
+                    }
+                }
+            }
+        finally:
+            os.unlink(tmp_path)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
