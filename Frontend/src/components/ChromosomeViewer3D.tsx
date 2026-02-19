@@ -2904,11 +2904,11 @@ export default function ChromosomeViewer3D({
                                             onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
                                             genePositions={genePositions}
-                                                enhancerBeadIndices={enhancerBeadIndices}
-                                                chromHMMBeadIndices={chromHMMBeadIndices}
-                                                showAnalysisResult={showAnalysisResult}
-                                                beadEnrichmentData={beadEnrichmentData}
-                                                isPromoterAnalysisActive={isPromoterAnalysisActive}
+                                            enhancerBeadIndices={enhancerBeadIndices}
+                                            chromHMMBeadIndices={chromHMMBeadIndices}
+                                            showAnalysisResult={false}
+                                            beadEnrichmentData={beadEnrichmentData}
+                                            isPromoterAnalysisActive={false}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
                                                 hoveredRing={hoveredRing}
