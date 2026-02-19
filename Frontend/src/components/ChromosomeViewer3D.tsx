@@ -395,6 +395,101 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
     );
 }
 
+// Component for Start Marker (Cone shape)
+function StartMarker({ position, beadData, onClick, beadIndex, nextPosition }: { 
+    position: [number, number, number]; 
+    beadData: BeadData;
+    onClick: (bead: BeadData, beadIndex: number) => void;
+    beadIndex: number;
+    nextPosition?: [number, number, number];
+}) {
+    const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
+    const markerColor = "#42A5F5"; // Light blue for start
+    
+    // Calculate rotation to point cone tip towards the next bead
+    const rotation = useMemo(() => {
+        if (!nextPosition) {
+            return new THREE.Euler(Math.PI / 2, 0, 0); // Default upward
+        }
+        
+        // Direction from current position to next position
+        const direction = new THREE.Vector3(
+            nextPosition[0] - position[0],
+            nextPosition[1] - position[1],
+            nextPosition[2] - position[2]
+        ).normalize();
+        
+        // Cone default direction is +Y (0, 1, 0)
+        const defaultDir = new THREE.Vector3(0, 1, 0);
+        
+        // Calculate quaternion to rotate from default to target direction
+        const quaternion = new THREE.Quaternion();
+        quaternion.setFromUnitVectors(defaultDir, direction);
+        
+        // Convert to Euler angles
+        const euler = new THREE.Euler();
+        euler.setFromQuaternion(quaternion);
+        
+        return euler;
+    }, [position, nextPosition]);
+    
+    return (
+        <group position={position}>
+            <mesh 
+                rotation={rotation}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onClick(beadData, beadIndex);
+                }}
+            >
+                <coneGeometry args={[markerSize * 0.8, markerSize * 1.5, 6]} />
+                <meshStandardMaterial
+                    color={markerColor}
+                    transparent={false}
+                    opacity={1}
+                    metalness={0.4}
+                    roughness={0.2}
+                    emissive={markerColor}
+                    emissiveIntensity={0.3}
+                />
+            </mesh>
+        </group>
+    );
+}
+
+// Component for End Marker (Octahedron shape)
+function EndMarker({ position, beadData, onClick, beadIndex }: { 
+    position: [number, number, number]; 
+    beadData: BeadData;
+    onClick: (bead: BeadData, beadIndex: number) => void;
+    beadIndex: number;
+}) {
+    const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
+    const markerColor = "#AB47BC"; // Purple/magenta for end
+    
+    return (
+        <group position={position}>
+            <mesh 
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onClick(beadData, beadIndex);
+                }}
+            >
+                <octahedronGeometry args={[markerSize * 0.9]} />
+                <meshStandardMaterial
+                    color={markerColor}
+                    transparent={false}
+                    opacity={1}
+                    metalness={0.4}
+                    roughness={0.2}
+                    emissive={markerColor}
+                    emissiveIntensity={0.3}
+                />
+            </mesh>
+        </group>
+    );
+}
+
 // Component for individual bead spheres with analysis results rendering
 function BeadSphere({ 
     position, 
@@ -427,10 +522,13 @@ function BeadSphere({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
 }) {
-    // Determine bead radius - enlarge enhancer beads when highlighted or showing analysis results
+    // Determine bead radius - enlarge enhancer and gene beads when highlighted or showing analysis results
     const baseBeadRadius = 3.5;
-    const beadRadius = (isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive)) 
-        ? baseBeadRadius * 3 
+    const enlargedRadius = baseBeadRadius * 3;
+    const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
+    const shouldEnlargeGene = isGeneHighlighted;
+    const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene) 
+        ? enlargedRadius 
         : baseBeadRadius;
     
     // Determine bead color based on selection and highlighting
@@ -438,7 +536,7 @@ function BeadSphere({
     if (isSelected) {
         beadColor = "#00d9ff"; // Bright cyan for selected
     } else if (isGeneHighlighted) {
-        beadColor = "#ff4444"; // Red for gene highlight
+        beadColor = "#26C6DA"; // Teal for gene/TSS highlight (theme-matching)
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
@@ -635,6 +733,7 @@ function BeadsDisplay({
     onAddEnhancerCancel: () => void;
 }) {
     const scale = 1; // Fixed scale multiplier as requested
+    const lastIndex = beads.length - 1;
     
     return (
         <group>
@@ -645,6 +744,40 @@ function BeadsDisplay({
                     bead.position[2] * scale,
                 ];
                 
+                // Render special marker for start bead (index 0)
+                if (index === 0) {
+                    // Get next bead position for cone direction
+                    const nextBead = beads[1];
+                    const nextScaledPosition: [number, number, number] | undefined = nextBead 
+                        ? [nextBead.position[0] * scale, nextBead.position[1] * scale, nextBead.position[2] * scale]
+                        : undefined;
+                    
+                    return (
+                        <StartMarker
+                            key={index}
+                            position={scaledPosition}
+                            beadData={bead}
+                            onClick={onBeadClick}
+                            beadIndex={index}
+                            nextPosition={nextScaledPosition}
+                        />
+                    );
+                }
+                
+                // Render special marker for end bead (last index)
+                if (index === lastIndex) {
+                    return (
+                        <EndMarker
+                            key={index}
+                            position={scaledPosition}
+                            beadData={bead}
+                            onClick={onBeadClick}
+                            beadIndex={index}
+                        />
+                    );
+                }
+                
+                // Render regular bead sphere for all other beads
                 return (
                     <BeadSphere 
                         key={index} 
