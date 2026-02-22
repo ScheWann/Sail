@@ -3291,11 +3291,13 @@ export default function ChromosomeViewer3D({
                                             theme={{
                                                 components: {
                                                     Select: {
+                                                        fontSize: 14,
                                                         colorBgContainer: "rgba(55, 65, 81, 0.9)",
                                                         colorBgElevated: "rgba(45, 55, 72, 0.98)",
                                                         colorBorder: "rgba(100, 116, 139, 0.6)",
                                                         colorText: "rgba(255, 255, 255, 0.85)",
                                                         colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                                        colorIcon: "rgba(255, 255, 255, 0.45)",
                                                         optionSelectedBg: "rgba(100, 116, 139, 0.4)",
                                                         optionActiveBg: "rgba(100, 116, 139, 0.25)",
                                                         selectorBg: "rgba(55, 65, 81, 0.9)",
@@ -3308,6 +3310,7 @@ export default function ChromosomeViewer3D({
                                                 size="small"
                                                 value={selectedPreset}
                                                 allowClear
+                                                suffixIcon={<DownOutlined style={{ color: "rgba(255, 255, 255, 0.45)" }} />}
                                                 onClear={() => {
                                                     setSelectedPreset(null);
                                                     setTrackIdsInMustBox([]);
@@ -3470,12 +3473,13 @@ export default function ChromosomeViewer3D({
                             theme={{
                                 components: {
                                     Select: {
+                                        fontSize: 14,
                                         colorBgContainer: "rgba(55, 65, 81, 0.9)",
                                         colorBgElevated: "rgba(45, 55, 72, 0.98)",
                                         colorBorder: "rgba(100, 116, 139, 0.6)",
                                         colorText: "rgba(255, 255, 255, 0.85)",
                                         colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
-                                        colorIcon: "rgba(255, 255, 255, 0.6)",
+                                        colorIcon: "rgba(255, 255, 255, 0.45)",
                                         optionSelectedBg: "rgba(100, 116, 139, 0.4)",
                                         optionActiveBg: "rgba(100, 116, 139, 0.25)",
                                         selectorBg: "rgba(55, 65, 81, 0.9)",
@@ -3489,6 +3493,7 @@ export default function ChromosomeViewer3D({
                                 value={selectedGene}
                                 onChange={setSelectedGene}
                                 loading={genesLoading}
+                                suffixIcon={<DownOutlined style={{ color: "rgba(255, 255, 255, 0.45)" }} />}
                                 style={{ width: "100%" }}
                                 showSearch
                                 allowClear
@@ -3544,12 +3549,13 @@ export default function ChromosomeViewer3D({
                                 theme={{
                                     components: {
                                         Select: {
+                                            fontSize: 14,
                                             colorBgContainer: "rgba(55, 65, 81, 0.9)",
                                             colorBgElevated: "rgba(45, 55, 72, 0.98)",
                                             colorBorder: "rgba(100, 116, 139, 0.6)",
                                             colorText: "rgba(255, 255, 255, 0.85)",
                                             colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
-                                            colorIcon: "rgba(255, 255, 255, 0.6)",
+                                            colorIcon: "rgba(255, 255, 255, 0.45)",
                                             optionSelectedBg: "rgba(100, 116, 139, 0.4)",
                                             optionActiveBg: "rgba(100, 116, 139, 0.25)",
                                             selectorBg: "rgba(55, 65, 81, 0.9)",
@@ -3563,6 +3569,7 @@ export default function ChromosomeViewer3D({
                                     size="small"
                                     value={selectedChromHMMState}
                                     onChange={setSelectedChromHMMState}
+                                    suffixIcon={<DownOutlined style={{ color: "rgba(255, 255, 255, 0.45)" }} />}
                                     style={{ width: "100%" }}
                                     showSearch
                                     allowClear
@@ -3660,7 +3667,7 @@ export default function ChromosomeViewer3D({
                                     size="small"
                                     loading={enhancerBinsLoading}
                                     disabled={!selectedGene}
-                                    icon={<FilterOutlined />}
+                                    icon={<FilterOutlined style={{ fontSize: '12px' }} />}
                                     style={{
                                         width: "100%",
                                         background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
@@ -3988,7 +3995,7 @@ export default function ChromosomeViewer3D({
                                 >
                                     <Button
                                         size="small"
-                                        icon={<UnorderedListOutlined />}
+                                        icon={<UnorderedListOutlined style={{ fontSize: '12px' }} />}
                                         style={{
                                             width: "100%",
                                             background: "rgba(55, 65, 81, 0.9)",
