@@ -3137,7 +3137,7 @@ export default function ChromosomeViewer3D({
                                 const b = parseInt(hex.slice(5, 7), 16);
                                 return `rgba(${r}, ${g}, ${b}, ${alpha})`;
                             };
-                            const renderTrackTag = (track: any, draggable: boolean, removeFromBox?: (trackId: string) => void) => {
+                            const renderTrackTag = (track: any, draggable: boolean, removeFromBox?: (trackId: string) => void, sourceBox?: 'must' | 'not') => {
                                 const isDisabled = disabledTrackIds.has(track.id);
                                 const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
                                 const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
@@ -3154,6 +3154,7 @@ export default function ChromosomeViewer3D({
                                 const tagStyles = removeFromBox
                                     ? { icon: { fontSize: 8, lineHeight: '20px', display: 'inline-flex', alignItems: 'center' } as React.CSSProperties }
                                     : undefined;
+                                const canDrag = draggable || !!sourceBox;
                                 return (
                                     <Tag
                                         key={track.id}
@@ -3162,9 +3163,11 @@ export default function ChromosomeViewer3D({
                                         styles={tagStyles}
                                         onClose={onClose}
                                         onClick={removeFromBox ? undefined : () => toggleTrackVisibility(track.id)}
-                                        draggable={draggable}
-                                        onDragStart={draggable ? (e) => {
+                                        draggable={canDrag}
+                                        onDragStart={canDrag ? (e) => {
                                             e.dataTransfer.setData('trackId', track.id);
+                                            if (sourceBox) e.dataTransfer.setData('fromBox', sourceBox);
+                                            else e.dataTransfer.setData('fromBox', 'list');
                                             e.dataTransfer.effectAllowed = 'move';
                                         } : undefined}
                                         style={{
@@ -3182,12 +3185,12 @@ export default function ChromosomeViewer3D({
                                             textOverflow: "ellipsis",
                                             whiteSpace: "nowrap",
                                             flex: "0 1 auto",
-                                            cursor: removeFromBox ? "default" : (draggable ? "grab" : "pointer"),
+                                            cursor: canDrag ? "grab" : (removeFromBox ? "default" : "pointer"),
                                             opacity: isDisabled ? 0.6 : 1,
                                             transition: "all 0.2s ease"
                                         }}
                                         title={removeFromBox
-                                            ? `${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`}`
+                                            ? `Drag to other box or out to remove. ${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`}`
                                             : (draggable
                                                 ? `Drag to box below (${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`})`
                                                 : `${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`} (Click to ${isDisabled ? 'show' : 'hide'})`)}
@@ -3207,24 +3210,44 @@ export default function ChromosomeViewer3D({
                             const createDropHandler = (boxKey: 'must' | 'not') => (e: React.DragEvent) => {
                                 e.preventDefault();
                                 const trackId = e.dataTransfer.getData('trackId');
+                                const fromBox = e.dataTransfer.getData('fromBox') as 'must' | 'not' | 'list' | '';
                                 if (!trackId) return;
-                                if (trackIdsInMustBox.includes(trackId) || trackIdsInNotBox.includes(trackId)) return;
                                 if (disabledTrackIds.has(trackId)) return;
+                                if (fromBox === 'must' || fromBox === 'not') {
+                                    if (fromBox === boxKey) return;
+                                    if (fromBox === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
+                                    else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
+                                } else {
+                                    if (trackIdsInMustBox.includes(trackId) || trackIdsInNotBox.includes(trackId)) return;
+                                }
                                 setTrackRangeInBox(prev => ({ ...prev, [trackId]: prev[trackId] ?? 20 }));
                                 if (boxKey === 'must') setTrackIdsInMustBox(prev => [...prev, trackId]);
                                 else setTrackIdsInNotBox(prev => [...prev, trackId]);
                             };
                             return (
                                 <>
-                                    <div style={{
-                                        marginTop: "8px",
-                                        maxHeight: "200px",
-                                        overflowY: "auto",
-                                        display: "flex",
-                                        flexWrap: "wrap",
-                                        gap: "6px",
-                                        width: "100%"
-                                    }}>
+                                    <div
+                                        style={{
+                                            marginTop: "8px",
+                                            maxHeight: "200px",
+                                            overflowY: "auto",
+                                            display: "flex",
+                                            flexWrap: "wrap",
+                                            gap: "6px",
+                                            width: "100%"
+                                        }}
+                                        onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            const trackId = e.dataTransfer.getData('trackId');
+                                            const fromBox = e.dataTransfer.getData('fromBox') as 'must' | 'not' | 'list' | '';
+                                            if (!trackId || fromBox !== 'must' && fromBox !== 'not') return;
+                                            if (fromBox === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
+                                            else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
+                                            setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
+                                            if (boxTagPopoverOpenTrackId === trackId) setBoxTagPopoverOpenTrackId(null);
+                                        }}
+                                    >
                                         {addedTracks.map((track) => {
                                             const inBox = trackIdsInMustBox.includes(track.id) || trackIdsInNotBox.includes(track.id);
                                             const isDisabled = disabledTrackIds.has(track.id);
@@ -3338,7 +3361,7 @@ export default function ChromosomeViewer3D({
                                                                     setBoxTagPopoverOpenTrackId(prev => prev === track.id ? null : track.id);
                                                                 }}
                                                             >
-                                                                {renderTrackTag(track, false, removeFromBox)}
+                                                                {renderTrackTag(track, false, removeFromBox, boxKey)}
                                                             </span>
                                                         </Popover>
                                                     );
