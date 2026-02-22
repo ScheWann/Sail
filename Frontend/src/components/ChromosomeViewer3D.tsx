@@ -4,7 +4,7 @@ import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -58,8 +58,8 @@ const functionalHighlightConeGeometry = new THREE.ConeGeometry(
 
 // Preset formulas for MUST/NOT boxes
 const PRESET_FORMULAS = [
-    { key: 'active_promoter', label: 'Active promoter', formula: 'DNase ∩ H3K4me3 ∩ H3K27ac', must: ['DNase', 'H3K4me3', 'H3K27ac'], not: [] },
-    { key: 'active_enhancer', label: 'Active enhancer', formula: 'DNase ∩ H3K4me1 ∩ H3K27ac', must: ['DNase', 'H3K4me1', 'H3K27ac'], not: [] },
+    { key: 'active_promoter', label: 'Active Promoter', formula: 'DNase ∩ H3K4me3 ∩ H3K27ac', must: ['DNase', 'H3K4me3', 'H3K27ac'], not: [] },
+    { key: 'active_enhancer', label: 'Active Enhancer', formula: 'DNase ∩ H3K4me1 ∩ H3K27ac', must: ['DNase', 'H3K4me1', 'H3K27ac'], not: [] },
     { key: 'poised_enhancer', label: 'Poised Enhancer', formula: 'H3K4me1 \\ H3K27ac', must: ['H3K4me1'], not: ['H3K27ac'] },
 ] as const;
 
@@ -3295,6 +3295,7 @@ export default function ChromosomeViewer3D({
                                                         colorBgElevated: "rgba(45, 55, 72, 0.98)",
                                                         colorBorder: "rgba(100, 116, 139, 0.6)",
                                                         colorText: "rgba(255, 255, 255, 0.85)",
+                                                        colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
                                                         optionSelectedBg: "rgba(100, 116, 139, 0.4)",
                                                         optionActiveBg: "rgba(100, 116, 139, 0.25)",
                                                         selectorBg: "rgba(55, 65, 81, 0.9)",
@@ -3659,7 +3660,7 @@ export default function ChromosomeViewer3D({
                                     size="small"
                                     loading={enhancerBinsLoading}
                                     disabled={!selectedGene}
-                                    icon={<UnorderedListOutlined />}
+                                    icon={<FilterOutlined />}
                                     style={{
                                         width: "100%",
                                         background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
