@@ -87,32 +87,24 @@ const TRACK_COLORS = [
 ];
 
 // ----- MUST / NOT rule evaluation (raw track data) -----
-function clampTopPct(topPct: number, numBins: number): number {
+// Respect user's topPct to match notebook; only cap at 40%
+function clampTopPct(topPct: number, _numBins: number): number {
     const maxPct = 40.0;
-    let minPct = (8.0 / Math.max(numBins, 1)) * 100.0;
-    minPct = Math.max(5.0, Math.min(minPct, 20.0));
+    const minPct = 5.0;
     return Math.min(Math.max(topPct, minPct), maxPct);
 }
 
+// Match track_extraction.ipynb: y=log2(raw+1), thr=percentile(y, 100-pct), top_mask=y>=thr
 function topPctThreshold(raw: number[], topPct: number): number {
-    const numBins = raw.length;
-    if (numBins === 0) return Infinity;
-    const arr = raw.map(v => Math.log2(v + 1));
-    const zeroFrac = raw.filter(v => v === 0).length / numBins;
-    let dist: number[];
-    if (zeroFrac > 0.5) {
-        dist = arr.filter((_, i) => raw[i] > 0);
-        if (dist.length === 0) return Infinity;
-    } else {
-        dist = arr;
-    }
-    dist.sort((a, b) => a - b);
+    const arr = raw.map(v => Math.log2(v + 1)).filter(v => Number.isFinite(v));
+    if (arr.length === 0) return Infinity;
+    arr.sort((a, b) => a - b);
     const p = 100 - topPct;
-    const idx = (p / 100) * (dist.length - 1);
+    const idx = (p / 100) * (arr.length - 1);
     const lo = Math.floor(idx);
     const hi = Math.ceil(idx);
-    if (lo === hi) return dist[lo];
-    return dist[lo] + (idx - lo) * (dist[hi] - dist[lo]);
+    if (lo === hi) return arr[lo];
+    return arr[lo] + (idx - lo) * (arr[hi] - arr[lo]);
 }
 
 function highMaskForTrack(raw: number[], topPct: number): boolean[] {
@@ -1830,31 +1822,33 @@ export default function ChromosomeViewer3D({
     }, [sampleDataState, initialTracksDataState, encodeTracksDataState, allTrackNames]);
 
     // MUST/NOT rule evaluation: functional bead indices (highlight满足所有条件的bead)
+    // Use raw track data (tracksRawDataState / encodeTracksRawDataState) to match notebook: log2(raw+1), percentile at 100-topPct
     const functionalBeadIndices = useMemo(() => {
-        if (trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0) return [];
-        const trackRaw: Record<string, number[]> = { ...tracksRawDataState };
-        Object.assign(trackRaw, encodeTracksRawDataState);
-        for (const key of Object.keys(encodeTracksDataState)) {
-            if (!(key in trackRaw) && !normalize) {
-                trackRaw[key] = encodeTracksDataState[key].data;
-            }
-        }
-        const getDataKey = (track: { type: string; name?: string; id: string }) =>
+        if (trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0 || beads.length === 0) return [];
+        const getTrackKey = (track: { type: string; name?: string; id: string }) =>
             track.type === 'initial' ? (track.name ?? track.id) : track.id;
-        const must: RuleCond[] = trackIdsInMustBox.map(id => {
-            const track = addedTracks.find(t => t.id === id);
-            if (!track || !trackRaw[getDataKey(track)]) return null;
-            return { track: getDataKey(track), top_pct: trackRangeInBox[id] ?? 20 };
-        }).filter((c): c is RuleCond => c != null);
-        const must_not: RuleCond[] = trackIdsInNotBox.map(id => {
-            const track = addedTracks.find(t => t.id === id);
-            if (!track || !trackRaw[getDataKey(track)]) return null;
-            return { track: getDataKey(track), top_pct: trackRangeInBox[id] ?? 20 };
-        }).filter((c): c is RuleCond => c != null);
-        if (must.length === 0 && must_not.length === 0) return [];
-        const mask = evaluateRules(trackRaw, { must, must_not });
-        return mask.map((v, i) => v ? i : -1).filter(i => i >= 0);
-    }, [trackIdsInMustBox, trackIdsInNotBox, trackRangeInBox, addedTracks, tracksRawDataState, encodeTracksRawDataState, encodeTracksDataState, normalize]);
+        const mergedTrackRaw: Record<string, number[]> = { ...tracksRawDataState, ...encodeTracksRawDataState };
+        const rules: { must: RuleCond[]; must_not: RuleCond[] } = { must: [], must_not: [] };
+        for (const boxId of trackIdsInMustBox) {
+            const track = addedTracks.find(t => t.id === boxId);
+            if (!track) continue;
+            const key = getTrackKey(track);
+            if (!mergedTrackRaw[key] || mergedTrackRaw[key].length === 0) continue;
+            rules.must.push({ track: key, top_pct: trackRangeInBox[boxId] ?? 20 });
+        }
+        for (const boxId of trackIdsInNotBox) {
+            const track = addedTracks.find(t => t.id === boxId);
+            if (!track) continue;
+            const key = getTrackKey(track);
+            if (!mergedTrackRaw[key] || mergedTrackRaw[key].length === 0) continue;
+            rules.must_not.push({ track: key, top_pct: trackRangeInBox[boxId] ?? 20 });
+        }
+        if (rules.must.length === 0 && rules.must_not.length === 0) return [];
+        const mask = evaluateRules(mergedTrackRaw, rules);
+        return mask
+            .map((v, i) => (v && i < beads.length ? i : -1))
+            .filter(i => i >= 0);
+    }, [trackIdsInMustBox, trackIdsInNotBox, trackRangeInBox, addedTracks, beads.length, tracksRawDataState, encodeTracksRawDataState]);
 
     // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
     useEffect(() => {
