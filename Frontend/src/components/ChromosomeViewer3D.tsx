@@ -45,22 +45,14 @@ interface ChromHMMBin {
 }
 
 // Color palette for different track regions
-const FUNCTIONAL_HIGHLIGHT_LINE_LENGTH = 10;
-const functionalHighlightSpikeGeometry = (() => {
-    const len = FUNCTIONAL_HIGHLIGHT_LINE_LENGTH;
-    const vertices = new Float32Array([
-        0, 0, 0, len, 0, 0,
-        0, 0, 0, -len, 0, 0,
-        0, 0, 0, 0, len, 0,
-        0, 0, 0, 0, -len, 0,
-        0, 0, 0, 0, 0, len,
-        0, 0, 0, 0, 0, -len,
-    ]);
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
-    geom.computeBoundingSphere();
-    return geom;
-})();
+const FUNCTIONAL_HIGHLIGHT_LINE_LENGTH = 18;
+const FUNCTIONAL_HIGHLIGHT_LINE_RADIUS = 1;
+const functionalHighlightCylinderGeometry = new THREE.CylinderGeometry(
+    FUNCTIONAL_HIGHLIGHT_LINE_RADIUS,
+    FUNCTIONAL_HIGHLIGHT_LINE_RADIUS,
+    FUNCTIONAL_HIGHLIGHT_LINE_LENGTH,
+    8
+);
 
 const TRACK_COLORS = [
     "#ff6b6b", // Red
@@ -676,11 +668,21 @@ function BeadSphere({
                 />
             </mesh>
 
-            {/* Functional highlight: line segments extending outward from bead center */}
+            {/* Functional highlight: 6 thick cylinders extending from bead center */}
             {isFunctionalHighlighted && (
-                <lineSegments geometry={functionalHighlightSpikeGeometry}>
-                    <lineBasicMaterial color="#00FF88" linewidth={2} />
-                </lineSegments>
+                <group>
+                    {[[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((dir, i) => {
+                        const q = new THREE.Quaternion().setFromUnitVectors(
+                            new THREE.Vector3(0, 1, 0),
+                            new THREE.Vector3(dir[0], dir[1], dir[2])
+                        );
+                        return (
+                            <mesh key={i} position={[dir[0] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2, dir[1] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2, dir[2] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2]} quaternion={q} geometry={functionalHighlightCylinderGeometry}>
+                                <meshBasicMaterial color="#ff7f00" />
+                            </mesh>
+                        );
+                    })}
+                </group>
             )}
 
             {/* Add to Enhancer Popup */}
