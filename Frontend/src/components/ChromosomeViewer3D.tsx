@@ -56,6 +56,23 @@ const functionalHighlightConeGeometry = new THREE.ConeGeometry(
     4
 );
 
+// Preset formulas for MUST/NOT boxes
+const PRESET_FORMULAS = [
+    { key: 'active_promoter', label: 'Active promoter', formula: 'DNase ∩ H3K4me3 ∩ H3K27ac', must: ['DNase', 'H3K4me3', 'H3K27ac'], not: [] },
+    { key: 'active_enhancer', label: 'Active enhancer', formula: 'DNase ∩ H3K4me1 ∩ H3K27ac', must: ['DNase', 'H3K4me1', 'H3K27ac'], not: [] },
+    { key: 'poised_enhancer', label: 'Poised Enhancer', formula: 'H3K4me1 \\ H3K27ac', must: ['H3K4me1'], not: ['H3K27ac'] },
+] as const;
+
+function findTrackIdByName(tracks: { id: string; name?: string; Target?: string; AssayType?: string }[], name: string): string | null {
+    const n = name.toLowerCase();
+    const t = tracks.find(t =>
+        (t.name && t.name.toLowerCase() === n) ||
+        (t.Target && t.Target.toLowerCase().includes(n)) ||
+        (t.AssayType && t.AssayType.toLowerCase().includes(n))
+    );
+    return t ? t.id : null;
+}
+
 const TRACK_COLORS = [
     "#ff6b6b", // Red
     "#4ecdc4", // Cyan
@@ -1578,6 +1595,7 @@ export default function ChromosomeViewer3D({
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
     const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
     const [trackIdsInNotBox, setTrackIdsInNotBox] = useState<string[]>([]);
+    const [selectedPreset, setSelectedPreset] = useState<(typeof PRESET_FORMULAS)[number]['key'] | null>(null);
     const [trackRangeInBox, setTrackRangeInBox] = useState<Record<string, number>>({});
     const [boxTagPopoverOpenTrackId, setBoxTagPopoverOpenTrackId] = useState<string | null>(null);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
@@ -1636,6 +1654,18 @@ export default function ChromosomeViewer3D({
         setTrackIdsInMustBox(prev => prev.filter(id => validIds.has(id)));
         setTrackIdsInNotBox(prev => prev.filter(id => validIds.has(id)));
     }, [addedTracks]);
+
+    // Auto-clear preset when box contents no longer match the selected preset
+    useEffect(() => {
+        if (!selectedPreset) return;
+        const preset = PRESET_FORMULAS.find(p => p.key === selectedPreset);
+        if (!preset) return;
+        const mustIds = preset.must.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
+        const notIds = preset.not.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
+        const mustMatch = mustIds.length === trackIdsInMustBox.length && mustIds.every(id => trackIdsInMustBox.includes(id));
+        const notMatch = notIds.length === trackIdsInNotBox.length && notIds.every(id => trackIdsInNotBox.includes(id));
+        if (!mustMatch || !notMatch) setSelectedPreset(null);
+    }, [selectedPreset, trackIdsInMustBox, trackIdsInNotBox, addedTracks]);
 
     // Reset analysis results when key parameters change
     useEffect(() => {
@@ -3254,6 +3284,64 @@ export default function ChromosomeViewer3D({
                                             const draggable = !inBox && !isDisabled;
                                             return renderTrackTag(track, draggable);
                                         })}
+                                    </div>
+                                    {/* Preset selector between tags and boxes */}
+                                    <div style={{ marginTop: "10px", marginBottom: "4px" }}>
+                                        <ConfigProvider
+                                            theme={{
+                                                components: {
+                                                    Select: {
+                                                        colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                                        colorBgElevated: "rgba(45, 55, 72, 0.98)",
+                                                        colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                        colorText: "rgba(255, 255, 255, 0.85)",
+                                                        optionSelectedBg: "rgba(100, 116, 139, 0.4)",
+                                                        optionActiveBg: "rgba(100, 116, 139, 0.25)",
+                                                        selectorBg: "rgba(55, 65, 81, 0.9)",
+                                                    }
+                                                }
+                                            }}
+                                        >
+                                            <Select
+                                                placeholder="Select a functional formula"
+                                                size="small"
+                                                value={selectedPreset}
+                                                allowClear
+                                                onClear={() => {
+                                                    setSelectedPreset(null);
+                                                    setTrackIdsInMustBox([]);
+                                                    setTrackIdsInNotBox([]);
+                                                    setTrackRangeInBox({});
+                                                    setBoxTagPopoverOpenTrackId(null);
+                                                }}
+                                                onChange={(v: typeof selectedPreset) => {
+                                                    if (!v) return;
+                                                    const preset = PRESET_FORMULAS.find(p => p.key === v);
+                                                    if (!preset) return;
+                                                    const mustIds = preset.must.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
+                                                    const notIds = preset.not.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
+                                                    setTrackIdsInMustBox(mustIds);
+                                                    setTrackIdsInNotBox(notIds);
+                                                    setTrackRangeInBox(prev => {
+                                                        const next = { ...prev };
+                                                        [...mustIds, ...notIds].forEach(id => { if (next[id] == null) next[id] = 20; });
+                                                        return next;
+                                                    });
+                                                    setSelectedPreset(v);
+                                                }}
+                                                style={{ width: "100%" }}
+                                                options={PRESET_FORMULAS.map(p => ({ value: p.key, label: p.label }))}
+                                                optionRender={(opt) => {
+                                                    const p = PRESET_FORMULAS.find(x => x.key === opt.value);
+                                                    return (
+                                                        <div>
+                                                            <div style={{ fontWeight: 600 }}>{opt.label}</div>
+                                                            {p && <div style={{ fontSize: 10, opacity: 0.8 }}>{p.formula}</div>}
+                                                        </div>
+                                                    );
+                                                }}
+                                            />
+                                        </ConfigProvider>
                                     </div>
                                     {/* MUST / NOT drop boxes below tags */}
                                     <div style={{
