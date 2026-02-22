@@ -1479,8 +1479,8 @@ export default function ChromosomeViewer3D({
     const searchInput = useRef<any>(null);
     const [addedTracks, setAddedTracks] = useState<any[]>([]);
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
-    const [trackIdsInBox1, setTrackIdsInBox1] = useState<string[]>([]);
-    const [trackIdsInBox2, setTrackIdsInBox2] = useState<string[]>([]);
+    const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
+    const [trackIdsInNotBox, setTrackIdsInNotBox] = useState<string[]>([]);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
     const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
@@ -1532,8 +1532,8 @@ export default function ChromosomeViewer3D({
     // Clean up box assignments when tracks are removed from addedTracks
     useEffect(() => {
         const validIds = new Set(addedTracks.map(t => t.id));
-        setTrackIdsInBox1(prev => prev.filter(id => validIds.has(id)));
-        setTrackIdsInBox2(prev => prev.filter(id => validIds.has(id)));
+        setTrackIdsInMustBox(prev => prev.filter(id => validIds.has(id)));
+        setTrackIdsInNotBox(prev => prev.filter(id => validIds.has(id)));
     }, [addedTracks]);
 
     // Reset analysis results when key parameters change
@@ -2639,8 +2639,8 @@ export default function ChromosomeViewer3D({
             return;
         }
         setAddedTracks(addedTracks.filter(t => t.id !== trackId));
-        setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
-        setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
+        setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
+        setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
         message.info('Track removed');
     };
 
@@ -2651,8 +2651,8 @@ export default function ChromosomeViewer3D({
                 newSet.delete(trackId);
             } else {
                 newSet.add(trackId);
-                setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
-                setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
+                setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
+                setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
             }
             return newSet;
         });
@@ -3026,14 +3026,14 @@ export default function ChromosomeViewer3D({
                                     </Tag>
                                 );
                             };
-                            const createDropHandler = (boxNum: 1 | 2) => (e: React.DragEvent) => {
+                            const createDropHandler = (boxKey: 'must' | 'not') => (e: React.DragEvent) => {
                                 e.preventDefault();
                                 const trackId = e.dataTransfer.getData('trackId');
                                 if (!trackId) return;
-                                if (trackIdsInBox1.includes(trackId) || trackIdsInBox2.includes(trackId)) return;
+                                if (trackIdsInMustBox.includes(trackId) || trackIdsInNotBox.includes(trackId)) return;
                                 if (disabledTrackIds.has(trackId)) return;
-                                if (boxNum === 1) setTrackIdsInBox1(prev => [...prev, trackId]);
-                                else setTrackIdsInBox2(prev => [...prev, trackId]);
+                                if (boxKey === 'must') setTrackIdsInMustBox(prev => [...prev, trackId]);
+                                else setTrackIdsInNotBox(prev => [...prev, trackId]);
                             };
                             return (
                                 <>
@@ -3047,13 +3047,13 @@ export default function ChromosomeViewer3D({
                                         width: "100%"
                                     }}>
                                         {addedTracks.map((track) => {
-                                            const inBox = trackIdsInBox1.includes(track.id) || trackIdsInBox2.includes(track.id);
+                                            const inBox = trackIdsInMustBox.includes(track.id) || trackIdsInNotBox.includes(track.id);
                                             const isDisabled = disabledTrackIds.has(track.id);
                                             const draggable = !inBox && !isDisabled;
                                             return renderTrackTag(track, draggable);
                                         })}
                                     </div>
-                                    {/* Two-column drop boxes below tags */}
+                                    {/* MUST / NOT drop boxes below tags */}
                                     <div style={{
                                         marginTop: "8px",
                                         display: "grid",
@@ -3061,40 +3061,61 @@ export default function ChromosomeViewer3D({
                                         gap: "8px",
                                         width: "100%"
                                     }}>
-                                        {([1, 2] as const).map((boxNum) => {
-                                            const ids = boxNum === 1 ? trackIdsInBox1 : trackIdsInBox2;
-                                            const boxTracks = ids
-                                                .map(id => addedTracks.find(t => t.id === id))
-                                                .filter(Boolean) as any[];
-                                            return (
-                                                <div
-                                                    key={boxNum}
-                                                    onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
-                                                    onDrop={createDropHandler(boxNum)}
-                                                    style={{
-                                                        minHeight: "44px",
-                                                        padding: "6px",
-                                                        border: "1px dashed rgba(100, 116, 139, 0.6)",
-                                                        borderRadius: "4px",
-                                                        background: "rgba(30, 41, 59, 0.5)",
-                                                        display: "flex",
-                                                        flexWrap: "wrap",
-                                                        gap: "4px",
-                                                        alignContent: "flex-start"
-                                                    }}
-                                                    title="拖拽 tag 到此框"
-                                                >
-                                                    {boxTracks.map((track) => renderTrackTag(
-                                                        track,
-                                                        false,
-                                                        (trackId) => {
-                                                            if (boxNum === 1) setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
-                                                            else setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
-                                                        }
-                                                    ))}
-                                                </div>
-                                            );
-                                        })}
+                                    {(['must', 'not'] as const).map((boxKey) => {
+                                        const ids = boxKey === 'must' ? trackIdsInMustBox : trackIdsInNotBox;
+                                        const boxTracks = ids
+                                            .map(id => addedTracks.find(t => t.id === id))
+                                            .filter(Boolean) as any[];
+                                        const isMust = boxKey === 'must';
+                                        const boxStyle: React.CSSProperties = {
+                                            minHeight: "44px",
+                                            padding: "6px",
+                                            borderRadius: "4px",
+                                            display: "flex",
+                                            flexWrap: "wrap",
+                                            gap: "4px",
+                                            alignContent: "flex-start",
+                                            position: "relative" as const,
+                                            overflow: "hidden",
+                                            border: isMust
+                                                ? "1px dashed rgba(0, 217, 255, 0.5)"
+                                                : "1px dashed rgba(255, 107, 107, 0.5)",
+                                            background: isMust
+                                                ? "rgba(0, 217, 255, 0.08)"
+                                                : "rgba(255, 107, 107, 0.08)",
+                                        };
+                                        return (
+                                            <div
+                                                key={boxKey}
+                                                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                                                onDrop={createDropHandler(boxKey)}
+                                                style={boxStyle}
+                                            >
+                                                <span style={{
+                                                    position: "absolute",
+                                                    left: "50%",
+                                                    top: "50%",
+                                                    transform: "translate(-50%, -50%)",
+                                                    fontSize: "15px",
+                                                    fontWeight: 600,
+                                                    opacity: 0.12,
+                                                    pointerEvents: "none",
+                                                    userSelect: "none",
+                                                    color: isMust ? "rgba(0, 217, 255, 1)" : "rgba(255, 107, 107, 1)",
+                                                }}>
+                                                    {isMust ? "MUST" : "NOT"}
+                                                </span>
+                                                {boxTracks.map((track) => renderTrackTag(
+                                                    track,
+                                                    false,
+                                                    (trackId) => {
+                                                        if (boxKey === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
+                                                        else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
+                                                    }
+                                                ))}
+                                            </div>
+                                        );
+                                    })}
                                     </div>
                                 </>
                             );
