@@ -45,6 +45,23 @@ interface ChromHMMBin {
 }
 
 // Color palette for different track regions
+const FUNCTIONAL_HIGHLIGHT_LINE_LENGTH = 10;
+const functionalHighlightSpikeGeometry = (() => {
+    const len = FUNCTIONAL_HIGHLIGHT_LINE_LENGTH;
+    const vertices = new Float32Array([
+        0, 0, 0, len, 0, 0,
+        0, 0, 0, -len, 0, 0,
+        0, 0, 0, 0, len, 0,
+        0, 0, 0, 0, -len, 0,
+        0, 0, 0, 0, 0, len,
+        0, 0, 0, 0, 0, -len,
+    ]);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+    geom.computeBoundingSphere();
+    return geom;
+})();
+
 const TRACK_COLORS = [
     "#ff6b6b", // Red
     "#4ecdc4", // Cyan
@@ -57,6 +74,64 @@ const TRACK_COLORS = [
     "#ff9f43", // Orange
     "#a29bfe", // Lavender
 ];
+
+// ----- MUST / NOT rule evaluation (raw track data) -----
+function clampTopPct(topPct: number, numBins: number): number {
+    const maxPct = 40.0;
+    let minPct = (8.0 / Math.max(numBins, 1)) * 100.0;
+    minPct = Math.max(5.0, Math.min(minPct, 20.0));
+    return Math.min(Math.max(topPct, minPct), maxPct);
+}
+
+function topPctThreshold(raw: number[], topPct: number): number {
+    const numBins = raw.length;
+    if (numBins === 0) return Infinity;
+    const arr = raw.map(v => Math.log2(v + 1));
+    const zeroFrac = raw.filter(v => v === 0).length / numBins;
+    let dist: number[];
+    if (zeroFrac > 0.5) {
+        dist = arr.filter((_, i) => raw[i] > 0);
+        if (dist.length === 0) return Infinity;
+    } else {
+        dist = arr;
+    }
+    dist.sort((a, b) => a - b);
+    const p = 100 - topPct;
+    const idx = (p / 100) * (dist.length - 1);
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    if (lo === hi) return dist[lo];
+    return dist[lo] + (idx - lo) * (dist[hi] - dist[lo]);
+}
+
+function highMaskForTrack(raw: number[], topPct: number): boolean[] {
+    const x = raw.map(v => Math.log2(v + 1));
+    const T = topPctThreshold(raw, topPct);
+    return x.map(v => v >= T);
+}
+
+interface RuleCond { track: string; top_pct: number }
+function evaluateRules(trackRaw: Record<string, number[]>, rules: { must: RuleCond[]; must_not: RuleCond[] }): boolean[] {
+    const anyTrack = Object.keys(trackRaw)[0];
+    if (!anyTrack) return [];
+    const numBins = trackRaw[anyTrack].length;
+    let finalMask = Array.from({ length: numBins }, () => true);
+    for (const cond of rules.must) {
+        const raw = trackRaw[cond.track];
+        if (!raw || raw.length !== numBins) continue;
+        const topPct = clampTopPct(cond.top_pct, numBins);
+        const hm = highMaskForTrack(raw, topPct);
+        finalMask = finalMask.map((v, i) => v && hm[i]);
+    }
+    for (const cond of rules.must_not) {
+        const raw = trackRaw[cond.track];
+        if (!raw || raw.length !== numBins) continue;
+        const topPct = clampTopPct(cond.top_pct, numBins);
+        const hm = highMaskForTrack(raw, topPct);
+        finalMask = finalMask.map((v, i) => v && !hm[i]);
+    }
+    return finalMask;
+}
 
 // Helper function to match beads to track data
 function matchBeadsToTracks(
@@ -517,6 +592,7 @@ function BeadSphere({
     isGeneHighlighted,
     isEnhancerHighlighted,
     isChromHMMHighlighted,
+    isFunctionalHighlighted,
     beadIndex,
     showAnalysisResult,
     beadEnrichmentData,
@@ -535,6 +611,7 @@ function BeadSphere({
     isGeneHighlighted: boolean;
     isEnhancerHighlighted: boolean;
     isChromHMMHighlighted: boolean;
+    isFunctionalHighlighted: boolean;
     beadIndex: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
@@ -598,6 +675,13 @@ function BeadSphere({
                     emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted || isHovered || isInHighlightedTAD ? 0.5 : 0.3}
                 />
             </mesh>
+
+            {/* Functional highlight: line segments extending outward from bead center */}
+            {isFunctionalHighlighted && (
+                <lineSegments geometry={functionalHighlightSpikeGeometry}>
+                    <lineBasicMaterial color="#00FF88" linewidth={2} />
+                </lineSegments>
+            )}
 
             {/* Add to Enhancer Popup */}
             {showAddEnhancerPopup && (
@@ -752,6 +836,7 @@ function BeadsDisplay({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
+    functionalBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -768,6 +853,7 @@ function BeadsDisplay({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
+    functionalBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -835,6 +921,7 @@ function BeadsDisplay({
                 // Render regular bead sphere for all other beads
                 const isHovered = hoveredBeadIndex === index;
                 const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
+                const isFunctionalHighlighted = functionalBeadIndices.includes(index);
                 return (
                     <BeadSphere
                         key={index}
@@ -844,6 +931,7 @@ function BeadsDisplay({
                         isGeneHighlighted={genePositions.includes(index)}
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
                         isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
+                        isFunctionalHighlighted={isFunctionalHighlighted}
                         beadIndex={index}
                         isHovered={isHovered}
                         isInHighlightedTAD={!!isInTAD}
@@ -955,6 +1043,7 @@ function ChromosomeScene({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
+    functionalBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -979,6 +1068,7 @@ function ChromosomeScene({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
+    functionalBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -1008,6 +1098,7 @@ function ChromosomeScene({
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
+                functionalBeadIndices={functionalBeadIndices}
                 showAnalysisResult={showAnalysisResult}
                 beadEnrichmentData={beadEnrichmentData}
                 isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -1485,7 +1576,9 @@ export default function ChromosomeViewer3D({
     const [boxTagPopoverOpenTrackId, setBoxTagPopoverOpenTrackId] = useState<string | null>(null);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
+    const [tracksRawDataState, setTracksRawDataState] = useState<Record<string, number[]>>({});
     const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
+    const [encodeTracksRawDataState, setEncodeTracksRawDataState] = useState<Record<string, number[]>>({});
     const [encodeTracksLoading, setEncodeTracksLoading] = useState<Set<string>>(new Set());
 
     // ChromHMM states
@@ -1557,6 +1650,8 @@ export default function ChromosomeViewer3D({
         setPendingEnhancerBeadIndex(null);
         // Clear encode track data when region changes (will be re-fetched)
         setEncodeTracksDataState({});
+        setEncodeTracksRawDataState({});
+        setTracksRawDataState({});
         // Also clear sample comparison data
         setSelectedSamplesData({});
         setShowSampleComparison(false);
@@ -1645,6 +1740,13 @@ export default function ChromosomeViewer3D({
 
                 setSampleDataState(sampleData);
                 setInitialTracksDataState(tracksData);
+                const rawTracks: Record<string, number[]> = {};
+                for (const trackName of trackNames) {
+                    if (tracksJson.tracks[trackName]?.raw) {
+                        rawTracks[trackName] = tracksJson.tracks[trackName].raw;
+                    }
+                }
+                setTracksRawDataState(rawTracks);
                 setError(null);
             } catch (err) {
                 setError(err instanceof Error ? err.message : "Failed to load data");
@@ -1679,6 +1781,33 @@ export default function ChromosomeViewer3D({
         };
         return matchBeadsToTracks(sampleDataState, mergedTracksResponse, allTrackNames);
     }, [sampleDataState, initialTracksDataState, encodeTracksDataState, allTrackNames]);
+
+    // MUST/NOT rule evaluation: functional bead indices (highlight满足所有条件的bead)
+    const functionalBeadIndices = useMemo(() => {
+        if (trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0) return [];
+        const trackRaw: Record<string, number[]> = { ...tracksRawDataState };
+        Object.assign(trackRaw, encodeTracksRawDataState);
+        for (const key of Object.keys(encodeTracksDataState)) {
+            if (!(key in trackRaw) && !normalize) {
+                trackRaw[key] = encodeTracksDataState[key].data;
+            }
+        }
+        const getDataKey = (track: { type: string; name?: string; id: string }) =>
+            track.type === 'initial' ? (track.name ?? track.id) : track.id;
+        const must: RuleCond[] = trackIdsInMustBox.map(id => {
+            const track = addedTracks.find(t => t.id === id);
+            if (!track || !trackRaw[getDataKey(track)]) return null;
+            return { track: getDataKey(track), top_pct: trackRangeInBox[id] ?? 20 };
+        }).filter((c): c is RuleCond => c != null);
+        const must_not: RuleCond[] = trackIdsInNotBox.map(id => {
+            const track = addedTracks.find(t => t.id === id);
+            if (!track || !trackRaw[getDataKey(track)]) return null;
+            return { track: getDataKey(track), top_pct: trackRangeInBox[id] ?? 20 };
+        }).filter((c): c is RuleCond => c != null);
+        if (must.length === 0 && must_not.length === 0) return [];
+        const mask = evaluateRules(trackRaw, { must, must_not });
+        return mask.map((v, i) => v ? i : -1).filter(i => i >= 0);
+    }, [trackIdsInMustBox, trackIdsInNotBox, trackRangeInBox, addedTracks, tracksRawDataState, encodeTracksRawDataState, encodeTracksDataState, normalize]);
 
     // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
     useEffect(() => {
@@ -1729,6 +1858,44 @@ export default function ChromosomeViewer3D({
 
         encodeTracks.forEach(t => processTrack(t));
     }, [addedTracks, chrId, startValue, endValue, normalize, initialTracksDataState]);
+
+    // Fetch raw data for ENCODE tracks in MUST/NOT boxes (needed for rule evaluation)
+    useEffect(() => {
+        const boxTrackIds = new Set([...trackIdsInMustBox, ...trackIdsInNotBox]);
+        const encodeInBox = addedTracks.filter(t => t.type === 'encode' && boxTrackIds.has(t.id));
+        if (encodeInBox.length === 0) return;
+        const processRaw = async (track: { id: string; Accession: string; Target?: string; trackUrl?: string; HREF?: string; url?: string }) => {
+            const key = track.Accession || track.id;
+            const url = buildEncodeTrackUrl(track);
+            if (!url) return;
+            try {
+                let blob: Blob | null = await getTrackFromIndexedDB(key);
+                if (!blob) {
+                    const resp = await fetch(url);
+                    if (!resp.ok) return;
+                    blob = await resp.blob();
+                    await storeTrackInIndexedDB(key, blob, url, track.Accession);
+                }
+                const result = await apiClient.processTrackFile({
+                    chrId,
+                    start_value: startValue,
+                    end_value: endValue,
+                    track_name: key,
+                    normalize: false,
+                    file: blob,
+                });
+                if (result.tracks && result.tracks[key]) {
+                    setEncodeTracksRawDataState(prev => ({
+                        ...prev,
+                        [key]: result.tracks[key].data,
+                    }));
+                }
+            } catch (err) {
+                console.error('Failed to load raw for rule eval:', err);
+            }
+        };
+        encodeInBox.forEach(t => processRaw(t));
+    }, [addedTracks, trackIdsInMustBox, trackIdsInNotBox, chrId, startValue, endValue]);
 
     // Finish global loading after 3D rendering is complete
     useEffect(() => {
@@ -2703,6 +2870,7 @@ export default function ChromosomeViewer3D({
                         genePositions={genePositions}
                         enhancerBeadIndices={enhancerBeadIndices}
                         chromHMMBeadIndices={chromHMMBeadIndices}
+                        functionalBeadIndices={functionalBeadIndices}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -2854,6 +3022,7 @@ export default function ChromosomeViewer3D({
                                             genePositions={genePositions}
                                             enhancerBeadIndices={enhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
+                                            functionalBeadIndices={functionalBeadIndices}
                                             showAnalysisResult={false}
                                             beadEnrichmentData={beadEnrichmentData}
                                             isPromoterAnalysisActive={false}
@@ -3035,6 +3204,7 @@ export default function ChromosomeViewer3D({
                                 if (!trackId) return;
                                 if (trackIdsInMustBox.includes(trackId) || trackIdsInNotBox.includes(trackId)) return;
                                 if (disabledTrackIds.has(trackId)) return;
+                                setTrackRangeInBox(prev => ({ ...prev, [trackId]: prev[trackId] ?? 20 }));
                                 if (boxKey === 'must') setTrackIdsInMustBox(prev => [...prev, trackId]);
                                 else setTrackIdsInNotBox(prev => [...prev, trackId]);
                             };
@@ -3076,7 +3246,6 @@ export default function ChromosomeViewer3D({
                                             borderRadius: "4px",
                                             display: "flex",
                                             flexWrap: "wrap",
-                                            gap: "4px",
                                             alignContent: "flex-start",
                                             position: "relative" as const,
                                             overflow: "hidden",
