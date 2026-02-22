@@ -31,7 +31,7 @@ function ViewerPage() {
         startValue={startValue}
         endValue={endValue}
         sampleId={sampleId}
-        trackNames={['DNase', 'H3K4me1', 'H3K4me3', 'H3K27ac', 'H3K27me3']}
+        trackNames={['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3']}
         normalize={true}
       />
     </div>

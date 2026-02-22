@@ -1501,13 +1501,24 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
                     );
                 })}
 
-                {/* Signal polygon from origin with gradient fill */}
-                <polygon
-                    points={actualPoints.join(' ')}
-                    fill="rgba(100, 150, 255, 0.3)"
-                    stroke="#64a6ff"
-                    strokeWidth="1.5"
-                />
+                {/* Signal polygon from origin with gradient fill - for single track, draw line only */}
+                {numTracks === 1 ? (
+                    <line
+                        x1={centerX}
+                        y1={centerY}
+                        x2={parseFloat(actualPoints[0].split(',')[0])}
+                        y2={parseFloat(actualPoints[0].split(',')[1])}
+                        stroke="#64a6ff"
+                        strokeWidth="3"
+                    />
+                ) : (
+                    <polygon
+                        points={actualPoints.join(' ')}
+                        fill="rgba(100, 150, 255, 0.3)"
+                        stroke="#64a6ff"
+                        strokeWidth="1.5"
+                    />
+                )}
 
                 {/* Track labels - use original indices for colors */}
                 {activeIndices.map((originalIdx, i) => {
