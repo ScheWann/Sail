@@ -1481,6 +1481,8 @@ export default function ChromosomeViewer3D({
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
     const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
     const [trackIdsInNotBox, setTrackIdsInNotBox] = useState<string[]>([]);
+    const [trackRangeInBox, setTrackRangeInBox] = useState<Record<string, number>>({});
+    const [boxTagPopoverOpenTrackId, setBoxTagPopoverOpenTrackId] = useState<string | null>(null);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
     const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
@@ -2653,6 +2655,7 @@ export default function ChromosomeViewer3D({
                 newSet.add(trackId);
                 setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
                 setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
+                setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
             }
             return newSet;
         });
@@ -3105,14 +3108,66 @@ export default function ChromosomeViewer3D({
                                                 }}>
                                                     {isMust ? "MUST" : "NOT"}
                                                 </span>
-                                                {boxTracks.map((track) => renderTrackTag(
-                                                    track,
-                                                    false,
-                                                    (trackId) => {
+                                                {boxTracks.map((track) => {
+                                                    const removeFromBox = (trackId: string) => {
                                                         if (boxKey === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
                                                         else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
-                                                    }
-                                                ))}
+                                                        setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
+                                                        if (boxTagPopoverOpenTrackId === trackId) setBoxTagPopoverOpenTrackId(null);
+                                                    };
+                                                    const range = trackRangeInBox[track.id] ?? 20;
+                                                    return (
+                                                        <Popover
+                                                            key={track.id}
+                                                            open={boxTagPopoverOpenTrackId === track.id}
+                                                            onOpenChange={(open) => { if (!open) setBoxTagPopoverOpenTrackId(null); }}
+                                                            content={
+                                                                <div style={{ padding: "8px", width: 180, background: "rgba(30, 41, 59, 0.98)", borderRadius: 6, border: "1px solid rgba(100, 116, 139, 0.5)" }}>
+                                                                    <div style={{ marginBottom: 8, fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                                                                        Top: {range}%
+                                                                    </div>
+                                                                    <ConfigProvider
+                                                                        theme={{
+                                                                            components: {
+                                                                                Slider: {
+                                                                                    trackBg: "rgba(96, 165, 180, 0.6)",
+                                                                                    trackHoverBg: "rgba(96, 165, 180, 0.8)",
+                                                                                    railBg: "rgba(100, 116, 139, 0.4)",
+                                                                                    railHoverBg: "rgba(100, 116, 139, 0.6)",
+                                                                                    handleColor: "rgba(96, 165, 180, 0.9)",
+                                                                                    handleActiveColor: "rgba(96, 165, 180, 1)",
+                                                                                    dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
+                                                                                }
+                                                                            }
+                                                                        }}
+                                                                    >
+                                                                        <Slider
+                                                                            min={5}
+                                                                            max={40}
+                                                                            value={range}
+                                                                            onChange={(v) => setTrackRangeInBox(prev => ({ ...prev, [track.id]: v }))}
+                                                                            style={{ margin: 0 }}
+                                                                        />
+                                                                    </ConfigProvider>
+                                                                </div>
+                                                            }
+                                                            trigger="click"
+                                                            placement="bottom"
+                                                            overlayInnerStyle={{ padding: 0 }}
+                                                            overlayStyle={{ background: "transparent" }}
+                                                        >
+                                                            <span
+                                                                style={{ display: "inline-block", cursor: "pointer" }}
+                                                                onClick={(e) => {
+                                                                    if ((e.target as HTMLElement).closest?.(".ant-tag-close-icon")) return;
+                                                                    setBoxTagPopoverOpenTrackId(prev => prev === track.id ? null : track.id);
+                                                                }}
+                                                            >
+                                                                {renderTrackTag(track, false, removeFromBox)}
+                                                            </span>
+                                                        </Popover>
+                                                    );
+                                                })}
                                             </div>
                                         );
                                     })}
@@ -3240,7 +3295,7 @@ export default function ChromosomeViewer3D({
                             <Popover
                                 title={<span style={{ color: "#fff" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
                                 content={
-                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", margin: "-12px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", padding: "12px 16px" }}>
                                         <div style={{
                                             maxHeight: "300px",
                                             overflowY: "auto",
@@ -3311,8 +3366,8 @@ export default function ChromosomeViewer3D({
                                 onOpenChange={setEnhancerBinsPopoverOpen}
                                 placement="left"
                                 align={{ offset: [-18, 0] }}
-                                overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
-                                overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                                overlayStyle={{ background: "transparent" }}
+                                overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
                             >
                                 <Button
                                     size="small"
@@ -3375,7 +3430,7 @@ export default function ChromosomeViewer3D({
                             <div style={{ marginTop: "8px" }}>
                                 <Popover
                                     content={
-                                        <div style={{ width: "320px", background: "rgba(30, 41, 59, 0.98)", margin: "-10px -10px", padding: "12px 16px", boxSizing: "content-box" }}>
+                                        <div style={{ width: "320px", background: "rgba(30, 41, 59, 0.98)", padding: "12px 16px" }}>
                                             {/* Show Analysis Results Switch */}
                                             <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid rgba(100, 116, 139, 0.5)" }}>
                                                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -3641,8 +3696,8 @@ export default function ChromosomeViewer3D({
                                     onOpenChange={setKValuesPopoverOpen}
                                     placement="left"
                                     align={{ offset: [-18, 0] }}
-                                    overlayStyle={{ background: "rgba(30, 41, 59, 0.98)" }}
-                                    overlayInnerStyle={{ background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                                    overlayStyle={{ background: "transparent" }}
+                                    overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
                                 >
                                     <Button
                                         size="small"
