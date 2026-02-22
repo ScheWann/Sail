@@ -45,13 +45,15 @@ interface ChromHMMBin {
 }
 
 // Color palette for different track regions
-const FUNCTIONAL_HIGHLIGHT_LINE_LENGTH = 18;
-const FUNCTIONAL_HIGHLIGHT_LINE_RADIUS = 1;
-const functionalHighlightCylinderGeometry = new THREE.CylinderGeometry(
-    FUNCTIONAL_HIGHLIGHT_LINE_RADIUS,
-    FUNCTIONAL_HIGHLIGHT_LINE_RADIUS,
-    FUNCTIONAL_HIGHLIGHT_LINE_LENGTH,
-    8
+const FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH = 5.5;
+const FUNCTIONAL_HIGHLIGHT_SPIKE_BASE = 5;
+const functionalHighlightStarDirections: [number, number, number][] = [
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+];
+const functionalHighlightConeGeometry = new THREE.ConeGeometry(
+    FUNCTIONAL_HIGHLIGHT_SPIKE_BASE,
+    FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH,
+    4
 );
 
 const TRACK_COLORS = [
@@ -668,17 +670,19 @@ function BeadSphere({
                 />
             </mesh>
 
-            {/* Functional highlight: 6 thick cylinders extending from bead center */}
+            {/* Functional highlight: manga-style star burst (尖角星星) */}
             {isFunctionalHighlighted && (
                 <group>
-                    {[[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((dir, i) => {
+                    {functionalHighlightStarDirections.map((dir, i) => {
                         const q = new THREE.Quaternion().setFromUnitVectors(
                             new THREE.Vector3(0, 1, 0),
                             new THREE.Vector3(dir[0], dir[1], dir[2])
                         );
+                        const halfLen = FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH / 2;
+                        const baseFromSurface = beadRadius + halfLen * 1.5;
                         return (
-                            <mesh key={i} position={[dir[0] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2, dir[1] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2, dir[2] * FUNCTIONAL_HIGHLIGHT_LINE_LENGTH / 2]} quaternion={q} geometry={functionalHighlightCylinderGeometry}>
-                                <meshBasicMaterial color="#ff7f00" />
+                            <mesh key={i} position={[dir[0] * baseFromSurface, dir[1] * baseFromSurface, dir[2] * baseFromSurface]} quaternion={q} geometry={functionalHighlightConeGeometry}>
+                                <meshBasicMaterial color="#e31a1c" />
                             </mesh>
                         );
                     })}
