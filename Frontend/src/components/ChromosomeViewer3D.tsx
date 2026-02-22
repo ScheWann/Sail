@@ -1479,6 +1479,8 @@ export default function ChromosomeViewer3D({
     const searchInput = useRef<any>(null);
     const [addedTracks, setAddedTracks] = useState<any[]>([]);
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
+    const [trackIdsInBox1, setTrackIdsInBox1] = useState<string[]>([]);
+    const [trackIdsInBox2, setTrackIdsInBox2] = useState<string[]>([]);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
     const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
@@ -1526,6 +1528,13 @@ export default function ChromosomeViewer3D({
             return [...initialTracks, ...encodeTracks];
         });
     }, [trackNames, cellLine]);
+
+    // Clean up box assignments when tracks are removed from addedTracks
+    useEffect(() => {
+        const validIds = new Set(addedTracks.map(t => t.id));
+        setTrackIdsInBox1(prev => prev.filter(id => validIds.has(id)));
+        setTrackIdsInBox2(prev => prev.filter(id => validIds.has(id)));
+    }, [addedTracks]);
 
     // Reset analysis results when key parameters change
     useEffect(() => {
@@ -2630,6 +2639,8 @@ export default function ChromosomeViewer3D({
             return;
         }
         setAddedTracks(addedTracks.filter(t => t.id !== trackId));
+        setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
+        setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
         message.info('Track removed');
     };
 
@@ -2640,6 +2651,8 @@ export default function ChromosomeViewer3D({
                 newSet.delete(trackId);
             } else {
                 newSet.add(trackId);
+                setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
+                setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
             }
             return newSet;
         });
@@ -2938,79 +2951,154 @@ export default function ChromosomeViewer3D({
                             </Dropdown>
                         </ConfigProvider>
 
-                        {/* Display all tracks (initial + added) as tags */}
-                        {addedTracks.length > 0 && (
-                            <div style={{
-                                marginTop: "8px",
-                                maxHeight: "200px",
-                                overflowY: "auto",
-                                display: "flex",
-                                flexWrap: "wrap",
-                                gap: "6px",
-                                width: "100%"
-                            }}>
-                                {addedTracks.map((track) => {
-                                    // Helper function to convert hex to rgba
-                                    const hexToRgba = (hex: string, alpha: number) => {
-                                        const r = parseInt(hex.slice(1, 3), 16);
-                                        const g = parseInt(hex.slice(3, 5), 16);
-                                        const b = parseInt(hex.slice(5, 7), 16);
-                                        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-                                    };
-
-                                    const isDisabled = disabledTrackIds.has(track.id);
-                                    const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
-                                    const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
-                                    const bgColor = isDisabled
-                                        ? 'rgba(100, 100, 100, 0.3)'
-                                        : hexToRgba(baseColor, 0.7);
-                                    const borderColor = isDisabled ? '#666' : baseColor;
-                                    const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
-
-                                    return (
-                                        <Tag
-                                            key={track.id}
-                                            closable={track.type !== 'initial'}
-                                            onClose={() => removeTrack(track.id)}
-                                            onClick={() => toggleTrackVisibility(track.id)}
-                                            style={{
-                                                fontSize: "10px",
-                                                margin: 0,
-                                                padding: "0 4px",
-                                                lineHeight: "20px",
-                                                backgroundColor: bgColor,
-                                                color: textColor,
-                                                borderColor: borderColor,
-                                                borderWidth: '1px',
-                                                borderStyle: isDisabled ? 'dashed' : 'solid',
-                                                maxWidth: "100%",
-                                                overflow: "hidden",
-                                                textOverflow: "ellipsis",
-                                                whiteSpace: "nowrap",
-                                                flex: "0 1 auto",
-                                                cursor: "pointer",
-                                                opacity: isDisabled ? 0.6 : 1,
-                                                transition: "all 0.2s ease"
-                                            }}
-                                            title={`${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial'
-                                                ? `Initial: ${track.name}`
-                                                : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`
-                                                } (Click to ${isDisabled ? 'show' : 'hide'})`}
-                                        >
-                                            {isEncodeLoading ? (
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '20px' }}>
-                                                    <LoadingOutlined style={{ fontSize: 10, color: '#00d9ff', flexShrink: 0 }} spin />
-                                                    <span style={{ lineHeight: '20px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.Target || track.Accession}</span>
-                                                </span>
-                                            ) : track.type === 'initial'
-                                                ? track.name
-                                                : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
-                                            }
-                                        </Tag>
-                                    );
-                                })}
-                            </div>
-                        )}
+                        {/* Display track tags: unplaced (draggable) + two drop boxes below */}
+                        {addedTracks.length > 0 && (() => {
+                            const hexToRgba = (hex: string, alpha: number) => {
+                                const r = parseInt(hex.slice(1, 3), 16);
+                                const g = parseInt(hex.slice(3, 5), 16);
+                                const b = parseInt(hex.slice(5, 7), 16);
+                                return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+                            };
+                            const renderTrackTag = (track: any, draggable: boolean, removeFromBox?: (trackId: string) => void) => {
+                                const isDisabled = disabledTrackIds.has(track.id);
+                                const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
+                                const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
+                                const bgColor = isDisabled
+                                    ? 'rgba(100, 100, 100, 0.3)'
+                                    : hexToRgba(baseColor, 0.7);
+                                const borderColor = isDisabled ? '#666' : baseColor;
+                                const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
+                                const closable = removeFromBox ? true : (track.type !== 'initial');
+                                const onClose = removeFromBox ? () => removeFromBox(track.id) : () => removeTrack(track.id);
+                                const smallCloseIcon = removeFromBox ? (
+                                    <CloseOutlined style={{ fontSize: 8 }} />
+                                ) : undefined;
+                                const tagStyles = removeFromBox
+                                    ? { icon: { fontSize: 8, lineHeight: '20px', display: 'inline-flex', alignItems: 'center' } as React.CSSProperties }
+                                    : undefined;
+                                return (
+                                    <Tag
+                                        key={track.id}
+                                        closable={closable}
+                                        closeIcon={smallCloseIcon}
+                                        styles={tagStyles}
+                                        onClose={onClose}
+                                        onClick={removeFromBox ? undefined : () => toggleTrackVisibility(track.id)}
+                                        draggable={draggable}
+                                        onDragStart={draggable ? (e) => {
+                                            e.dataTransfer.setData('trackId', track.id);
+                                            e.dataTransfer.effectAllowed = 'move';
+                                        } : undefined}
+                                        style={{
+                                            fontSize: "10px",
+                                            margin: 0,
+                                            padding: "0 4px",
+                                            lineHeight: "20px",
+                                            backgroundColor: bgColor,
+                                            color: textColor,
+                                            borderColor: borderColor,
+                                            borderWidth: '1px',
+                                            borderStyle: isDisabled ? 'dashed' : 'solid',
+                                            maxWidth: "100%",
+                                            overflow: "hidden",
+                                            textOverflow: "ellipsis",
+                                            whiteSpace: "nowrap",
+                                            flex: "0 1 auto",
+                                            cursor: removeFromBox ? "default" : (draggable ? "grab" : "pointer"),
+                                            opacity: isDisabled ? 0.6 : 1,
+                                            transition: "all 0.2s ease"
+                                        }}
+                                        title={removeFromBox
+                                            ? `${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`}`
+                                            : (draggable
+                                                ? `Drag to box below (${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`})`
+                                                : `${isDisabled ? '[Hidden] ' : ''}${isEncodeLoading ? '[Loading...] ' : ''}${track.type === 'initial' ? `Initial: ${track.name}` : `${track.Biosample} - ${track.Target || track.AssayType} (${track.Accession})`} (Click to ${isDisabled ? 'show' : 'hide'})`)}
+                                    >
+                                        {isEncodeLoading ? (
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '20px' }}>
+                                                <LoadingOutlined style={{ fontSize: 10, color: '#00d9ff', flexShrink: 0 }} spin />
+                                                <span style={{ lineHeight: '20px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.Target || track.Accession}</span>
+                                            </span>
+                                        ) : track.type === 'initial'
+                                            ? track.name
+                                            : `${track.Biosample?.substring(0, 6)}...-${(track.Target || track.AssayType)?.substring(0, 6)}`
+                                        }
+                                    </Tag>
+                                );
+                            };
+                            const createDropHandler = (boxNum: 1 | 2) => (e: React.DragEvent) => {
+                                e.preventDefault();
+                                const trackId = e.dataTransfer.getData('trackId');
+                                if (!trackId) return;
+                                if (trackIdsInBox1.includes(trackId) || trackIdsInBox2.includes(trackId)) return;
+                                if (disabledTrackIds.has(trackId)) return;
+                                if (boxNum === 1) setTrackIdsInBox1(prev => [...prev, trackId]);
+                                else setTrackIdsInBox2(prev => [...prev, trackId]);
+                            };
+                            return (
+                                <>
+                                    <div style={{
+                                        marginTop: "8px",
+                                        maxHeight: "200px",
+                                        overflowY: "auto",
+                                        display: "flex",
+                                        flexWrap: "wrap",
+                                        gap: "6px",
+                                        width: "100%"
+                                    }}>
+                                        {addedTracks.map((track) => {
+                                            const inBox = trackIdsInBox1.includes(track.id) || trackIdsInBox2.includes(track.id);
+                                            const isDisabled = disabledTrackIds.has(track.id);
+                                            const draggable = !inBox && !isDisabled;
+                                            return renderTrackTag(track, draggable);
+                                        })}
+                                    </div>
+                                    {/* Two-column drop boxes below tags */}
+                                    <div style={{
+                                        marginTop: "8px",
+                                        display: "grid",
+                                        gridTemplateColumns: "1fr 1fr",
+                                        gap: "8px",
+                                        width: "100%"
+                                    }}>
+                                        {([1, 2] as const).map((boxNum) => {
+                                            const ids = boxNum === 1 ? trackIdsInBox1 : trackIdsInBox2;
+                                            const boxTracks = ids
+                                                .map(id => addedTracks.find(t => t.id === id))
+                                                .filter(Boolean) as any[];
+                                            return (
+                                                <div
+                                                    key={boxNum}
+                                                    onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                                                    onDrop={createDropHandler(boxNum)}
+                                                    style={{
+                                                        minHeight: "44px",
+                                                        padding: "6px",
+                                                        border: "1px dashed rgba(100, 116, 139, 0.6)",
+                                                        borderRadius: "4px",
+                                                        background: "rgba(30, 41, 59, 0.5)",
+                                                        display: "flex",
+                                                        flexWrap: "wrap",
+                                                        gap: "4px",
+                                                        alignContent: "flex-start"
+                                                    }}
+                                                    title="拖拽 tag 到此框"
+                                                >
+                                                    {boxTracks.map((track) => renderTrackTag(
+                                                        track,
+                                                        false,
+                                                        (trackId) => {
+                                                            if (boxNum === 1) setTrackIdsInBox1(prev => prev.filter(id => id !== trackId));
+                                                            else setTrackIdsInBox2(prev => prev.filter(id => id !== trackId));
+                                                        }
+                                                    ))}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </>
+                            );
+                        })()}
                     </div>
 
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
