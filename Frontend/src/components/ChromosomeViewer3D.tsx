@@ -3364,6 +3364,7 @@ export default function ChromosomeViewer3D({
                                         const boxStyle: React.CSSProperties = {
                                             minHeight: "44px",
                                             padding: "6px",
+                                            gap: "3px",
                                             borderRadius: "4px",
                                             display: "flex",
                                             flexWrap: "wrap",
@@ -3447,7 +3448,7 @@ export default function ChromosomeViewer3D({
                                                             overlayStyle={{ background: "transparent" }}
                                                         >
                                                             <span
-                                                                style={{ display: "inline-block", cursor: "pointer" }}
+                                                                style={{ display: "inline-block", cursor: "pointer", lineHeight: 0, verticalAlign: "top" }}
                                                                 onClick={(e) => {
                                                                     if ((e.target as HTMLElement).closest?.(".ant-tag-close-icon")) return;
                                                                     setBoxTagPopoverOpenTrackId(prev => prev === track.id ? null : track.id);
