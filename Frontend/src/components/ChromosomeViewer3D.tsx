@@ -45,7 +45,7 @@ interface ChromHMMBin {
 }
 
 // Color palette for different track regions
-const FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH = 5.5;
+const FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH = 5;
 const FUNCTIONAL_HIGHLIGHT_SPIKE_BASE = 5;
 const functionalHighlightStarDirections: [number, number, number][] = [
     [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
@@ -522,7 +522,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
                 onPointerOver={() => onHover(beadIndex)}
                 onPointerOut={() => onHover(null)}
             >
-                <coneGeometry args={[markerSize * 0.8, markerSize * 1.5, 6]} />
+                <coneGeometry args={[markerSize * 0.5, markerSize * 1.2, 6]} />
                 <meshStandardMaterial
                     color={markerColor}
                     transparent={false}
@@ -670,7 +670,7 @@ function BeadSphere({
                 />
             </mesh>
 
-            {/* Functional highlight: manga-style star burst (尖角星星) */}
+            {/* Functional highlight: manga-style star burst */}
             {isFunctionalHighlighted && (
                 <group>
                     {functionalHighlightStarDirections.map((dir, i) => {
@@ -682,7 +682,7 @@ function BeadSphere({
                         const baseFromSurface = beadRadius + halfLen * 1.5;
                         return (
                             <mesh key={i} position={[dir[0] * baseFromSurface, dir[1] * baseFromSurface, dir[2] * baseFromSurface]} quaternion={q} geometry={functionalHighlightConeGeometry}>
-                                <meshBasicMaterial color="#e31a1c" />
+                                <meshBasicMaterial color="#f7f7f7" />
                             </mesh>
                         );
                     })}
