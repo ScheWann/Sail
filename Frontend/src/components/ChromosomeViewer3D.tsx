@@ -1235,13 +1235,13 @@ const detectTADs = (distMatrix: number[][], windowSize = 5): Array<{ start: numb
     return tadIntervals;
 };
 
-// Hi-C color scale: red gradient [0, 0.3] like hicHeatmap (fq mode, approximates d3.interpolateReds)
-function hicColorScale(fq: number): string {
-    const t = Math.min(1, Math.max(0, fq / 0.3));
-    const r = Math.round(255 - t * 60);
-    const g = Math.round(245 - t * 185);
-    const b = Math.round(240 - t * 200);
-    return `rgb(${r},${Math.max(0, g)},${Math.max(0, b)})`;
+// Unified single-hue color scale: dark teal -> bright white-blue (high contrast)
+function heatmapColorScale(t: number): string {
+    const s = Math.min(1, Math.max(0, t));
+    const r = Math.round(6 + (224 - 6) * s);
+    const g = Math.round(78 + (242 - 78) * s);
+    const b = Math.round(101 + (255 - 101) * s);
+    return `rgb(${r},${g},${b})`;
 }
 
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
@@ -1342,41 +1342,25 @@ function BeadDistanceHeatmap({
         const colorMax = maxVal * 0.4;
         const range = colorMax - minVal || 1;
 
-        const interpolateColor = (t: number) => {
-            if (t <= 0) return "#0d1b2a";
-            if (t >= 1) return "#42a5f5";
-            const r = Math.round(13 + (66 - 13) * t);
-            const g = Math.round(27 + (165 - 27) * t);
-            const b = Math.round(42 + (245 - 42) * t);
-            return `rgb(${r},${g},${b})`;
-        };
-
         const hasHic = hicMap.size > 0;
 
         for (let i = 0; i < n; i++) {
             for (let j = 0; j < n; j++) {
                 let fillColor: string;
                 if (i < j) {
-                    // Upper triangle: Hi-C data (like hicHeatmap - upper triangle shows fq/rawc without fdr filter)
+                    // Upper triangle: Hi-C data, normalize fq to [0,1] (fq typically 0–0.3)
                     if (hasHic) {
                         const key = `${i},${j}`;
                         const hic = hicMap.get(key);
-                        if (hic) {
-                            fillColor = hicColorScale(hic.fq);
-                        } else {
-                            fillColor = "#ffffff";
-                        }
+                        const t = hic ? Math.min(1, hic.fq / 0.3) : 0;
+                        fillColor = heatmapColorScale(t);
                     } else {
-                        fillColor = "#ffffff";
+                        fillColor = heatmapColorScale(0);
                     }
-                } else if (i > j) {
-                    // Lower triangle: distance matrix
-                    const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                    fillColor = interpolateColor(t);
                 } else {
-                    // Diagonal: use distance color
+                    // Lower triangle + diagonal: distance matrix
                     const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                    fillColor = interpolateColor(t);
+                    fillColor = heatmapColorScale(t);
                 }
                 ctx.fillStyle = fillColor;
                 // Flip y so diagonal runs from bottom-left to top-right
