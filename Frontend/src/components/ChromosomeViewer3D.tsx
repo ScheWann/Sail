@@ -1,10 +1,12 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
+import type { MenuProps } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -17,6 +19,7 @@ import apiClient, {
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
+import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption, buildDataPaths } from "../utils/exampleData";
 
 interface ChromosomeViewerProps {
     cellLine?: string;
@@ -1577,7 +1580,8 @@ export default function ChromosomeViewer3D({
     trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3"],
     normalize = true,
 }: ChromosomeViewerProps) {
-    const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
+    const navigate = useNavigate();
+    const { isLoading: globalLoading, startLoading, updateProgress, finishLoading } = useLoading();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [selectedBeadIndex, setSelectedBeadIndex] = useState<number | null>(null);
@@ -2958,6 +2962,51 @@ export default function ChromosomeViewer3D({
     const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
     const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
 
+    const handleExampleDataClick = useCallback(async (option: string) => {
+        const params = parseExampleDataOption(option);
+        if (!params) return;
+        startLoading();
+        try {
+            const paths = buildDataPaths(params);
+            updateProgress(0, "Loading 3D structure data...");
+            const positionResponse = await fetch(paths.positionPath);
+            if (!positionResponse.ok) throw new Error("Failed to load 3D structure data");
+            updateProgress(17, "Loading tracks data...");
+            const tracksResponse = await fetch(paths.tracksPath);
+            if (!tracksResponse.ok) throw new Error("Failed to load tracks data");
+            updateProgress(34, "Loading ChromHMM data...");
+            const chromHMMResponse = await fetch(paths.chromHMMPath);
+            if (!chromHMMResponse.ok) throw new Error("Failed to load ChromHMM data");
+            updateProgress(51, "Loading gene annotations...");
+            const genesResponse = await fetch(paths.genesPath);
+            if (!genesResponse.ok) throw new Error("Failed to load gene annotations");
+            updateProgress(68, "Initializing 3D viewer...");
+            const searchParams = new URLSearchParams({
+                cellLine: params.cellLine,
+                chrId: params.chrId,
+                startValue: params.startValue.toString(),
+                endValue: params.endValue.toString(),
+                sampleId: params.sampleId.toString(),
+            });
+            navigate(`/viewer?${searchParams.toString()}`);
+        } catch (err) {
+            console.error("Error loading data:", err);
+            message.error(`Failed to load data: ${err instanceof Error ? err.message : "Unknown error"}`);
+            finishLoading();
+        }
+    }, [navigate, startLoading, updateProgress, finishLoading]);
+
+    const exampleDropdownItems: MenuProps["items"] = useMemo(() =>
+        Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => ({
+            key: `example-${index}`,
+            label: (
+                <span style={{ padding: "4px 8px", display: "block", color: "rgba(255, 255, 255, 0.85)" }}>
+                    {option}
+                </span>
+            ),
+            onClick: () => handleExampleDataClick(option),
+        })), [handleExampleDataClick]);
+
     if (error) {
         return (
             <div
@@ -2976,9 +3025,68 @@ export default function ChromosomeViewer3D({
     }
 
     return (
-        <div style={{ width: "100%", height: "100vh", position: "relative" }}>
-            {/* Main View - full size always, Canvas never resizes so 3D structure stays stable */}
-            <div style={{ position: "absolute", inset: 0 }}>
+        <div style={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            {/* Header: ChromVIS title + Example Data dropdown */}
+            <header
+                style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "12px 10px 12px 15px",
+                    borderBottom: "1px solid rgba(100, 116, 139, 0.3)",
+                    background: "rgba(15, 23, 42, 0.95)",
+                    flexShrink: 0,
+                }}
+            >
+                <span
+                    style={{
+                        fontSize: "20px",
+                        fontWeight: 600,
+                        color: "#fff",
+                        letterSpacing: "-0.5px",
+                    }}
+                >
+                    ChromVIS
+                </span>
+                <Dropdown
+                    menu={{
+                        items: exampleDropdownItems,
+                        style: {
+                            width: "360px",
+                            minWidth: "360px",
+                            maxWidth: "360px",
+                            padding: 0,
+                            background: "rgba(30, 41, 59, 0.98)",
+                            border: "1px solid rgba(100, 116, 139, 0.5)",
+                            borderRadius: "8px",
+                        },
+                    }}
+                    trigger={["hover"]}
+                    placement="bottomRight"
+                    overlayStyle={{ width: "360px", padding: 0 }}
+                >
+                    <Button
+                        size="middle"
+                        icon={<DatabaseOutlined />}
+                        style={{
+                            fontSize: "13px",
+                            fontWeight: 500,
+                            background: "rgba(0, 217, 255, 0.15)",
+                            color: "#00d9ff",
+                            border: "1px solid rgba(0, 217, 255, 0.4)",
+                            borderRadius: "6px",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "6px",
+                        }}
+                    >
+                        Example Data
+                    </Button>
+                </Dropdown>
+            </header>
+
+            {/* Main View - full size, Canvas never resizes so 3D structure stays stable */}
+            <div style={{ flex: 1, position: "relative", minHeight: 0 }}>
                 <Canvas
                     camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                     style={{ background: "#0a1929", width: "100%", height: "100%" }}

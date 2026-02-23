@@ -3,42 +3,9 @@ import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { DatabaseOutlined, UploadOutlined } from '@ant-design/icons';
 import { useLoading } from '../contexts/LoadingContext';
+import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption, buildDataPaths } from '../utils/exampleData';
 
 const { Title, Text } = Typography;
-
-// Example data definitions - key is display name, value is sampleId
-const EXAMPLE_DATA_OPTIONS: Record<string, number> = {
-  'Calu3-Chr8-127200000-127750000': 1422,
-  'GM12878-Chr8-127200000-127750000': 4193,
-  'monocytes-Chr8-127200000-127750000': 2805,
-};
-
-// Parse example data option string to extract parameters
-const parseExampleDataOption = (option: string) => {
-  const parts = option.split('-');
-  if (parts.length !== 4) {
-    console.error('Invalid example data format:', option);
-    return null;
-  }
-  return {
-    cellLine: parts[0],
-    chrId: parts[1].toLowerCase(), // Convert Chr8 to chr8
-    startValue: parseInt(parts[2], 10),
-    endValue: parseInt(parts[3], 10),
-    sampleId: EXAMPLE_DATA_OPTIONS[option],
-  };
-};
-
-// Build file paths from parsed parameters
-const buildDataPaths = (params: { cellLine: string; chrId: string; startValue: number; endValue: number }) => {
-  const { cellLine, chrId, startValue, endValue } = params;
-  return {
-    tracksPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`,
-    chromHMMPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`,
-    positionPath: `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`,
-    genesPath: '/Data/gene_list.csv',
-  };
-};
 
 const HomePage = () => {
   const navigate = useNavigate();
