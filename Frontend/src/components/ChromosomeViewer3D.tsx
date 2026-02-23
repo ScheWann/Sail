@@ -4239,10 +4239,17 @@ function ChromosomeViewerPanel({
                         padding: "15px",
                         borderRadius: "8px",
                         fontSize: "12px",
-                        maxWidth: "200px",
+                        maxWidth: "220px",
+                        textAlign: "left",
                     }}
                 >
-                    <div style={{ marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
+                    <div style={{ marginBottom: "10px", fontSize: "11px", color: "rgba(255, 255, 255, 0.9)", lineHeight: 1.5, textAlign: "left" }}>
+                        <div><strong>Cell Line:</strong> {cellLine}</div>
+                        <div><strong>ChrID:</strong> {chrId}</div>
+                        <div><strong>Region:</strong> {startValue.toLocaleString()} – {endValue.toLocaleString()}</div>
+                        <div><strong>Sample ID:</strong> {sampleId}</div>
+                    </div>
+                    <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                     <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                         <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
                         Default
@@ -4458,16 +4465,46 @@ export default function ChromosomeViewer3D({
         setComparisonParams(params);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
 
+    const isOptionDisplayed = useCallback((option: string) => {
+        const params = parseExampleDataOption(option);
+        if (!params) return false;
+        const matchesMain =
+            params.cellLine === cellLine &&
+            params.chrId === chrId &&
+            params.startValue === startValue &&
+            params.endValue === endValue &&
+            params.sampleId === sampleId;
+        if (matchesMain) return true;
+        if (comparisonParams) {
+            const matchesComparison =
+                params.cellLine === comparisonParams.cellLine &&
+                params.chrId === comparisonParams.chrId &&
+                params.startValue === comparisonParams.startValue &&
+                params.endValue === comparisonParams.endValue &&
+                params.sampleId === comparisonParams.sampleId;
+            if (matchesComparison) return true;
+        }
+        return false;
+    }, [cellLine, chrId, startValue, endValue, sampleId, comparisonParams]);
+
     const exampleDropdownItems: MenuProps["items"] = useMemo(() =>
-        Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => ({
-            key: `example-${index}`,
-            label: (
-                <span style={{ padding: "4px 8px", display: "block", color: "rgba(255, 255, 255, 0.85)" }}>
-                    {option}
-                </span>
-            ),
-            onClick: () => handleExampleDataClick(option),
-        })), [handleExampleDataClick]);
+        Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => {
+            const disabled = isOptionDisplayed(option);
+            return {
+                key: `example-${index}`,
+                label: (
+                    <span style={{
+                        padding: "4px 8px",
+                        display: "block",
+                        color: disabled ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.85)",
+                    }}>
+                        {option}
+                    </span>
+                ),
+                disabled,
+                onClick: () => handleExampleDataClick(option),
+            };
+        }), [handleExampleDataClick, isOptionDisplayed]);
 
     return (
         <div style={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
