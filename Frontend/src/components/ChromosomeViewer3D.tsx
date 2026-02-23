@@ -3029,6 +3029,28 @@ function ChromosomeViewerPanel({
                         <CloseOutlined style={{ fontSize: 10 }} />
                     </div>
                 )}
+                {loading && (
+                    <div
+                        style={{
+                            position: "absolute",
+                            inset: 0,
+                            zIndex: 1000,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            background: "#0a1929",
+                        }}
+                    >
+                        <Spin
+                            size="large"
+                            indicator={<LoadingOutlined style={{ fontSize: 40, color: "#00d9ff" }} spin />}
+                        />
+                        <div style={{ marginTop: "16px", color: "rgba(255,255,255,0.75)", fontSize: "14px" }}>
+                            Loading 3D structure...
+                        </div>
+                    </div>
+                )}
                 <Canvas
                     camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                     style={{ background: "#0a1929", width: "100%", height: "100%" }}
@@ -4336,6 +4358,24 @@ export default function ChromosomeViewer3D({
     const [comparisonParams, setComparisonParams] = useState<{
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
     } | null>(null);
+    const [isClosing, setIsClosing] = useState(false);
+    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const handleCloseComparison = useCallback(() => {
+        if (closeTimerRef.current) return;
+        setIsClosing(true);
+        closeTimerRef.current = setTimeout(() => {
+            closeTimerRef.current = null;
+            setComparisonParams(null);
+            setIsClosing(false);
+        }, 400);
+    }, []);
+
+    useEffect(() => () => {
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    }, []);
+
+    const comparisonExpanded = Boolean(comparisonParams && !isClosing);
 
     const handleExampleDataClick = useCallback(async (option: string) => {
         const params = parseExampleDataOption(option);
@@ -4429,7 +4469,8 @@ export default function ChromosomeViewer3D({
                         position: "relative",
                         minWidth: 0,
                         minHeight: 0,
-                        flexBasis: comparisonParams ? "50%" : "100%",
+                        flexBasis: comparisonExpanded ? "50%" : "100%",
+                        transition: "flex-basis 0.4s cubic-bezier(0.32, 0.72, 0, 1)",
                     }}
                 >
                     <ChromosomeViewerPanel
@@ -4443,30 +4484,42 @@ export default function ChromosomeViewer3D({
                         viewKey="main"
                     />
                 </div>
-                {comparisonParams && (
-                    <div
-                        style={{
-                            flex: 1,
-                            flexBasis: "50%",
-                            minWidth: 0,
-                            position: "relative",
-                            borderLeft: "1px solid rgba(100, 116, 139, 0.4)",
-                        }}
-                    >
-                        <ChromosomeViewerPanel
-                            cellLine={comparisonParams.cellLine}
-                            chrId={comparisonParams.chrId}
-                            startValue={comparisonParams.startValue}
-                            endValue={comparisonParams.endValue}
-                            sampleId={comparisonParams.sampleId}
-                            trackNames={trackNames}
-                            normalize={normalize}
-                            viewKey="comparison"
-                            showCloseButton
-                            onClose={() => setComparisonParams(null)}
-                        />
-                    </div>
-                )}
+                <div
+                    style={{
+                        flex: 1,
+                        flexBasis: comparisonExpanded ? "50%" : "0%",
+                        minWidth: 0,
+                        position: "relative",
+                        borderLeft: comparisonExpanded ? "1px solid rgba(100, 116, 139, 0.4)" : "none",
+                        overflow: "hidden",
+                        background: "#0a1929",
+                        transition: "flex-basis 0.4s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.3s ease",
+                        display: "flex",
+                    }}
+                >
+                    {comparisonParams && (
+                        <div
+                            style={{
+                                flex: 1,
+                                minWidth: 0,
+                                animation: "examplePanelSlideIn 0.4s cubic-bezier(0.32, 0.72, 0, 1) forwards",
+                            }}
+                        >
+                            <ChromosomeViewerPanel
+                                cellLine={comparisonParams.cellLine}
+                                chrId={comparisonParams.chrId}
+                                startValue={comparisonParams.startValue}
+                                endValue={comparisonParams.endValue}
+                                sampleId={comparisonParams.sampleId}
+                                trackNames={trackNames}
+                                normalize={normalize}
+                                viewKey="comparison"
+                                showCloseButton
+                                onClose={handleCloseComparison}
+                            />
+                        </div>
+                    )}
+                </div>
             </div>
         </div>
     );
