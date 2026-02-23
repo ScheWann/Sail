@@ -49,6 +49,7 @@ export function buildDataPaths(params: {
     tracksPath: `/Data/Tracks/${pathName}_${chrId}_${startValue}_${endValue}_tracks_data.json`,
     chromHMMPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`,
     positionPath: `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`,
+    hicPath: `/Data/Example/${pathName}_${chrId}_${startValue}_${endValue}_hic.csv`,
     genesPath: '/Data/gene_list.csv',
   };
 }
