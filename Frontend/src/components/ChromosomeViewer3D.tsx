@@ -1235,6 +1235,15 @@ const detectTADs = (distMatrix: number[][], windowSize = 5): Array<{ start: numb
     return tadIntervals;
 };
 
+// Hi-C color scale: red gradient [0, 0.3] like hicHeatmap (fq mode, approximates d3.interpolateReds)
+function hicColorScale(fq: number): string {
+    const t = Math.min(1, Math.max(0, fq / 0.3));
+    const r = Math.round(255 - t * 60);
+    const g = Math.round(245 - t * 185);
+    const b = Math.round(240 - t * 200);
+    return `rgb(${r},${Math.max(0, g)},${Math.max(0, b)})`;
+}
+
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
 function BeadDistanceHeatmap({
     beads,
@@ -1244,6 +1253,10 @@ function BeadDistanceHeatmap({
     viewKey,
     highlightedTAD,
     onTADClick,
+    hicData = null,
+    startValue = 0,
+    endValue = 0,
+    binSize = 5000,
 }: {
     beads: BeadData[];
     size?: number;
@@ -1252,8 +1265,31 @@ function BeadDistanceHeatmap({
     viewKey?: string;
     highlightedTAD?: { start: number; end: number } | null;
     onTADClick?: (viewKey: string, tad: { start: number; end: number } | null) => void;
+    hicData?: Array<{ ibp: number; jbp: number; fq: number; fdr: number; rawc: number }> | null;
+    startValue?: number;
+    endValue?: number;
+    binSize?: number;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    // Map (bead_i, bead_j) -> {fq, fdr, rawc} from Hi-C data (like hicHeatmap)
+    const hicMap = useMemo(() => {
+        if (!hicData || hicData.length === 0 || binSize <= 0) return new Map<string, { fq: number; fdr: number; rawc: number }>();
+        const maxBin = endValue > startValue ? Math.floor((endValue - startValue) / binSize) : 0;
+        const map = new Map<string, { fq: number; fdr: number; rawc: number }>();
+        for (const d of hicData) {
+            const bi = Math.floor((d.ibp - startValue) / binSize);
+            const bj = Math.floor((d.jbp - startValue) / binSize);
+            if (bi >= 0 && bj >= 0 && bi < maxBin && bj < maxBin) {
+                const key1 = `${bi},${bj}`;
+                const key2 = `${bj},${bi}`;
+                const val = { fq: d.fq, fdr: d.fdr, rawc: d.rawc };
+                map.set(key1, val);
+                map.set(key2, val);
+            }
+        }
+        return map;
+    }, [hicData, startValue, endValue, binSize]);
 
     const { matrix, minVal, maxVal } = useMemo(() => {
         if (!beads || beads.length < 2) return { matrix: [] as number[][], minVal: 0, maxVal: 1 };
@@ -1315,10 +1351,34 @@ function BeadDistanceHeatmap({
             return `rgb(${r},${g},${b})`;
         };
 
+        const hasHic = hicMap.size > 0;
+
         for (let i = 0; i < n; i++) {
             for (let j = 0; j < n; j++) {
-                const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                ctx.fillStyle = interpolateColor(t);
+                let fillColor: string;
+                if (i < j) {
+                    // Upper triangle: Hi-C data (like hicHeatmap - upper triangle shows fq/rawc without fdr filter)
+                    if (hasHic) {
+                        const key = `${i},${j}`;
+                        const hic = hicMap.get(key);
+                        if (hic) {
+                            fillColor = hicColorScale(hic.fq);
+                        } else {
+                            fillColor = "#ffffff";
+                        }
+                    } else {
+                        fillColor = "#ffffff";
+                    }
+                } else if (i > j) {
+                    // Lower triangle: distance matrix
+                    const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
+                    fillColor = interpolateColor(t);
+                } else {
+                    // Diagonal: use distance color
+                    const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
+                    fillColor = interpolateColor(t);
+                }
+                ctx.fillStyle = fillColor;
                 // Flip y so diagonal runs from bottom-left to top-right
                 ctx.fillRect(j * cellW, (n - 1 - i) * cellH, cellW + 0.5, cellH + 0.5);
             }
@@ -1353,7 +1413,7 @@ function BeadDistanceHeatmap({
             ctx.setLineDash([]);
         }
 
-    }, [matrix, minVal, maxVal, size, hoveredBeadIndex, tadIntervals, highlightedTAD, viewKey]);
+    }, [matrix, minVal, maxVal, size, hoveredBeadIndex, tadIntervals, highlightedTAD, viewKey, hicMap]);
 
     const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
         if (!viewKey || !onTADClick) return;
@@ -1580,6 +1640,7 @@ export default function ChromosomeViewer3D({
     const [selectedPreset, setSelectedPreset] = useState<(typeof PRESET_FORMULAS)[number]['key'] | null>(null);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
+    const [hicData, setHicData] = useState<Array<{ ibp: number; jbp: number; fq: number; fdr: number; rawc: number }> | null>(null);
     const [tracksRawDataState, setTracksRawDataState] = useState<Record<string, number[]>>({});
     const [encodeTracksDataState, setEncodeTracksDataState] = useState<Record<string, { data: number[] }>>({});
     const [encodeTracksRawDataState, setEncodeTracksRawDataState] = useState<Record<string, number[]>>({});
@@ -1674,6 +1735,7 @@ export default function ChromosomeViewer3D({
         // Also clear sample comparison data
         setSelectedSamplesData({});
         setShowSampleComparison(false);
+        setHicData(null);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
 
     // Create stable tracks configuration key to avoid dependency array size changes
@@ -1755,6 +1817,34 @@ export default function ChromosomeViewer3D({
 
                 if (globalLoading) {
                     updateProgress(85, 'Building 3D chromosome structure...');
+                }
+
+                // Try to load Hi-C data for example mode (e.g. Calu3_chr8_127200000_127750000_hic.csv)
+                const hicCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_hic.csv`;
+                try {
+                    const hicResponse = await fetch(hicCsvPath);
+                    if (hicResponse.ok) {
+                        const hicText = await hicResponse.text();
+                        const hicLines = hicText.trim().split("\n");
+                        const parsed: Array<{ ibp: number; jbp: number; fq: number; fdr: number; rawc: number }> = [];
+                        for (let i = 1; i < hicLines.length; i++) {
+                            const cols = hicLines[i].split(",");
+                            if (cols.length >= 7) {
+                                parsed.push({
+                                    ibp: parseInt(cols[2], 10),
+                                    jbp: parseInt(cols[3], 10),
+                                    fq: parseFloat(cols[4]),
+                                    fdr: parseFloat(cols[5]),
+                                    rawc: parseFloat(cols[6]),
+                                });
+                            }
+                        }
+                        setHicData(parsed.length > 0 ? parsed : null);
+                    } else {
+                        setHicData(null);
+                    }
+                } catch {
+                    setHicData(null);
                 }
 
                 setSampleDataState(sampleData);
@@ -2946,6 +3036,10 @@ export default function ChromosomeViewer3D({
                         }
                         return { ...prev, [vk]: tad };
                     })}
+                    hicData={hicData}
+                    startValue={startValue}
+                    endValue={endValue}
+                    binSize={initialTracksDataState?.bin_size ?? 5000}
                 />
 
             {/* Sample Comparison Panel - overlay with transform, main view Canvas never resizes */}
