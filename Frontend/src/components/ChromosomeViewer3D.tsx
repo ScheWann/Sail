@@ -65,7 +65,7 @@ function findTrackIdByName(tracks: { id: string; name?: string; Target?: string;
 
 const TRACK_COLORS = [
     "#ff6b6b", // Red
-    "#ff9f43", // Orange
+    "#bf812d", // Brown
     "#45b7d1", // Blue
     "#f9ca24", // Yellow
     "#6c5ce7", // Purple
@@ -75,14 +75,7 @@ const TRACK_COLORS = [
     "#a29bfe", // Lavender
 ];
 
-// Name-based colors for H3K4me1 and H3K27ac so tag and pipeline always match and stay distinct
-const TRACK_NAME_COLORS: Record<string, string> = {
-    "H3K4me1": "#ff9f43",  // Orange
-    "H3K27ac": "#45b7d1",  // Blue
-};
-
-function getTrackColor(trackName: string | undefined, index: number): string {
-    if (trackName && TRACK_NAME_COLORS[trackName]) return TRACK_NAME_COLORS[trackName];
+function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
 }
 
