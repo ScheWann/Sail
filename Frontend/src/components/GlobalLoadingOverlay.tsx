@@ -61,8 +61,8 @@ const GlobalLoadingOverlay = ({ progress, loadingText }: GlobalLoadingOverlayPro
         <Progress
           percent={progress}
           strokeColor={{
-            '0%': '#00d9ff',
-            '100%': '#00ff88',
+            '0%': '#64748b',
+            '100%': '#94a3b8',
           }}
           trailColor="rgba(100, 116, 139, 0.3)"
           showInfo={true}

@@ -18,6 +18,7 @@ import apiClient, {
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
+import { useNavigate } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 
 interface ChromosomeViewerProps {
@@ -4387,6 +4388,7 @@ export default function ChromosomeViewer3D({
     trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3"],
     normalize = true,
 }: ChromosomeViewerProps) {
+    const navigate = useNavigate();
     const [comparisonParams, setComparisonParams] = useState<{
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
     } | null>(null);
@@ -4519,7 +4521,20 @@ export default function ChromosomeViewer3D({
                     flexShrink: 0,
                 }}
             >
-                <span style={{ fontSize: "20px", fontWeight: 600, color: "#fff", letterSpacing: "-0.5px" }}>
+                <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => navigate("/")}
+                    onKeyDown={(e) => e.key === "Enter" && navigate("/")}
+                    style={{
+                        fontSize: "20px",
+                        fontWeight: 600,
+                        color: "#fff",
+                        letterSpacing: "-0.5px",
+                        cursor: "pointer",
+                        userSelect: "none",
+                    }}
+                >
                     ChromVIS
                 </span>
                 <Dropdown
