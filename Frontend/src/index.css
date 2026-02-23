@@ -140,6 +140,34 @@ button:focus-visible {
   }
 }
 
+/* Right panel control panel + Bead Color legend fade-in */
+@keyframes controlPanelFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes controlPanelFadeInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.control-panel-fade-in {
+  animation: controlPanelFadeIn 0.45s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+.control-panel-fade-in-left {
+  animation: controlPanelFadeInLeft 0.45s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
 /* Lightweight loading indicator - CSS-only, no Spin/icon, transform is GPU-composited */
 @keyframes loadingSpin {
   to { transform: rotate(360deg); }

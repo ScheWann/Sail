@@ -3289,6 +3289,7 @@ function ChromosomeViewerPanel({
 
             {/* Right side: operation controls + radar plot - overlay on main view */}
             <div
+                    className={showCloseButton ? "control-panel-fade-in" : undefined}
                     style={{
                         position: "absolute",
                         top: "10px",
@@ -3752,103 +3753,109 @@ function ChromosomeViewerPanel({
                         </div>
                     </div>
 
-                    {/* Enhancer Bins Selector */}
-                    {allEnhancerBins.length > 0 && (
-                        <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
-                            <Popover
-                                title={<span style={{ color: "#fff", padding: "12px 16px 0px 16px", margin: 0, display: "block" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
-                                content={
-                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", padding: "8px 16px 12px 16px" }}>
-                                        <div style={{
-                                            maxHeight: "300px",
-                                            overflowY: "auto",
-                                            overflowX: "hidden",
-                                            marginBottom: "5px",
-                                            scrollbarWidth: "none",
-                                            msOverflowStyle: "none",
-                                        }} className="hide-scrollbar">
-                                            <ConfigProvider
-                                                theme={{
-                                                    components: {
-                                                        Checkbox: {
-                                                            colorPrimary: "rgba(100, 116, 139, 0.9)",
-                                                            colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
-                                                            colorBgContainer: "rgba(55, 65, 81, 0.6)",
-                                                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                    {/* Enhancer Bins, Track Opacity, Filter Combinations - always visible for consistent panel layout */}
+                    <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
+                        <Popover
+                            title={<span style={{ color: "#fff", padding: "12px 16px 0px 16px", margin: 0, display: "block" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
+                            content={
+                                <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", padding: "8px 16px 12px 16px" }}>
+                                    {allEnhancerBins.length > 0 ? (
+                                        <>
+                                            <div style={{
+                                                maxHeight: "300px",
+                                                overflowY: "auto",
+                                                overflowX: "hidden",
+                                                marginBottom: "5px",
+                                                scrollbarWidth: "none",
+                                                msOverflowStyle: "none",
+                                            }} className="hide-scrollbar">
+                                                <ConfigProvider
+                                                    theme={{
+                                                        components: {
+                                                            Checkbox: {
+                                                                colorPrimary: "rgba(100, 116, 139, 0.9)",
+                                                                colorPrimaryHover: "rgba(148, 163, 184, 0.9)",
+                                                                colorBgContainer: "rgba(55, 65, 81, 0.6)",
+                                                                colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                            }
                                                         }
-                                                    }
-                                                }}
-                                            >
-                                                <Checkbox.Group
-                                                    value={selectedEnhancerBins}
-                                                    onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
-                                                    style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
+                                                    }}
                                                 >
-                                                    {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
-                                                        // Check if this is a custom (manually added) enhancer bin
-                                                        const isCustomBin = customEnhancerBins.some(
-                                                            cb => cb.start === bin.start && cb.end === bin.end
-                                                        );
-                                                        return (
-                                                            <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
-                                                                <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
-                                                                    {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
-                                                                    {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
-                                                                </span>
-                                                            </Checkbox>
-                                                        );
-                                                    })}
-                                                </Checkbox.Group>
-                                            </ConfigProvider>
-                                        </div>
+                                                    <Checkbox.Group
+                                                        value={selectedEnhancerBins}
+                                                        onChange={(checkedValues) => setSelectedEnhancerBins(checkedValues as number[])}
+                                                        style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
+                                                    >
+                                                        {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
+                                                            const isCustomBin = customEnhancerBins.some(
+                                                                cb => cb.start === bin.start && cb.end === bin.end
+                                                            );
+                                                            return (
+                                                                <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
+                                                                    <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
+                                                                        {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                                        {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
+                                                                    </span>
+                                                                </Checkbox>
+                                                            );
+                                                        })}
+                                                    </Checkbox.Group>
+                                                </ConfigProvider>
+                                            </div>
 
-                                        <div style={{ paddingTop: "10px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
-                                            <Button
-                                                size="small"
-                                                block
-                                                loading={enhancerAnalysisLoading}
-                                                disabled={selectedEnhancerBins.length < 2 || !selectedGene}
-                                                onClick={handleEnhancerAnalysis}
-                                                style={{
-                                                    background: selectedEnhancerBins.length < 2 || !selectedGene
-                                                        ? "rgba(55, 65, 81, 0.5)"
-                                                        : "rgba(55, 65, 81, 0.9)",
-                                                    borderColor: "rgba(100, 116, 139, 0.6)",
-                                                    color: selectedEnhancerBins.length < 2 || !selectedGene
-                                                        ? "rgba(255, 255, 255, 0.35)"
-                                                        : "rgba(255, 255, 255, 0.85)",
-                                                }}
-                                            >
-                                                Analyze E-P
-                                            </Button>
+                                            <div style={{ paddingTop: "10px", borderTop: "1px solid rgba(100, 116, 139, 0.5)" }}>
+                                                <Button
+                                                    size="small"
+                                                    block
+                                                    loading={enhancerAnalysisLoading}
+                                                    disabled={selectedEnhancerBins.length < 2 || !selectedGene}
+                                                    onClick={handleEnhancerAnalysis}
+                                                    style={{
+                                                        background: selectedEnhancerBins.length < 2 || !selectedGene
+                                                            ? "rgba(55, 65, 81, 0.5)"
+                                                            : "rgba(55, 65, 81, 0.9)",
+                                                        borderColor: "rgba(100, 116, 139, 0.6)",
+                                                        color: selectedEnhancerBins.length < 2 || !selectedGene
+                                                            ? "rgba(255, 255, 255, 0.35)"
+                                                            : "rgba(255, 255, 255, 0.85)",
+                                                    }}
+                                                >
+                                                    Analyze E-P
+                                                </Button>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", padding: "8px 0" }}>
+                                            {enhancerBinsLoading ? "Loading enhancer bins..." : "No enhancer bins in this region."}
                                         </div>
-                                    </div>
-                                }
-                                trigger="click"
-                                open={enhancerBinsPopoverOpen}
-                                onOpenChange={setEnhancerBinsPopoverOpen}
-                                placement="left"
-                                align={{ offset: [-18, 0] }}
-                                overlayStyle={{ background: "transparent" }}
-                                overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                                    )}
+                                </div>
+                            }
+                            trigger="click"
+                            open={enhancerBinsPopoverOpen}
+                            onOpenChange={setEnhancerBinsPopoverOpen}
+                            placement="left"
+                            align={{ offset: [-18, 0] }}
+                            overlayStyle={{ background: "transparent" }}
+                            overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                        >
+                            <Button
+                                size="small"
+                                loading={enhancerBinsLoading}
+                                disabled={!selectedGene || allEnhancerBins.length === 0}
+                                icon={<FilterOutlined style={{ fontSize: '12px' }} />}
+                                style={{
+                                    width: "100%",
+                                    background: !selectedGene || allEnhancerBins.length === 0 ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
+                                    borderColor: "rgba(100, 116, 139, 0.6)",
+                                    color: !selectedGene || allEnhancerBins.length === 0 ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
+                                }}
                             >
-                                <Button
-                                    size="small"
-                                    loading={enhancerBinsLoading}
-                                    disabled={!selectedGene}
-                                    icon={<FilterOutlined style={{ fontSize: '12px' }} />}
-                                    style={{
-                                        width: "100%",
-                                        background: !selectedGene ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
-                                        borderColor: "rgba(100, 116, 139, 0.6)",
-                                        color: !selectedGene ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
-                                    }}
-                                >
-                                    Enhancer Bins
-                                </Button>
-                            </Popover>
+                                Enhancer Bins
+                            </Button>
+                        </Popover>
 
-                            {/* Pipeline Opacity Slider */}
+                        {/* Pipeline Opacity Slider */}
                             <div style={{ marginTop: "10px" }}>
                                 <div style={{
                                     display: "flex",
@@ -4178,7 +4185,6 @@ function ChromosomeViewerPanel({
                                 </Popover>
                             </div>
                         </div>
-                    )}
                 </div>
 
                 {/* 2D Radar Plot - separate panel below operation controls */}
@@ -4222,6 +4228,7 @@ function ChromosomeViewerPanel({
 
                 {/* Legend */}
                 <div
+                    className={showCloseButton ? "control-panel-fade-in-left" : undefined}
                     style={{
                         position: "absolute",
                         top: "10px",
