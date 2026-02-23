@@ -2176,7 +2176,7 @@ export default function ChromosomeViewer3D({
     useEffect(() => {
         const loadChromHMMData = async () => {
             try {
-                const csvPath = `/Data/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`;
+                const csvPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`;
                 const response = await fetch(csvPath);
 
                 if (!response.ok) {

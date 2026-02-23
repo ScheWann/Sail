@@ -35,7 +35,7 @@ const buildDataPaths = (params: { cellLine: string; chrId: string; startValue: n
   const { cellLine, chrId, startValue, endValue } = params;
   return {
     tracksPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`,
-    chromHMMPath: `/Data/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`,
+    chromHMMPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`,
     positionPath: `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`,
     genesPath: '/Data/gene_list.csv',
   };
