@@ -3738,9 +3738,9 @@ function ChromosomeViewerPanel({
                     {allEnhancerBins.length > 0 && (
                         <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
                             <Popover
-                                title={<span style={{ color: "#fff" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
+                                title={<span style={{ color: "#fff", padding: "12px 16px 0px 16px", margin: 0, display: "block" }}>Select Enhancer Bins ({selectedEnhancerBins.length}/{filteredEnhancerBins.length})</span>}
                                 content={
-                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", padding: "12px 16px" }}>
+                                    <div style={{ width: "200px", background: "rgba(30, 41, 59, 0.98)", padding: "8px 16px 12px 16px" }}>
                                         <div style={{
                                             maxHeight: "300px",
                                             overflowY: "auto",
@@ -4368,7 +4368,7 @@ export default function ChromosomeViewer3D({
             closeTimerRef.current = null;
             setComparisonParams(null);
             setIsClosing(false);
-        }, 400);
+        }, 550);
     }, []);
 
     useEffect(() => () => {
@@ -4461,8 +4461,10 @@ export default function ChromosomeViewer3D({
                     flexDirection: "row",
                     minHeight: 0,
                     overflow: "hidden",
+                    contain: "layout",
                 }}
             >
+                {/* Main panel - shrinks to 50% when right panel is open */}
                 <div
                     style={{
                         flex: 1,
@@ -4470,7 +4472,9 @@ export default function ChromosomeViewer3D({
                         minWidth: 0,
                         minHeight: 0,
                         flexBasis: comparisonExpanded ? "50%" : "100%",
-                        transition: "flex-basis 0.4s cubic-bezier(0.32, 0.72, 0, 1)",
+                        transition: "flex-basis 0.55s cubic-bezier(0.32, 0.72, 0, 1)",
+                        transform: "translateZ(0)",
+                        contain: "layout",
                     }}
                 >
                     <ChromosomeViewerPanel
@@ -4484,6 +4488,7 @@ export default function ChromosomeViewer3D({
                         viewKey="main"
                     />
                 </div>
+                {/* Right panel - side by side, no overlay */}
                 <div
                     style={{
                         flex: 1,
@@ -4493,18 +4498,14 @@ export default function ChromosomeViewer3D({
                         borderLeft: comparisonExpanded ? "1px solid rgba(100, 116, 139, 0.4)" : "none",
                         overflow: "hidden",
                         background: "#0a1929",
-                        transition: "flex-basis 0.4s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.3s ease",
+                        transition: "flex-basis 0.55s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.4s ease",
                         display: "flex",
+                        transform: "translateZ(0)",
+                        contain: "layout",
                     }}
                 >
                     {comparisonParams && (
-                        <div
-                            style={{
-                                flex: 1,
-                                minWidth: 0,
-                                animation: "examplePanelSlideIn 0.4s cubic-bezier(0.32, 0.72, 0, 1) forwards",
-                            }}
-                        >
+                        <div style={{ flex: 1, minWidth: 0, animation: "examplePanelSlideIn 0.55s cubic-bezier(0.32, 0.72, 0, 1) forwards" }}>
                             <ChromosomeViewerPanel
                                 cellLine={comparisonParams.cellLine}
                                 chrId={comparisonParams.chrId}
