@@ -1349,20 +1349,21 @@ function BeadDistanceHeatmap({
         for (let i = 0; i < n; i++) {
             for (let j = 0; j < n; j++) {
                 let fillColor: string;
-                if (i < j) {
-                    // Upper triangle: Hi-C data, normalize fq to [0,1] (fq typically 0–0.3)
+                if (i > j) {
+                    // Upper triangle (on screen: top-left, large i): distance matrix
+                    const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
+                    fillColor = heatmapColorScale(t);
+                } else {
+                    // Lower triangle + diagonal (on screen: bottom-right, i<=j): Hi-C data when available
                     if (hasHic) {
                         const key = `${i},${j}`;
                         const hic = hicMap.get(key);
                         const t = hic ? Math.min(1, hic.fq / 0.3) : 0;
                         fillColor = heatmapColorScale(t);
                     } else {
-                        fillColor = heatmapColorScale(0);
+                        const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
+                        fillColor = heatmapColorScale(t);
                     }
-                } else {
-                    // Lower triangle + diagonal: distance matrix
-                    const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                    fillColor = heatmapColorScale(t);
                 }
                 ctx.fillStyle = fillColor;
                 // Flip y so diagonal runs from bottom-left to top-right
@@ -3083,7 +3084,7 @@ function ChromosomeViewerPanel({
                     binSize={initialTracksDataState?.bin_size ?? 5000}
                 />
 
-            {/* Sample Comparison Panel - overlay with transform, main view Canvas never resizes */}
+            {/* Sample Comparison Panel - overlay with transform, 30% of main view width */}
             {selectedSubtypeKeys.size > 0 && (
                 <div
                     style={{
@@ -3091,9 +3092,10 @@ function ChromosomeViewerPanel({
                         left: 0,
                         top: 0,
                         bottom: 0,
-                        width: "550px",
+                        width: "30%",
+                        minWidth: "200px",
                         zIndex: 10,
-                        transform: showSampleComparison ? "translateX(0)" : "translateX(-550px)",
+                        transform: showSampleComparison ? "translateX(0)" : "translateX(-100%)",
                         transition: "transform 0.4s cubic-bezier(0.32, 0.72, 0, 1)",
                         display: "flex",
                         flexDirection: "column",
@@ -3104,7 +3106,7 @@ function ChromosomeViewerPanel({
                 >
                     {/* Close button */}
                     <div style={{
-                        padding: "10px",
+                        padding: "8px",
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
@@ -3232,6 +3234,10 @@ function ChromosomeViewerPanel({
                                                 }
                                                 return { ...prev, [vk]: tad };
                                             })}
+                                            hicData={hicData}
+                                            startValue={startValue}
+                                            endValue={endValue}
+                                            binSize={initialTracksDataState?.bin_size ?? 5000}
                                         />
                                     </>
                                 )}
