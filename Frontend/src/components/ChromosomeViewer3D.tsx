@@ -1339,7 +1339,7 @@ function BeadDistanceHeatmap({
         const n = matrix.length;
         const cellW = size / n;
         const cellH = size / n;
-        const colorMax = maxVal * 0.4;
+        const colorMax = maxVal * 0.25;
         const range = colorMax - minVal || 1;
 
         const hasHic = hicMap.size > 0;
@@ -1368,7 +1368,14 @@ function BeadDistanceHeatmap({
             }
         }
 
-        // Draw TAD boundaries (white boxes, highlighted one in #FF7043, same line width)
+        // Draw TAD boundaries only in upper triangle (i<j); in canvas y-flipped, that's top-left
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(size, 0);
+        ctx.lineTo(0, size);
+        ctx.closePath();
+        ctx.clip();
         ctx.lineWidth = 1;
         for (const { start, end } of tadIntervals) {
             const isHighlighted = highlightedTAD && highlightedTAD.start === start && highlightedTAD.end === end;
@@ -1380,6 +1387,7 @@ function BeadDistanceHeatmap({
             const h = (end - start) * cellH;
             ctx.strokeRect(x, y, w, h);
         }
+        ctx.restore();
 
         // Draw crosshair when bead is hovered
         if (hoveredBeadIndex != null && hoveredBeadIndex >= 0 && hoveredBeadIndex < n) {

@@ -9,9 +9,8 @@ const { Title, Text } = Typography;
 // Example data definitions - key is display name, value is sampleId
 const EXAMPLE_DATA_OPTIONS: Record<string, number> = {
   'Calu3-Chr8-127200000-127750000': 1422,
-  // Add more example data options here in the future
-  // 'GM12878-Chr8-127200000-127750000': 4193,
-  // 'monocytes-Chr8-127200000-127750000': 2805,
+  'GM12878-Chr8-127200000-127750000': 4193,
+  'monocytes-Chr8-127200000-127750000': 2805,
 };
 
 // Parse example data option string to extract parameters
