@@ -65,16 +65,26 @@ function findTrackIdByName(tracks: { id: string; name?: string; Target?: string;
 
 const TRACK_COLORS = [
     "#ff6b6b", // Red
-    "#4ecdc4", // Cyan
+    "#ff9f43", // Orange
     "#45b7d1", // Blue
     "#f9ca24", // Yellow
     "#6c5ce7", // Purple
     "#00d2d3", // Teal
     "#ff9ff3", // Pink
     "#54a0ff", // Light Blue
-    "#ff9f43", // Orange
     "#a29bfe", // Lavender
 ];
+
+// Name-based colors for H3K4me1 and H3K27ac so tag and pipeline always match and stay distinct
+const TRACK_NAME_COLORS: Record<string, string> = {
+    "H3K4me1": "#ff9f43",  // Orange
+    "H3K27ac": "#45b7d1",  // Blue
+};
+
+function getTrackColor(trackName: string | undefined, index: number): string {
+    if (trackName && TRACK_NAME_COLORS[trackName]) return TRACK_NAME_COLORS[trackName];
+    return TRACK_COLORS[index % TRACK_COLORS.length];
+}
 
 // ----- Formula score (track_extraction.ipynb: log2->robust_z->sigmoid) -----
 function robustZ(x: number[], eps = 1e-8): number[] {
@@ -157,7 +167,7 @@ function matchBeadsToTracks(
 }
 
 // Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads: BeadData[]; enabledTrackIndices?: number[]; opacity?: number }) {
+function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1 }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number }) {
     const totalTracks = beads[0]?.trackValues.length || 5;
     // Use all tracks if enabledTrackIndices is not provided
     const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
@@ -392,7 +402,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity = 1 }: { beads
 
             // Add track-specific color based on original track index
             const originalTrackIdx = activeTrackIndices[trackIdx];
-            const trackColor = new THREE.Color(TRACK_COLORS[originalTrackIdx % TRACK_COLORS.length]);
+            const trackName = trackNames?.[originalTrackIdx];
+            const trackColor = new THREE.Color(getTrackColor(trackName, originalTrackIdx));
 
             // Create triangles between interpolated points
             for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
@@ -1036,6 +1047,7 @@ function ChromosomeScene({
     enabledTrackIndices,
     pipelineBeads: pipelineBeadsProp,
     pipelineEnabledTrackIndices: pipelineEnabledTrackIndicesProp,
+    trackNames,
     pipelineOpacity,
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
@@ -1062,6 +1074,7 @@ function ChromosomeScene({
     enabledTrackIndices: number[];
     pipelineBeads?: BeadData[] | null;
     pipelineEnabledTrackIndices?: number[];
+    trackNames?: string[];
     pipelineOpacity: number;
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
@@ -1094,6 +1107,7 @@ function ChromosomeScene({
             <ChromosomePipeline
                 beads={pipelineBeadsProp ?? beads}
                 enabledTrackIndices={pipelineEnabledTrackIndicesProp ?? enabledTrackIndices}
+                trackNames={trackNames}
                 opacity={pipelineOpacity}
             />
 
@@ -1495,7 +1509,7 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
                             key={originalIdx}
                             x={x}
                             y={y}
-                            fill={TRACK_COLORS[originalIdx % TRACK_COLORS.length]}
+                            fill={getTrackColor(trackNames[originalIdx], originalIdx)}
                             fontSize="8"
                             textAnchor="middle"
                             dominantBaseline="central"
@@ -1614,7 +1628,7 @@ export default function ChromosomeViewer3D({
             Biosample: cellLine,
             Target: name,
             Accession: `initial-${name}`,
-            color: TRACK_COLORS[index % TRACK_COLORS.length]
+            color: getTrackColor(name, index)
         }));
 
         // Only update initial tracks, preserve ENCODE tracks
@@ -2914,6 +2928,7 @@ export default function ChromosomeViewer3D({
                         enabledTrackIndices={enabledTrackIndices}
                         pipelineBeads={pipelineBeads}
                         pipelineEnabledTrackIndices={pipelineEnabledTrackIndices}
+                        trackNames={allTrackNames}
                         pipelineOpacity={pipelineOpacity}
                         pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                         onAddEnhancerConfirm={handleAddEnhancerConfirm}
@@ -3059,6 +3074,7 @@ export default function ChromosomeViewer3D({
                                             showAnalysisResult={false}
                                             beadEnrichmentData={beadEnrichmentData}
                                             isPromoterAnalysisActive={false}
+                                            trackNames={allTrackNames}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
                                                 hoveredRing={hoveredRing}
@@ -3167,7 +3183,7 @@ export default function ChromosomeViewer3D({
                             const renderTrackTag = (track: any, draggable: boolean, removeFromBox?: (trackId: string) => void, sourceBox?: 'must' | 'not') => {
                                 const isDisabled = disabledTrackIds.has(track.id);
                                 const isEncodeLoading = track.type === 'encode' && encodeTracksLoading.has(track.id);
-                                const baseColor = track.type === 'initial' ? track.color : '#00d9ff';
+                                const baseColor = track.type === 'initial' ? track.color : getTrackColor(track.Target || track.AssayType, addedTracks.indexOf(track));
                                 const bgColor = isDisabled
                                     ? 'rgba(100, 100, 100, 0.3)'
                                     : hexToRgba(baseColor, 0.7);
