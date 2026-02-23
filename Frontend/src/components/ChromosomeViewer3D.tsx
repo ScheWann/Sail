@@ -3029,7 +3029,27 @@ function ChromosomeViewerPanel({
                         <CloseOutlined style={{ fontSize: 10 }} />
                     </div>
                 )}
-                {loading && (
+                {loading && showCloseButton ? (
+                    /* Comparison panel: defer Canvas mount until loaded - avoids WebGL init during layout animation */
+                    <div
+                        style={{
+                            width: "100%",
+                            height: "100%",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            background: "#0a1929",
+                        }}
+                    >
+                        <div className="loading-indicator-3d" />
+                        <div style={{ marginTop: "14px", color: "rgba(255,255,255,0.7)", fontSize: "13px" }}>
+                            Loading 3D structure...
+                        </div>
+                    </div>
+                ) : (
+                <>
+                {loading && !showCloseButton && (
                     <div
                         style={{
                             position: "absolute",
@@ -3042,11 +3062,8 @@ function ChromosomeViewerPanel({
                             background: "#0a1929",
                         }}
                     >
-                        <Spin
-                            size="large"
-                            indicator={<LoadingOutlined style={{ fontSize: 40, color: "#00d9ff" }} spin />}
-                        />
-                        <div style={{ marginTop: "16px", color: "rgba(255,255,255,0.75)", fontSize: "14px" }}>
+                        <div className="loading-indicator-3d" />
+                        <div style={{ marginTop: "14px", color: "rgba(255,255,255,0.7)", fontSize: "13px" }}>
                             Loading 3D structure...
                         </div>
                     </div>
@@ -3105,7 +3122,8 @@ function ChromosomeViewerPanel({
                     endValue={endValue}
                     binSize={initialTracksDataState?.bin_size ?? 5000}
                 />
-
+                </>
+                )}
             {/* Sample Comparison Panel - overlay with transform, 30% of main view width */}
             {selectedSubtypeKeys.size > 0 && (
                 <div
@@ -4359,23 +4377,66 @@ export default function ChromosomeViewer3D({
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
     } | null>(null);
     const [isClosing, setIsClosing] = useState(false);
+    const [rightPanelReady, setRightPanelReady] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const openDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [isLayoutTransitioning, setIsLayoutTransitioning] = useState(false);
+    const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const handleCloseComparison = useCallback(() => {
         if (closeTimerRef.current) return;
         setIsClosing(true);
+        setIsLayoutTransitioning(true);
+        setRightPanelReady(false);
         closeTimerRef.current = setTimeout(() => {
             closeTimerRef.current = null;
             setComparisonParams(null);
             setIsClosing(false);
-        }, 550);
+            setIsLayoutTransitioning(false);
+        }, 620);
     }, []);
 
     useEffect(() => () => {
         if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        if (openDelayTimerRef.current) clearTimeout(openDelayTimerRef.current);
+        if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
     }, []);
 
+    // Defer mounting right panel until layout animation completes - avoids jank during open
+    useEffect(() => {
+        if (!comparisonParams) {
+            setRightPanelReady(false);
+            if (openDelayTimerRef.current) {
+                clearTimeout(openDelayTimerRef.current);
+                openDelayTimerRef.current = null;
+            }
+            return;
+        }
+        if (isClosing) return;
+        openDelayTimerRef.current = setTimeout(() => {
+            openDelayTimerRef.current = null;
+            setRightPanelReady(true);
+        }, 620);
+        return () => {
+            if (openDelayTimerRef.current) clearTimeout(openDelayTimerRef.current);
+        };
+    }, [comparisonParams, isClosing]);
+
     const comparisonExpanded = Boolean(comparisonParams && !isClosing);
+
+    // Dim main panel during layout transition to mask Three.js viewport resize jump
+    useEffect(() => {
+        if (!comparisonParams && !isClosing) return;
+        setIsLayoutTransitioning(true);
+        if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = setTimeout(() => {
+            transitionTimerRef.current = null;
+            setIsLayoutTransitioning(false);
+        }, 640);
+        return () => {
+            if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+        };
+    }, [comparisonParams, isClosing]);
 
     const handleExampleDataClick = useCallback(async (option: string) => {
         const params = parseExampleDataOption(option);
@@ -4464,7 +4525,7 @@ export default function ChromosomeViewer3D({
                     contain: "layout",
                 }}
             >
-                {/* Main panel - shrinks to 50% when right panel is open */}
+                {/* Main panel - shrinks to 50% when right panel is open. Dim during transition to mask Canvas resize jump. */}
                 <div
                     style={{
                         flex: 1,
@@ -4472,9 +4533,10 @@ export default function ChromosomeViewer3D({
                         minWidth: 0,
                         minHeight: 0,
                         flexBasis: comparisonExpanded ? "50%" : "100%",
-                        transition: "flex-basis 0.55s cubic-bezier(0.32, 0.72, 0, 1)",
+                        transition: "flex-basis 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.25s ease",
                         transform: "translateZ(0)",
                         contain: "layout",
+                        opacity: isLayoutTransitioning ? 0.82 : 1,
                     }}
                 >
                     <ChromosomeViewerPanel
@@ -4498,14 +4560,14 @@ export default function ChromosomeViewer3D({
                         borderLeft: comparisonExpanded ? "1px solid rgba(100, 116, 139, 0.4)" : "none",
                         overflow: "hidden",
                         background: "#0a1929",
-                        transition: "flex-basis 0.55s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.4s ease",
+                        transition: "flex-basis 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94), border-color 0.4s ease",
                         display: "flex",
                         transform: "translateZ(0)",
                         contain: "layout",
                     }}
                 >
-                    {comparisonParams && (
-                        <div style={{ flex: 1, minWidth: 0, animation: "examplePanelSlideIn 0.55s cubic-bezier(0.32, 0.72, 0, 1) forwards" }}>
+                    {comparisonParams && rightPanelReady && (
+                        <div style={{ flex: 1, minWidth: 0 }}>
                             <ChromosomeViewerPanel
                                 cellLine={comparisonParams.cellLine}
                                 chrId={comparisonParams.chrId}

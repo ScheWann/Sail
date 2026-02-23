@@ -139,3 +139,16 @@ button:focus-visible {
     transform: translateX(0);
   }
 }
+
+/* Lightweight loading indicator - CSS-only, no Spin/icon, transform is GPU-composited */
+@keyframes loadingSpin {
+  to { transform: rotate(360deg); }
+}
+.loading-indicator-3d {
+  width: 32px;
+  height: 32px;
+  border: 2px solid rgba(0, 217, 255, 0.2);
+  border-top-color: #00d9ff;
+  border-radius: 50%;
+  animation: loadingSpin 0.9s linear infinite;
+}
