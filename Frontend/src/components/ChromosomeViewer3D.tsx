@@ -45,16 +45,6 @@ interface ChromHMMBin {
 }
 
 // Color palette for different track regions
-const FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH = 5;
-const FUNCTIONAL_HIGHLIGHT_SPIKE_BASE = 5;
-const functionalHighlightStarDirections: [number, number, number][] = [
-    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
-];
-const functionalHighlightConeGeometry = new THREE.ConeGeometry(
-    FUNCTIONAL_HIGHLIGHT_SPIKE_BASE,
-    FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH,
-    4
-);
 
 // Preset formulas for MUST/NOT boxes
 const PRESET_FORMULAS = [
@@ -86,54 +76,56 @@ const TRACK_COLORS = [
     "#a29bfe", // Lavender
 ];
 
-// ----- MUST / NOT rule evaluation (raw track data) -----
-// Respect user's topPct to match notebook; only cap at 40%
-function clampTopPct(topPct: number, _numBins: number): number {
-    const maxPct = 40.0;
-    const minPct = 5.0;
-    return Math.min(Math.max(topPct, minPct), maxPct);
+// ----- Formula score (track_extraction.ipynb: log2->robust_z->sigmoid) -----
+function robustZ(x: number[], eps = 1e-8): number[] {
+    const arr = x.map(v => Number.isFinite(v) ? v : 0);
+    const med = percentile(arr, 50);
+    const mad = percentile(arr.map(v => Math.abs(v - med)), 50);
+    return arr.map(v => (v - med) / (mad + eps));
 }
-
-// Match track_extraction.ipynb: y=log2(raw+1), thr=percentile(y, 100-pct), top_mask=y>=thr
-function topPctThreshold(raw: number[], topPct: number): number {
-    const arr = raw.map(v => Math.log2(v + 1)).filter(v => Number.isFinite(v));
-    if (arr.length === 0) return Infinity;
-    arr.sort((a, b) => a - b);
-    const p = 100 - topPct;
-    const idx = (p / 100) * (arr.length - 1);
-    const lo = Math.floor(idx);
-    const hi = Math.ceil(idx);
-    if (lo === hi) return arr[lo];
-    return arr[lo] + (idx - lo) * (arr[hi] - arr[lo]);
+function percentile(arr: number[], p: number): number {
+    const a = [...arr].filter(v => Number.isFinite(v)).sort((x, y) => x - y);
+    if (a.length === 0) return 0;
+    const idx = (p / 100) * (a.length - 1);
+    const lo = Math.floor(idx), hi = Math.ceil(idx);
+    return lo === hi ? a[lo] : a[lo] + (idx - lo) * (a[hi] - a[lo]);
 }
-
-function highMaskForTrack(raw: number[], topPct: number): boolean[] {
-    const x = raw.map(v => Math.log2(v + 1));
-    const T = topPctThreshold(raw, topPct);
-    return x.map(v => v >= T);
+function sigmoid(z: number[]): number[] {
+    return z.map(v => {
+        const c = Math.max(-60, Math.min(60, v));
+        return 1 / (1 + Math.exp(-c));
+    });
 }
-
-interface RuleCond { track: string; top_pct: number }
-function evaluateRules(trackRaw: Record<string, number[]>, rules: { must: RuleCond[]; must_not: RuleCond[] }): boolean[] {
-    const anyTrack = Object.keys(trackRaw)[0];
-    if (!anyTrack) return [];
-    const numBins = trackRaw[anyTrack].length;
-    let finalMask = Array.from({ length: numBins }, () => true);
-    for (const cond of rules.must) {
-        const raw = trackRaw[cond.track];
-        if (!raw || raw.length !== numBins) continue;
-        const topPct = clampTopPct(cond.top_pct, numBins);
-        const hm = highMaskForTrack(raw, topPct);
-        finalMask = finalMask.map((v, i) => v && hm[i]);
+function processTrackToS(raw: number[], clampNegativeToZero = true): number[] {
+    let x = raw.map(v => (Number.isFinite(v) ? v : 0));
+    if (clampNegativeToZero) x = x.map(v => Math.max(0, v));
+    const xLog = x.map(v => Math.log2(v + 1));
+    const z = robustZ(xLog);
+    return sigmoid(z);
+}
+/** Compute formula score: Π s(must) * Π (1-s(not)), using raw track data (tracks_data.json) */
+function computeFormulaScore(
+    trackRaw: Record<string, number[]>,
+    must: string[],
+    not: string[],
+): number[] | null {
+    const used = [...new Set([...must, ...not])];
+    if (used.length === 0) return null;
+    const missing = used.filter(k => !trackRaw[k] || trackRaw[k].length === 0);
+    if (missing.length > 0) return null;
+    const len = trackRaw[used[0]].length;
+    if (used.some(k => trackRaw[k].length !== len)) return null;
+    const sByTrack: Record<string, number[]> = {};
+    for (const k of used) {
+        sByTrack[k] = processTrackToS(trackRaw[k], true);
     }
-    for (const cond of rules.must_not) {
-        const raw = trackRaw[cond.track];
-        if (!raw || raw.length !== numBins) continue;
-        const topPct = clampTopPct(cond.top_pct, numBins);
-        const hm = highMaskForTrack(raw, topPct);
-        finalMask = finalMask.map((v, i) => v && !hm[i]);
-    }
-    return finalMask;
+    const score = Array.from({ length: len }, (_, i) => {
+        let v = 1;
+        for (const k of must) v *= sByTrack[k][i];
+        for (const k of not) v *= 1 - sByTrack[k][i];
+        return v;
+    });
+    return score;
 }
 
 // Helper function to match beads to track data
@@ -595,7 +587,6 @@ function BeadSphere({
     isGeneHighlighted,
     isEnhancerHighlighted,
     isChromHMMHighlighted,
-    isFunctionalHighlighted,
     beadIndex,
     showAnalysisResult,
     beadEnrichmentData,
@@ -614,7 +605,6 @@ function BeadSphere({
     isGeneHighlighted: boolean;
     isEnhancerHighlighted: boolean;
     isChromHMMHighlighted: boolean;
-    isFunctionalHighlighted: boolean;
     beadIndex: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
@@ -678,25 +668,6 @@ function BeadSphere({
                     emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted || isHovered || isInHighlightedTAD ? 0.5 : 0.3}
                 />
             </mesh>
-
-            {/* Functional highlight: manga-style star burst */}
-            {isFunctionalHighlighted && (
-                <group>
-                    {functionalHighlightStarDirections.map((dir, i) => {
-                        const q = new THREE.Quaternion().setFromUnitVectors(
-                            new THREE.Vector3(0, 1, 0),
-                            new THREE.Vector3(dir[0], dir[1], dir[2])
-                        );
-                        const halfLen = FUNCTIONAL_HIGHLIGHT_SPIKE_LENGTH / 2;
-                        const baseFromSurface = beadRadius + halfLen * 1.5;
-                        return (
-                            <mesh key={i} position={[dir[0] * baseFromSurface, dir[1] * baseFromSurface, dir[2] * baseFromSurface]} quaternion={q} geometry={functionalHighlightConeGeometry}>
-                                <meshBasicMaterial color="#f7f7f7" />
-                            </mesh>
-                        );
-                    })}
-                </group>
-            )}
 
             {/* Add to Enhancer Popup */}
             {showAddEnhancerPopup && (
@@ -851,7 +822,6 @@ function BeadsDisplay({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
-    functionalBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -868,7 +838,6 @@ function BeadsDisplay({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
-    functionalBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -936,7 +905,6 @@ function BeadsDisplay({
                 // Render regular bead sphere for all other beads
                 const isHovered = hoveredBeadIndex === index;
                 const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
-                const isFunctionalHighlighted = functionalBeadIndices.includes(index);
                 return (
                     <BeadSphere
                         key={index}
@@ -946,7 +914,6 @@ function BeadsDisplay({
                         isGeneHighlighted={genePositions.includes(index)}
                         isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
                         isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
-                        isFunctionalHighlighted={isFunctionalHighlighted}
                         beadIndex={index}
                         isHovered={isHovered}
                         isInHighlightedTAD={!!isInTAD}
@@ -1058,7 +1025,6 @@ function ChromosomeScene({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
-    functionalBeadIndices,
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
@@ -1068,6 +1034,8 @@ function ChromosomeScene({
     setHoveredRing,
     selectedCombinationKeys,
     enabledTrackIndices,
+    pipelineBeads: pipelineBeadsProp,
+    pipelineEnabledTrackIndices: pipelineEnabledTrackIndicesProp,
     pipelineOpacity,
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
@@ -1083,7 +1051,6 @@ function ChromosomeScene({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
-    functionalBeadIndices: number[];
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -1093,6 +1060,8 @@ function ChromosomeScene({
     setHoveredRing: (ring: { type: string, index: number } | null) => void;
     selectedCombinationKeys: string[];
     enabledTrackIndices: number[];
+    pipelineBeads?: BeadData[] | null;
+    pipelineEnabledTrackIndices?: number[];
     pipelineOpacity: number;
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
@@ -1113,7 +1082,6 @@ function ChromosomeScene({
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
-                functionalBeadIndices={functionalBeadIndices}
                 showAnalysisResult={showAnalysisResult}
                 beadEnrichmentData={beadEnrichmentData}
                 isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -1122,8 +1090,12 @@ function ChromosomeScene({
                 onAddEnhancerCancel={onAddEnhancerCancel}
             />
 
-            {/* Connected pipeline with track surfaces */}
-            <ChromosomePipeline beads={beads} enabledTrackIndices={enabledTrackIndices} opacity={pipelineOpacity} />
+            {/* Connected pipeline with track surfaces (use formula score beads when must/not have tracks) */}
+            <ChromosomePipeline
+                beads={pipelineBeadsProp ?? beads}
+                enabledTrackIndices={pipelineEnabledTrackIndicesProp ?? enabledTrackIndices}
+                opacity={pipelineOpacity}
+            />
 
             {/* Connection lines between enhancers and TSS within proximity threshold */}
             <EnhancerTSSConnections
@@ -1599,8 +1571,6 @@ export default function ChromosomeViewer3D({
     const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
     const [trackIdsInNotBox, setTrackIdsInNotBox] = useState<string[]>([]);
     const [selectedPreset, setSelectedPreset] = useState<(typeof PRESET_FORMULAS)[number]['key'] | null>(null);
-    const [trackRangeInBox, setTrackRangeInBox] = useState<Record<string, number>>({});
-    const [boxTagPopoverOpenTrackId, setBoxTagPopoverOpenTrackId] = useState<string | null>(null);
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
     const [tracksRawDataState, setTracksRawDataState] = useState<Record<string, number[]>>({});
@@ -1631,6 +1601,9 @@ export default function ChromosomeViewer3D({
 
     // Pipeline opacity state
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
+
+    // Gamma for track display enhancement (original tracks or formula score)
+    const [gammaValue, setGammaValue] = useState<number>(1);
 
     // Initialize addedTracks with trackNames from props
     useEffect(() => {
@@ -1821,34 +1794,50 @@ export default function ChromosomeViewer3D({
         return matchBeadsToTracks(sampleDataState, mergedTracksResponse, allTrackNames);
     }, [sampleDataState, initialTracksDataState, encodeTracksDataState, allTrackNames]);
 
-    // MUST/NOT rule evaluation: functional bead indices (highlight满足所有条件的bead)
-    // Use raw track data (tracksRawDataState / encodeTracksRawDataState) to match notebook: log2(raw+1), percentile at 100-topPct
-    const functionalBeadIndices = useMemo(() => {
-        if (trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0 || beads.length === 0) return [];
+    // Formula score (track_extraction.ipynb): when must/not have tracks, compute composite score from raw data
+    // Uses tracks_data.json raw values for example data (Calu3)
+    const formulaScoreBeads = useMemo(() => {
+        if ((trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0) || beads.length === 0) return null;
         const getTrackKey = (track: { type: string; name?: string; id: string }) =>
             track.type === 'initial' ? (track.name ?? track.id) : track.id;
-        const mergedTrackRaw: Record<string, number[]> = { ...tracksRawDataState, ...encodeTracksRawDataState };
-        const rules: { must: RuleCond[]; must_not: RuleCond[] } = { must: [], must_not: [] };
+        const mergedRaw: Record<string, number[]> = { ...tracksRawDataState, ...encodeTracksRawDataState };
+        const must: string[] = [];
+        const not: string[] = [];
         for (const boxId of trackIdsInMustBox) {
             const track = addedTracks.find(t => t.id === boxId);
             if (!track) continue;
             const key = getTrackKey(track);
-            if (!mergedTrackRaw[key] || mergedTrackRaw[key].length === 0) continue;
-            rules.must.push({ track: key, top_pct: trackRangeInBox[boxId] ?? 20 });
+            if (!mergedRaw[key]?.length) continue;
+            must.push(key);
         }
         for (const boxId of trackIdsInNotBox) {
             const track = addedTracks.find(t => t.id === boxId);
             if (!track) continue;
             const key = getTrackKey(track);
-            if (!mergedTrackRaw[key] || mergedTrackRaw[key].length === 0) continue;
-            rules.must_not.push({ track: key, top_pct: trackRangeInBox[boxId] ?? 20 });
+            if (!mergedRaw[key]?.length) continue;
+            not.push(key);
         }
-        if (rules.must.length === 0 && rules.must_not.length === 0) return [];
-        const mask = evaluateRules(mergedTrackRaw, rules);
-        return mask
-            .map((v, i) => (v && i < beads.length ? i : -1))
-            .filter(i => i >= 0);
-    }, [trackIdsInMustBox, trackIdsInNotBox, trackRangeInBox, addedTracks, beads.length, tracksRawDataState, encodeTracksRawDataState]);
+        if (must.length === 0 && not.length === 0) return null;
+        const score = computeFormulaScore(mergedRaw, must, not);
+        if (!score || score.length !== beads.length) return null;
+        // Gamma enhancement: score^gamma to amplify contrast (high values stand out)
+        const gammaScore = score.map(s => Math.pow(s, gammaValue));
+        return beads.map((bead, i) => ({
+            ...bead,
+            trackValues: [gammaScore[i]],
+        }));
+    }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, tracksRawDataState, encodeTracksRawDataState, gammaValue]);
+
+    const isFormulaMode = formulaScoreBeads != null;
+
+    // When both boxes empty: apply gamma to original track values for pipeline display
+    const beadsWithGamma = useMemo(() => {
+        if (beads.length === 0) return beads;
+        return beads.map(bead => ({
+            ...bead,
+            trackValues: bead.trackValues.map(v => Math.pow(Math.max(0, v), gammaValue)),
+        }));
+    }, [beads, gammaValue]);
 
     // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
     useEffect(() => {
@@ -2863,7 +2852,6 @@ export default function ChromosomeViewer3D({
                 newSet.add(trackId);
                 setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
                 setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
-                setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
             }
             return newSet;
         });
@@ -2876,6 +2864,10 @@ export default function ChromosomeViewer3D({
             .filter(item => !disabledTrackIds.has(item.id))
             .map(item => item.index);
     }, [addedTracks, disabledTrackIds]);
+
+    // Pipeline display: use formula score beads when must/not have tracks, else gamma-enhanced original beads
+    const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
+    const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
 
     if (error) {
         return (
@@ -2911,7 +2903,6 @@ export default function ChromosomeViewer3D({
                         genePositions={genePositions}
                         enhancerBeadIndices={enhancerBeadIndices}
                         chromHMMBeadIndices={chromHMMBeadIndices}
-                        functionalBeadIndices={functionalBeadIndices}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -2921,6 +2912,8 @@ export default function ChromosomeViewer3D({
                         setHoveredRing={setHoveredRing}
                         selectedCombinationKeys={selectedCombinationKeys}
                         enabledTrackIndices={enabledTrackIndices}
+                        pipelineBeads={pipelineBeads}
+                        pipelineEnabledTrackIndices={pipelineEnabledTrackIndices}
                         pipelineOpacity={pipelineOpacity}
                         pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                         onAddEnhancerConfirm={handleAddEnhancerConfirm}
@@ -3063,7 +3056,6 @@ export default function ChromosomeViewer3D({
                                             genePositions={genePositions}
                                             enhancerBeadIndices={enhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
-                                            functionalBeadIndices={functionalBeadIndices}
                                             showAnalysisResult={false}
                                             beadEnrichmentData={beadEnrichmentData}
                                             isPromoterAnalysisActive={false}
@@ -3255,7 +3247,6 @@ export default function ChromosomeViewer3D({
                                 } else {
                                     if (trackIdsInMustBox.includes(trackId) || trackIdsInNotBox.includes(trackId)) return;
                                 }
-                                setTrackRangeInBox(prev => ({ ...prev, [trackId]: prev[trackId] ?? 20 }));
                                 if (boxKey === 'must') setTrackIdsInMustBox(prev => [...prev, trackId]);
                                 else setTrackIdsInNotBox(prev => [...prev, trackId]);
                             };
@@ -3279,8 +3270,6 @@ export default function ChromosomeViewer3D({
                                             if (!trackId || fromBox !== 'must' && fromBox !== 'not') return;
                                             if (fromBox === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
                                             else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
-                                            setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
-                                            if (boxTagPopoverOpenTrackId === trackId) setBoxTagPopoverOpenTrackId(null);
                                         }}
                                     >
                                         {addedTracks.map((track) => {
@@ -3320,8 +3309,6 @@ export default function ChromosomeViewer3D({
                                                     setSelectedPreset(null);
                                                     setTrackIdsInMustBox([]);
                                                     setTrackIdsInNotBox([]);
-                                                    setTrackRangeInBox({});
-                                                    setBoxTagPopoverOpenTrackId(null);
                                                 }}
                                                 onChange={(v: typeof selectedPreset) => {
                                                     if (!v) return;
@@ -3331,11 +3318,6 @@ export default function ChromosomeViewer3D({
                                                     const notIds = preset.not.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
                                                     setTrackIdsInMustBox(mustIds);
                                                     setTrackIdsInNotBox(notIds);
-                                                    setTrackRangeInBox(prev => {
-                                                        const next = { ...prev };
-                                                        [...mustIds, ...notIds].forEach(id => { if (next[id] == null) next[id] = 20; });
-                                                        return next;
-                                                    });
                                                     setSelectedPreset(v);
                                                 }}
                                                 style={{ width: "100%" }}
@@ -3408,65 +3390,56 @@ export default function ChromosomeViewer3D({
                                                     const removeFromBox = (trackId: string) => {
                                                         if (boxKey === 'must') setTrackIdsInMustBox(prev => prev.filter(id => id !== trackId));
                                                         else setTrackIdsInNotBox(prev => prev.filter(id => id !== trackId));
-                                                        setTrackRangeInBox(prev => { const next = { ...prev }; delete next[trackId]; return next; });
-                                                        if (boxTagPopoverOpenTrackId === trackId) setBoxTagPopoverOpenTrackId(null);
                                                     };
-                                                    const range = trackRangeInBox[track.id] ?? 20;
                                                     return (
-                                                        <Popover
-                                                            key={track.id}
-                                                            open={boxTagPopoverOpenTrackId === track.id}
-                                                            onOpenChange={(open) => { if (!open) setBoxTagPopoverOpenTrackId(null); }}
-                                                            content={
-                                                                <div style={{ padding: "8px", width: 180, background: "rgba(30, 41, 59, 0.98)", borderRadius: 6, border: "1px solid rgba(100, 116, 139, 0.5)" }}>
-                                                                    <div style={{ marginBottom: 8, fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
-                                                                        Top: {range}%
-                                                                    </div>
-                                                                    <ConfigProvider
-                                                                        theme={{
-                                                                            components: {
-                                                                                Slider: {
-                                                                                    trackBg: "rgba(96, 165, 180, 0.6)",
-                                                                                    trackHoverBg: "rgba(96, 165, 180, 0.8)",
-                                                                                    railBg: "rgba(100, 116, 139, 0.4)",
-                                                                                    railHoverBg: "rgba(100, 116, 139, 0.6)",
-                                                                                    handleColor: "rgba(96, 165, 180, 0.9)",
-                                                                                    handleActiveColor: "rgba(96, 165, 180, 1)",
-                                                                                    dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
-                                                                                }
-                                                                            }
-                                                                        }}
-                                                                    >
-                                                                        <Slider
-                                                                            min={5}
-                                                                            max={40}
-                                                                            value={range}
-                                                                            onChange={(v) => setTrackRangeInBox(prev => ({ ...prev, [track.id]: v }))}
-                                                                            style={{ margin: 0 }}
-                                                                        />
-                                                                    </ConfigProvider>
-                                                                </div>
-                                                            }
-                                                            trigger="click"
-                                                            placement="bottom"
-                                                            overlayInnerStyle={{ padding: 0 }}
-                                                            overlayStyle={{ background: "transparent" }}
-                                                        >
-                                                            <span
-                                                                style={{ display: "inline-block", cursor: "pointer", lineHeight: 0, verticalAlign: "top" }}
-                                                                onClick={(e) => {
-                                                                    if ((e.target as HTMLElement).closest?.(".ant-tag-close-icon")) return;
-                                                                    setBoxTagPopoverOpenTrackId(prev => prev === track.id ? null : track.id);
-                                                                }}
-                                                            >
-                                                                {renderTrackTag(track, false, removeFromBox, boxKey)}
-                                                            </span>
-                                                        </Popover>
+                                                        <span key={track.id} style={{ display: "inline-block", lineHeight: 0, verticalAlign: "top" }}>
+                                                            {renderTrackTag(track, false, removeFromBox, boxKey)}
+                                                        </span>
                                                     );
                                                 })}
                                             </div>
                                         );
                                     })}
+                                    </div>
+                                    {/* Gamma slider: controls original tracks when boxes empty, formula score when boxes have values */}
+                                    <div style={{ marginTop: "10px" }}>
+                                        <div style={{
+                                            display: "flex",
+                                            justifyContent: "space-between",
+                                            alignItems: "center",
+                                            marginBottom: "4px"
+                                        }}>
+                                            <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.7)" }}>
+                                                Gamma
+                                            </span>
+                                            <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)" }}>
+                                                {gammaValue}
+                                            </span>
+                                        </div>
+                                        <ConfigProvider
+                                            theme={{
+                                                components: {
+                                                    Slider: {
+                                                        trackBg: "rgba(96, 165, 180, 0.6)",
+                                                        trackHoverBg: "rgba(96, 165, 180, 0.8)",
+                                                        railBg: "rgba(100, 116, 139, 0.4)",
+                                                        railHoverBg: "rgba(100, 116, 139, 0.6)",
+                                                        handleColor: "rgba(96, 165, 180, 0.9)",
+                                                        handleActiveColor: "rgba(96, 165, 180, 1)",
+                                                        dotActiveBorderColor: "rgba(96, 165, 180, 0.9)",
+                                                    }
+                                                }
+                                            }}
+                                        >
+                                            <Slider
+                                                min={1}
+                                                max={20}
+                                                step={1}
+                                                value={gammaValue}
+                                                onChange={(value) => setGammaValue(value)}
+                                                style={{ margin: "0" }}
+                                            />
+                                        </ConfigProvider>
                                     </div>
                                 </>
                             );
@@ -4049,9 +4022,9 @@ export default function ChromosomeViewer3D({
                             <CloseOutlined />
                         </span>
                         <RadarPlot2D
-                            beadData={beads[selectedBeadIndex]}
-                            trackNames={allTrackNames}
-                            enabledTrackIndices={enabledTrackIndices}
+                            beadData={isFormulaMode && pipelineBeads ? pipelineBeads[selectedBeadIndex] : beads[selectedBeadIndex]}
+                            trackNames={isFormulaMode ? ["Formula Score"] : allTrackNames}
+                            enabledTrackIndices={pipelineEnabledTrackIndices}
                         />
                     </div>
                 )}
