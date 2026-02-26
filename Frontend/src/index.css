@@ -224,6 +224,30 @@ button:focus-visible {
   color: rgba(255, 255, 255, 0.35) !important;
 }
 
+/* Upload modal: sample selector - remove white focus ring */
+.upload-sample-select-wrap .ant-select,
+.upload-sample-select-wrap .ant-select-selector,
+.upload-sample-select-wrap .ant-select-focused .ant-select-selector,
+.upload-sample-select-wrap .ant-select-open .ant-select-selector,
+.upload-sample-select-wrap .rc-select .rc-select-selector,
+.upload-sample-select-wrap .ant-select-selection-search input,
+.upload-sample-select-wrap .ant-select-selection-item,
+.upload-sample-select-wrap .ant-select .rc-select-selection-item {
+  box-shadow: none !important;
+  outline: none !important;
+}
+.upload-sample-select-wrap .ant-select-focused .ant-select-selector,
+.upload-sample-select-wrap .ant-select-open .ant-select-selector {
+  border-color: rgba(100, 116, 139, 0.6) !important;
+}
+.upload-sample-select-wrap .ant-select:focus,
+.upload-sample-select-wrap .ant-select:focus-within,
+.upload-sample-select-wrap .ant-select *:focus,
+.upload-sample-select-wrap .ant-select *:focus-visible {
+  box-shadow: none !important;
+  outline: none !important;
+}
+
 /* Upload modal: track delete button - theme color, not red */
 .upload-delete-track-btn,
 .upload-delete-track-btn:hover {

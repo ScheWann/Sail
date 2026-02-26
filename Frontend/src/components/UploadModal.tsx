@@ -532,6 +532,9 @@ function UploadModal({ open, onClose }: UploadModalProps) {
       colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
       colorText: 'rgba(255, 255, 255, 0.85)',
       colorBgContainer: 'rgba(55, 65, 81, 0.9)',
+      colorBgElevated: 'rgba(45, 55, 72, 0.98)',
+      controlOutline: 'transparent',
+      controlOutlineWidth: 0,
     },
     components: {
       Modal: {
@@ -556,6 +559,10 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         colorBorder: 'rgba(100, 116, 139, 0.6)',
         colorText: 'rgba(255, 255, 255, 0.85)',
         colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
+        activeBorderColor: 'rgba(100, 116, 139, 0.6)',
+        activeShadow: 'none',
+        controlOutline: 'transparent',
+        controlOutlineWidth: 0,
       },
       Input: {
         colorBgContainer: 'rgba(55, 65, 81, 0.9)',
@@ -588,6 +595,15 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             border-color: rgba(100, 116, 139, 0.6) !important;
             background-color: rgba(55, 65, 81, 0.9) !important;
             color: rgba(255, 255, 255, 0.85) !important;
+            box-shadow: none !important;
+            outline: none !important;
+          }
+          .upload-sample-select-wrap .ant-select-focused .ant-select-selector,
+          .upload-sample-select-wrap .ant-select-focused .rc-select-selector,
+          .upload-sample-select-wrap .ant-select-open .ant-select-selector,
+          .upload-sample-select-wrap .ant-select-open .rc-select-selector {
+            box-shadow: none !important;
+            outline: none !important;
           }
           .upload-sample-select-wrap .ant-select-selection-placeholder,
           .upload-sample-select-wrap .rc-select-selection-placeholder,
@@ -611,6 +627,18 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           .upload-sample-select-wrap .ant-select-disabled .ant-select-suffix,
           .upload-sample-select-wrap .ant-select-disabled .ant-select-arrow {
             color: rgba(255, 255, 255, 0.35) !important;
+          }
+          .upload-sample-select-dropdown.ant-select-dropdown {
+            background: rgba(45, 55, 72, 0.98) !important;
+          }
+          .upload-sample-select-dropdown .ant-select-item,
+          .upload-sample-select-dropdown .rc-virtual-list-holder-inner .ant-select-item {
+            color: rgba(255, 255, 255, 0.85) !important;
+          }
+          .upload-sample-select-dropdown .ant-select-item-option-active,
+          .upload-sample-select-dropdown .ant-select-item-option-selected {
+            background: rgba(96, 165, 180, 0.25) !important;
+            color: rgba(255, 255, 255, 0.95) !important;
           }
         `}</style>
       )}
@@ -688,6 +716,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           <div className="upload-sample-select-wrap">
             <Select
               className="upload-sample-select"
+              popupClassName="upload-sample-select-dropdown"
               style={{ width: '100%' }}
               suffixIcon={<DownOutlined style={{ color: 'rgba(255, 255, 255, 0.45)' }} />}
               value={parsedMeta?.sampleIds?.length ? (selectedSampleId ?? parsedMeta.sampleIds[0]) : undefined}
