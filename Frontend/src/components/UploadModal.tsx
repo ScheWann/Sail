@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress, ConfigProvider } from 'antd';
-import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined, ClockCircleOutlined } from '@ant-design/icons';
+import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined, ClockCircleOutlined, DownOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useLoading } from '../contexts/LoadingContext';
 import apiClient from '../api/client';
@@ -257,12 +257,12 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     let storedSessionId: string | null = null;
     try {
       const tracks: UploadedTrack[] = [];
-      const validBigwigs = bigwigFiles.filter((t) => Boolean(t.file && t.name.trim()));
+      const validBigwigs = bigwigFiles.filter((t) => Boolean(t.file));
       const trackProgressBase = 5;
       const trackProgressSpan = 30;
       for (let i = 0; i < validBigwigs.length; i++) {
         const t = validBigwigs[i];
-        const name = t.name!.trim();
+        const name = (t.name?.trim() || t.file?.name || `Track ${i + 1}`).trim();
         const pct = trackProgressBase + (trackProgressSpan * (i + 1)) / Math.max(validBigwigs.length, 1);
         setUploadProgress(pct);
         setUploadStatus(`Processing track: ${name}`);
@@ -412,7 +412,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     if (!parsedMeta || parsedMeta.error) return;
     bigwigFiles.forEach((t, i) => {
       if (t.file && !t.data && !t.loading) {
-        const name = t.name?.trim() || `Track ${i + 1}`;
+        const name = t.name?.trim() || t.file.name || `Track ${i + 1}`;
         processTrackAtIndex(i, t.file, name);
       }
     });
@@ -511,6 +511,15 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           .upload-sample-select-wrap .ant-select-disabled [class*="placeholder"] {
             color: rgba(255, 255, 255, 0.35) !important;
           }
+          .upload-sample-select-wrap .ant-select-suffix,
+          .upload-sample-select-wrap .ant-select-arrow,
+          .upload-sample-select-wrap .rc-select-arrow {
+            color: rgba(255, 255, 255, 0.45) !important;
+          }
+          .upload-sample-select-wrap .ant-select-disabled .ant-select-suffix,
+          .upload-sample-select-wrap .ant-select-disabled .ant-select-arrow {
+            color: rgba(255, 255, 255, 0.35) !important;
+          }
         `}</style>
       )}
       <Modal
@@ -588,6 +597,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             <Select
               className="upload-sample-select"
               style={{ width: '100%' }}
+              suffixIcon={<DownOutlined style={{ color: 'rgba(255, 255, 255, 0.45)' }} />}
               value={parsedMeta?.sampleIds?.length ? (selectedSampleId ?? parsedMeta.sampleIds[0]) : undefined}
               onChange={(v) => setSelectedSampleId(v)}
               disabled={!parsedMeta || !!parsedMeta.error || (parsedMeta.sampleIds?.length ?? 0) < 1}
@@ -607,13 +617,17 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             <Space key={i} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', width: '100%' }}>
               <Upload
                 beforeUpload={(file) => {
-                  const name = (bigwigFiles[i]?.name?.trim() || t.name?.trim() || `Track ${i + 1}`);
+                  const currentName = (bigwigFiles[i]?.name?.trim() || t.name?.trim()) || file.name;
                   const willProcess = !!parsedMeta && !parsedMeta.error;
                   setBigwigFiles((prev) =>
-                    prev.map((item, j) => (j === i ? { ...item, file, loading: willProcess } : item))
+                    prev.map((item, j) =>
+                      j === i
+                        ? { ...item, file, name: item.name?.trim() || file.name, loading: willProcess }
+                        : item
+                    )
                   );
                   if (willProcess) {
-                    processTrackAtIndex(i, file, name);
+                    processTrackAtIndex(i, file, currentName);
                   }
                   return false; // Always accept file; processing happens when CSV is available
                 }}
@@ -622,7 +636,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
                 showUploadList={false}
               >
                 <Button size="small" icon={<UploadOutlined />} style={{ height: 32 }}>
-                  .bigWig
+                  Track
                 </Button>
               </Upload>
               <Input

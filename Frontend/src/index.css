@@ -149,11 +149,11 @@ button:focus-visible {
   border-color: rgba(100, 116, 139, 0.35) !important;
 }
 
-/* Upload modal: default/dashed button hover - match form theme, not white */
+/* Upload modal: default/dashed button hover - antd default blue border */
 .upload-modal .ant-btn-default:hover,
 .upload-modal .ant-btn-dashed:hover {
   background-color: rgba(71, 85, 105, 0.9) !important;
-  border-color: rgba(148, 163, 184, 0.7) !important;
+  border-color: #1677ff !important;
   color: rgba(255, 255, 255, 0.95) !important;
 }
 
