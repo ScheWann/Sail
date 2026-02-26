@@ -3846,7 +3846,7 @@ function ChromosomeViewerPanel({
                                 }}
                             >
                                 <Select
-                                    placeholder={sessionId && !uploadChromHMMCsv ? "No ChromHMM file" : "Select a state"}
+                                    placeholder={sessionId && !uploadChromHMMCsv ? "No file" : "Select a state"}
                                     size="small"
                                     value={selectedChromHMMState}
                                     onChange={setSelectedChromHMMState}

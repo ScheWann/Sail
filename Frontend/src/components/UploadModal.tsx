@@ -841,7 +841,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         <Form.Item
           label={
             <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
-              Hi-C CSV
+              Hi-C
             </span>
           }
         >
