@@ -136,6 +136,70 @@ button:focus-visible {
   display: none;
 }
 
+/* Upload modal: no mask/wrapper overlay - keep page as-is behind form */
+.upload-modal .ant-modal-wrap {
+  background: transparent !important;
+}
+
+/* Upload modal: disabled primary button - match form theme, not antd default blue */
+.upload-submit-btn.ant-btn-disabled,
+.upload-submit-btn:disabled {
+  background-color: rgba(50, 60, 80, 0.7) !important;
+  color: rgba(255, 255, 255, 0.35) !important;
+  border-color: rgba(100, 116, 139, 0.35) !important;
+}
+
+/* Upload modal: default/dashed button hover - match form theme, not white */
+.upload-modal .ant-btn-default:hover,
+.upload-modal .ant-btn-dashed:hover {
+  background-color: rgba(71, 85, 105, 0.9) !important;
+  border-color: rgba(148, 163, 184, 0.7) !important;
+  color: rgba(255, 255, 255, 0.95) !important;
+}
+
+/* Upload modal: sample selector - theme border and placeholder */
+.upload-sample-select-wrap .ant-select,
+.upload-sample-select-wrap .ant-select-selector,
+.upload-sample-select-wrap .ant-select-selection,
+.upload-sample-select-wrap .rc-select-selector,
+.upload-sample-select.ant-select,
+.upload-sample-select.ant-select .ant-select-selector,
+.upload-sample-select.ant-select .ant-select-selection,
+.upload-sample-select.ant-select .rc-select-selector {
+  border-color: rgba(100, 116, 139, 0.6) !important;
+  background-color: rgba(55, 65, 81, 0.9) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+.upload-sample-select-wrap .ant-select-selection-placeholder,
+.upload-sample-select-wrap .rc-select-selection-placeholder,
+.upload-sample-select-wrap [class*="placeholder"],
+.upload-sample-select.ant-select .ant-select-selection-placeholder,
+.upload-sample-select.ant-select .rc-select-selection-placeholder,
+.upload-sample-select.ant-select [class*="placeholder"] {
+  color: rgba(255, 255, 255, 0.45) !important;
+}
+.upload-sample-select-wrap .ant-select-disabled .ant-select-selector,
+.upload-sample-select-wrap .ant-select-disabled .rc-select-selector,
+.upload-sample-select.ant-select-disabled .ant-select-selector,
+.upload-sample-select.ant-select-disabled .rc-select-selector {
+  border-color: rgba(100, 116, 139, 0.35) !important;
+  background-color: rgba(50, 60, 80, 0.6) !important;
+}
+.upload-sample-select-wrap .ant-select-disabled .ant-select-selection-placeholder,
+.upload-sample-select-wrap .ant-select-disabled [class*="placeholder"],
+.upload-sample-select.ant-select-disabled .ant-select-selection-placeholder {
+  color: rgba(255, 255, 255, 0.35) !important;
+}
+
+/* Upload modal: track delete button - theme color, not red */
+.upload-delete-track-btn,
+.upload-delete-track-btn:hover {
+  color: rgba(255, 255, 255, 0.5) !important;
+}
+.upload-delete-track-btn:hover {
+  color: rgba(148, 163, 184, 0.95) !important;
+}
+
 /* Example panel slide-in animation (right-side comparison view) */
 @keyframes examplePanelSlideIn {
   from {

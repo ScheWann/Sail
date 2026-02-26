@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress, ConfigProvider } from 'antd';
-import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useLoading } from '../contexts/LoadingContext';
 import apiClient from '../api/client';
@@ -435,6 +435,12 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     !hasLoadingTracks;
 
   const uploadModalTheme = {
+    token: {
+      colorBorder: 'rgba(100, 116, 139, 0.6)',
+      colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
+      colorText: 'rgba(255, 255, 255, 0.85)',
+      colorBgContainer: 'rgba(55, 65, 81, 0.9)',
+    },
     components: {
       Modal: {
         contentBg: 'rgba(30, 41, 59, 0.98)',
@@ -474,26 +480,52 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         colorPrimaryBorder: 'rgba(96, 165, 180, 0.5)',
       },
       Progress: {
-        colorPrimary: '#00d9ff',
+        colorPrimary: 'rgba(96, 165, 180, 0.85)',
       },
     },
   };
 
   return (
     <ConfigProvider theme={uploadModalTheme}>
+      {open && (
+        <style>{`
+          .upload-sample-select-wrap .ant-select-selector,
+          .upload-sample-select-wrap .ant-select .ant-select-selector,
+          .upload-sample-select-wrap .rc-select-selector,
+          .upload-sample-select-wrap .rc-select .rc-select-selector {
+            border-color: rgba(100, 116, 139, 0.6) !important;
+            background-color: rgba(55, 65, 81, 0.9) !important;
+            color: rgba(255, 255, 255, 0.85) !important;
+          }
+          .upload-sample-select-wrap .ant-select-selection-placeholder,
+          .upload-sample-select-wrap .rc-select-selection-placeholder,
+          .upload-sample-select-wrap [class*="placeholder"] {
+            color: rgba(255, 255, 255, 0.45) !important;
+          }
+          .upload-sample-select-wrap .ant-select-disabled .ant-select-selector,
+          .upload-sample-select-wrap .ant-select-disabled .rc-select-selector {
+            border-color: rgba(100, 116, 139, 0.35) !important;
+            background-color: rgba(50, 60, 80, 0.6) !important;
+          }
+          .upload-sample-select-wrap .ant-select-disabled .ant-select-selection-placeholder,
+          .upload-sample-select-wrap .ant-select-disabled [class*="placeholder"] {
+            color: rgba(255, 255, 255, 0.35) !important;
+          }
+        `}</style>
+      )}
       <Modal
         title="Upload Data"
         open={open}
         onCancel={submitting ? () => {} : onClose}
         closable={!submitting}
+        mask={false}
         maskClosable={!submitting}
         width={580}
         footer={null}
         destroyOnClose
         className="upload-modal"
         styles={{
-          mask: { backgroundColor: 'rgba(0, 0, 0, 0.25)' },
-          wrapper: { backgroundColor: 'rgba(30, 41, 59, 0.92)' },
+          wrapper: { backgroundColor: 'transparent' },
           header: { backgroundColor: 'rgba(30, 41, 59, 0.92)', color: 'rgba(255, 255, 255, 0.9)', paddingBottom: 10, borderBottom: '1px solid rgba(100, 116, 139, 0.3)' },
           body: { maxHeight: '70vh', overflowY: 'auto', overflowX: 'hidden', backgroundColor: 'rgba(30, 41, 59, 0.92)', color: 'rgba(255, 255, 255, 0.85)' },
         }}
@@ -516,7 +548,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             style={{ borderColor: 'rgba(100, 116, 139, 0.6)', background: 'rgba(30, 41, 59, 0.5)' }}
           >
             <p className="ant-upload-drag-icon">
-              <UploadOutlined style={{ fontSize: 32, color: '#00d9ff' }} />
+              <UploadOutlined style={{ fontSize: 32, color: 'rgba(96, 165, 180, 0.85)' }} />
             </p>
             <p className="ant-upload-text" style={{ color: 'rgba(255, 255, 255, 0.42)' }}>Click or drag .csv file here</p>
             <p className="ant-upload-hint" style={{ color: 'rgba(255, 255, 255, 0.5)' }}>
@@ -527,13 +559,13 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             <div style={{ marginTop: 8 }}>
               {csvLoading ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+                  <LoadingOutlined spin style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
                   <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>Loading {positionFile.name}...</Text>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14, flexShrink: 0 }} />
+                    <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14, flexShrink: 0 }} />
                     <Text style={{ color: 'rgba(255, 255, 255, 0.85)' }}>{positionFile.name}</Text>
                     {parsedMeta?.error && (
                       <Text style={{ color: '#ff6b6b', marginLeft: 0 }}>— {parsedMeta.error}</Text>
@@ -550,17 +582,24 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           )}
         </Form.Item>
 
-        {/* 2. Sample selection (when multiple samples) */}
-        {parsedMeta && parsedMeta.sampleIds.length > 1 && (
-          <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>Select sample to view</span>}>
+        {/* 2. Sample selection - always visible, disabled until CSV with samples */}
+        <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>Select sample to view</span>}>
+          <div className="upload-sample-select-wrap">
             <Select
+              className="upload-sample-select"
               style={{ width: '100%' }}
-              value={selectedSampleId ?? parsedMeta.sampleIds[0]}
+              value={parsedMeta?.sampleIds?.length ? (selectedSampleId ?? parsedMeta.sampleIds[0]) : undefined}
               onChange={(v) => setSelectedSampleId(v)}
-              options={parsedMeta.sampleIds.map((id) => ({ label: `Sample ${id}`, value: id }))}
+              disabled={!parsedMeta || !!parsedMeta.error || (parsedMeta.sampleIds?.length ?? 0) < 1}
+              placeholder={!parsedMeta || (parsedMeta.sampleIds?.length ?? 0) < 1 ? 'Upload position CSV first' : undefined}
+              options={
+                parsedMeta?.sampleIds?.length
+                  ? parsedMeta.sampleIds.map((id) => ({ label: `Sample ${id}`, value: id }))
+                  : []
+              }
             />
-          </Form.Item>
-        )}
+          </div>
+        </Form.Item>
 
         {/* 3. Optional: bigWig Tracks */}
         <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>Tracks</span>}>
@@ -568,12 +607,15 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             <Space key={i} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', width: '100%' }}>
               <Upload
                 beforeUpload={(file) => {
-                  updateBigwigTrack(i, 'file', file);
-                  if (parsedMeta && !parsedMeta.error) {
-                    const name = (bigwigFiles[i]?.name?.trim() || t.name?.trim() || `Track ${i + 1}`);
+                  const name = (bigwigFiles[i]?.name?.trim() || t.name?.trim() || `Track ${i + 1}`);
+                  const willProcess = !!parsedMeta && !parsedMeta.error;
+                  setBigwigFiles((prev) =>
+                    prev.map((item, j) => (j === i ? { ...item, file, loading: willProcess } : item))
+                  );
+                  if (willProcess) {
                     processTrackAtIndex(i, file, name);
                   }
-                  return false;
+                  return false; // Always accept file; processing happens when CSV is available
                 }}
                 maxCount={1}
                 accept=".bigwig,.bw"
@@ -589,22 +631,29 @@ function UploadModal({ open, onClose }: UploadModalProps) {
                 onChange={(e) => updateBigwigTrack(i, 'name', e.target.value)}
                 style={{ width: 180, height: 32 }}
               />
-              {t.file && (
-                <Progress
-                  percent={t.data ? 100 : t.loading ? 50 : 0}
-                  status={t.data ? 'success' : t.loading ? 'active' : 'exception'}
-                  size="small"
-                  showInfo={false}
-                  style={{ width: 70, margin: 0 }}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {t.file && (
+                  <>
+                    {t.loading ? (
+                      <LoadingOutlined spin style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
+                    ) : t.data ? (
+                      <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
+                    ) : (
+                      <ClockCircleOutlined
+                        style={{ color: 'rgba(255, 255, 255, 0.45)', fontSize: 14 }}
+                        title="Upload position CSV to process"
+                      />
+                    )}
+                  </>
+                )}
+                <Button
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  onClick={() => removeBigwigTrack(i)}
+                  style={{ height: 32, minWidth: 32, padding: 0, color: 'rgba(255, 255, 255, 0.5)' }}
+                  className="upload-delete-track-btn"
                 />
-              )}
-              <Button
-                type="text"
-                danger
-                icon={<DeleteOutlined />}
-                onClick={() => removeBigwigTrack(i)}
-                style={{ height: 32 }}
-              />
+              </div>
             </Space>
           ))}
           <Button type="dashed" onClick={addBigwigTrack} icon={<PlusOutlined />} block>
@@ -635,9 +684,9 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           {chromHMMFile && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
               {chromHMMLoading ? (
-                <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+                <LoadingOutlined spin style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
               ) : (
-                <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14 }} />
+                <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
               )}
               <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{chromHMMFile.name}</Text>
             </div>
@@ -673,9 +722,9 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           {distanceMatrixFile && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
               {npzLoading ? (
-                <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+                <LoadingOutlined spin style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
               ) : (
-                <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14 }} />
+                <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
               )}
               <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{distanceMatrixFile.name}</Text>
             </div>
@@ -693,6 +742,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
 
         <Form.Item>
           <Button
+            className="upload-submit-btn"
             type="primary"
             onClick={handleSubmit}
             loading={submitting}
