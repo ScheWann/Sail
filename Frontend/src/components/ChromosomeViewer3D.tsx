@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
@@ -1042,6 +1042,18 @@ function EnhancerTSSConnections({
     );
 }
 
+// Invisible component: calls onFirstPaint once after first frame with content (used to hide loading overlay only after 3D has painted)
+function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => void; hasContent: boolean }) {
+    const fired = useRef(false);
+    useFrame(() => {
+        if (hasContent && !fired.current) {
+            fired.current = true;
+            onFirstPaint();
+        }
+    });
+    return null;
+}
+
 // Main 3D scene component
 function ChromosomeScene({
     beads,
@@ -1070,6 +1082,7 @@ function ChromosomeScene({
     onAddEnhancerCancel,
     tssPosition,
     highlightedTADRange,
+    onFirstPaint,
 }: {
     beads: BeadData[];
     selectedBeadIndex: number | null;
@@ -1097,9 +1110,13 @@ function ChromosomeScene({
     onAddEnhancerCancel: () => void;
     tssPosition: number | null;
     highlightedTADRange?: { start: number; end: number } | null;
+    onFirstPaint?: () => void;
 }) {
     return (
         <group>
+            {onFirstPaint != null && (
+                <FirstFrameNotifier onFirstPaint={onFirstPaint} hasContent={(beads?.length ?? 0) > 0} />
+            )}
             {/* Individual bead spheres */}
             <BeadsDisplay
                 beads={beads}
@@ -2579,92 +2596,152 @@ function ChromosomeViewerPanel({
                 };
             }).filter(info => info !== null);
 
-            // Load track data from local JSON (same as main view) for consistent rendering
+            // Show loading state immediately for all samples we're about to load
+            const keysToLoad = samplesInfo.filter(info => !selectedSamplesData[info.key]).map(info => info.key);
+            if (keysToLoad.length > 0) {
+                setLoadingSamples(prev => new Set([...prev, ...keysToLoad]));
+            }
+
+            // Load track data - from upload session (IndexedDB) or static files
             let tracksData: TracksBinnedDataResponse | null = null;
+            let allSampleDataParsed: SampleData[] | null = null;
+
             try {
-                const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
-                const tracksResponse = await fetch(tracksJsonPath);
-                const tracksJson = await tracksResponse.json();
-
-                // Transform JSON data to match TracksBinnedDataResponse interface
-                tracksData = {
-                    cell_line: cellLine,
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    bin_size: tracksJson.region.bin_size,
-                    normalized: normalize,
-                    tracks: {}
-                };
-
-                // Add each track's data (use normalized if requested, otherwise raw)
-                for (const trackName of trackNames) {
-                    if (tracksJson.tracks[trackName]) {
-                        const trackDataValues = normalize
-                            ? tracksJson.tracks[trackName].normalized
-                            : tracksJson.tracks[trackName].raw;
-
-                        tracksData.tracks[trackName] = {
-                            data: trackDataValues
-                        };
+                if (sessionId) {
+                    // Upload mode: load from IndexedDB
+                    const session = await getUploadSession(sessionId);
+                    if (!session) {
+                        message.error('Upload session not found. Please upload again.');
+                        setLoadingSamples(new Set());
+                        return;
                     }
+                    tracksData = {
+                        cell_line: session.cellLine,
+                        chrId: session.chrId,
+                        start_value: session.startValue,
+                        end_value: session.endValue,
+                        bin_size: session.resolution,
+                        normalized: normalize,
+                        tracks: {},
+                    };
+                    for (const t of session.tracks) {
+                        tracksData.tracks[t.name] = { data: t.data };
+                    }
+                    Object.assign(tracksData.tracks, encodeTracksDataState);
+
+                    // Parse position CSV from session (same logic as main fetchData)
+                    const positionLines = session.positionCsvText.trim().split('\n');
+                    const headers = positionLines[0].toLowerCase().split(',').map((h) => h.trim());
+                    const idCol = headers.find((h) => h === 'id' || h === 'pid') || headers[0];
+                    const colIdx = (name: string) => headers.indexOf(name);
+                    allSampleDataParsed = [];
+                    for (let i = 1; i < positionLines.length; i++) {
+                        const values = positionLines[i].split(',').map((v) => v.trim());
+                        if (values.length < 9) continue;
+                        const x = parseFloat(values[colIdx('x')] ?? values[6]);
+                        const y = parseFloat(values[colIdx('y')] ?? values[7]);
+                        const z = parseFloat(values[colIdx('z')] ?? values[8]);
+                        allSampleDataParsed.push({
+                            pid: parseInt(values[colIdx(idCol)] || values[0], 10),
+                            cell_line: values[colIdx('cell_line')] || values[1],
+                            chrId: values[colIdx('chrid')] || values[2],
+                            sampleId: parseInt(values[colIdx('sampleid')] || values[3], 10),
+                            start_value: parseInt(values[colIdx('start_value')] || values[4], 10),
+                            end_value: parseInt(values[colIdx('end_value')] || values[5], 10),
+                            x: Number.isFinite(x) ? x : 0,
+                            y: Number.isFinite(y) ? y : 0,
+                            z: Number.isFinite(z) ? z : 0,
+                        });
+                    }
+                } else {
+                    // Example mode: load from static files
+                    const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
+                    const tracksResponse = await fetch(tracksJsonPath);
+                    const tracksJson = await tracksResponse.json();
+
+                    tracksData = {
+                        cell_line: cellLine,
+                        chrId: chrId,
+                        start_value: startValue,
+                        end_value: endValue,
+                        bin_size: tracksJson.region.bin_size,
+                        normalized: normalize,
+                        tracks: {}
+                    };
+
+                    for (const trackName of trackNames) {
+                        if (tracksJson.tracks[trackName]) {
+                            const trackDataValues = normalize
+                                ? tracksJson.tracks[trackName].normalized
+                                : tracksJson.tracks[trackName].raw;
+
+                            tracksData.tracks[trackName] = {
+                                data: trackDataValues
+                            };
+                        }
+                    }
+                    Object.assign(tracksData.tracks, encodeTracksDataState);
                 }
-                // Merge ENCODE tracks (from IndexedDB processing)
-                Object.assign(tracksData.tracks, encodeTracksDataState);
             } catch (error) {
                 console.error('Error loading tracks data:', error);
+                setLoadingSamples(new Set());
                 return;
             }
 
-            if (!tracksData) return;
+            if (!tracksData) {
+                setLoadingSamples(new Set());
+                return;
+            }
 
             // Load data for samples that aren't already loaded
             const loadingKeys = new Set<string>();
 
-            // Start loading sample positions in parallel
             const loadPromises = samplesInfo.map(async (info) => {
                 if (info && !selectedSamplesData[info.key]) {
                     loadingKeys.add(info.key);
                     try {
-                        // Load sample position data from local CSV (same as main view)
-                        const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
-                        const positionResponse = await fetch(positionCsvPath);
-                        const positionText = await positionResponse.text();
+                        let sampleData: SampleData[];
+                        if (sessionId && allSampleDataParsed) {
+                            sampleData = allSampleDataParsed
+                                .filter(d => d.sampleId === info.sampleId)
+                                .sort((a, b) => a.start_value - b.start_value);
+                        } else {
+                            const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
+                            const positionResponse = await fetch(positionCsvPath);
+                            const positionText = await positionResponse.text();
 
-                        // Parse CSV
-                        const positionLines = positionText.trim().split('\n');
-                        const allSampleData: SampleData[] = [];
+                            const positionLines = positionText.trim().split('\n');
+                            const allSampleData: SampleData[] = [];
 
-                        for (let i = 1; i < positionLines.length; i++) {
-                            const values = positionLines[i].split(',');
-                            allSampleData.push({
-                                pid: parseInt(values[0]),
-                                cell_line: values[1],
-                                chrId: values[2],
-                                sampleId: parseInt(values[3]),
-                                start_value: parseInt(values[4]),
-                                end_value: parseInt(values[5]),
-                                x: parseFloat(values[6]),
-                                y: parseFloat(values[7]),
-                                z: parseFloat(values[8])
-                            });
+                            for (let i = 1; i < positionLines.length; i++) {
+                                const values = positionLines[i].split(',');
+                                allSampleData.push({
+                                    pid: parseInt(values[0]),
+                                    cell_line: values[1],
+                                    chrId: values[2],
+                                    sampleId: parseInt(values[3]),
+                                    start_value: parseInt(values[4]),
+                                    end_value: parseInt(values[5]),
+                                    x: parseFloat(values[6]),
+                                    y: parseFloat(values[7]),
+                                    z: parseFloat(values[8])
+                                });
+                            }
+                            sampleData = allSampleData
+                                .filter(d => d.sampleId === info.sampleId)
+                                .sort((a, b) => a.start_value - b.start_value);
                         }
-
-                        // Filter by sampleId and sort by genomic position
-                        const sampleData = allSampleData
-                            .filter(d => d.sampleId === info.sampleId)
-                            .sort((a, b) => a.start_value - b.start_value);
 
                         if (sampleData.length === 0) {
                             throw new Error(`No data found for sampleId: ${info.sampleId}`);
                         }
 
-                        // Match beads to tracks using same logic as main view (include ENCODE tracks)
                         const beadsData = matchBeadsToTracks(sampleData, tracksData!, allTrackNames);
                         return { key: info.key, data: beadsData };
                     } catch (error) {
                         console.error(`Error loading sample ${info.sampleId}:`, error);
                         message.error(`Failed to load sample ${info.sampleId}`);
+                        setLoadingSamples(prev => { const n = new Set(prev); n.delete(info.key); return n; });
                         return null;
                     } finally {
                         loadingKeys.delete(info.key);
@@ -2675,7 +2752,6 @@ function ChromosomeViewerPanel({
 
             setLoadingSamples(loadingKeys);
 
-            // Wait for all loads to complete and update state once
             const results = await Promise.all(loadPromises);
             const updates: { [key: string]: BeadData[] } = {};
             results.forEach(result => {
@@ -2687,11 +2763,11 @@ function ChromosomeViewerPanel({
             if (Object.keys(updates).length > 0) {
                 setSelectedSamplesData(prev => ({ ...prev, ...updates }));
             }
-            setLoadingSamples(new Set());
+            // Do NOT clear loadingSamples here - each slot clears itself via onFirstPaint when 3D has painted
         };
 
         loadSamples();
-    }, [showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, encodeTracksDataState, allTrackNames]);
+    }, [sessionId, showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, encodeTracksDataState, allTrackNames]);
 
     // Handle show sample comparison button click
     const handleShowSampleComparison = useCallback(() => {
@@ -3308,25 +3384,14 @@ function ChromosomeViewerPanel({
                                     Sample {subtype.medoid_sample_index}
                                 </div>
 
-                                {isLoading || !sampleBeads || sampleBeads.length === 0 ? (
-                                    <div style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        height: "100%",
-                                        width: "100%",
-                                        color: "#fff"
-                                    }}>
-                                        {isLoading ? <Spin size="small" /> : <span style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)" }}>No data</span>}
-                                    </div>
-                                ) : (
-                                    <>
-                                        <Canvas
-                                            camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                                            style={{ width: "100%", height: "100%", background: "#0a1929" }}
-                                        >
+                                {/* Canvas pre-mounted so WebGL is ready when data arrives; beads update triggers instant re-render */}
+                                <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
+                                    <Canvas
+                                        camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                                        style={{ width: "100%", height: "100%", background: "#0a1929" }}
+                                    >
                                         <ChromosomeScene
-                                            beads={sampleBeads}
+                                            beads={sampleBeads ?? []}
                                             selectedBeadIndex={null}
                                             onBeadClick={() => { }}
                                             onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
@@ -3350,9 +3415,11 @@ function ChromosomeViewerPanel({
                                                 onAddEnhancerCancel={() => { }}
                                                 tssPosition={tssPosition}
                                                 highlightedTADRange={highlightedTADByView[key] || null}
+                                                onFirstPaint={() => setLoadingSamples(prev => { const n = new Set(prev); n.delete(key); return n; })}
                                             />
                                             <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
-                                        </Canvas>
+                                    </Canvas>
+                                    {sampleBeads && sampleBeads.length > 0 && (
                                         <BeadDistanceHeatmap
                                             beads={sampleBeads}
                                             size={100}
@@ -3372,7 +3439,41 @@ function ChromosomeViewerPanel({
                                             endValue={endValue}
                                             binSize={initialTracksDataState?.bin_size ?? 5000}
                                         />
-                                    </>
+                                    )}
+                                </div>
+
+                                {/* Loading overlay - shown while fetching; Canvas initializes underneath */}
+                                {isLoading && (
+                                    <div style={{
+                                        position: "absolute",
+                                        inset: 0,
+                                        zIndex: 5,
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        background: "#0a1929",
+                                    }}>
+                                        <div className="loading-indicator-3d" />
+                                        <span style={{ marginTop: "8px", fontSize: "10px", color: "rgba(255,255,255,0.7)" }}>
+                                            Loading...
+                                        </span>
+                                    </div>
+                                )}
+
+                                {/* No data overlay - when loading finished but no beads */}
+                                {!isLoading && (!sampleBeads || sampleBeads.length === 0) && (
+                                    <div style={{
+                                        position: "absolute",
+                                        inset: 0,
+                                        zIndex: 5,
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        background: "#0a1929",
+                                    }}>
+                                        <span style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)" }}>No data</span>
+                                    </div>
                                 )}
                             </div>
                         );
