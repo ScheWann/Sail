@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress } from 'antd';
+import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress, ConfigProvider } from 'antd';
 import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useLoading } from '../contexts/LoadingContext';
@@ -434,24 +434,76 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     allTracksReady &&
     !hasLoadingTracks;
 
+  const uploadModalTheme = {
+    components: {
+      Modal: {
+        contentBg: 'rgba(30, 41, 59, 0.98)',
+        headerBg: 'rgba(30, 41, 59, 0.98)',
+        titleColor: 'rgba(255, 255, 255, 0.9)',
+        colorText: 'rgba(255, 255, 255, 0.85)',
+        colorIcon: 'rgba(255, 255, 255, 0.6)',
+        colorIconHover: 'rgba(255, 255, 255, 0.9)',
+      },
+      Form: {
+        labelColor: 'rgba(255, 255, 255, 0.85)',
+        colorText: 'rgba(255, 255, 255, 0.85)',
+        colorTextDescription: 'rgba(255, 255, 255, 0.5)',
+      },
+      Upload: {
+        colorBorder: 'rgba(100, 116, 139, 0.6)',
+        colorFillAlter: 'rgba(30, 41, 59, 0.6)',
+      },
+      Select: {
+        colorBgContainer: 'rgba(55, 65, 81, 0.9)',
+        colorBorder: 'rgba(100, 116, 139, 0.6)',
+        colorText: 'rgba(255, 255, 255, 0.85)',
+        colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
+      },
+      Input: {
+        colorBgContainer: 'rgba(55, 65, 81, 0.9)',
+        colorBorder: 'rgba(100, 116, 139, 0.6)',
+        colorText: 'rgba(255, 255, 255, 0.85)',
+        colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
+      },
+      Button: {
+        defaultBg: 'rgba(55, 65, 81, 0.9)',
+        defaultBorderColor: 'rgba(100, 116, 139, 0.6)',
+        defaultColor: 'rgba(255, 255, 255, 0.85)',
+        colorPrimary: 'rgba(96, 165, 180, 0.75)',
+        colorPrimaryHover: 'rgba(110, 180, 195, 0.85)',
+        colorPrimaryBorder: 'rgba(96, 165, 180, 0.5)',
+      },
+      Progress: {
+        colorPrimary: '#00d9ff',
+      },
+    },
+  };
+
   return (
-    <Modal
-      title="Upload Data"
-      open={open}
-      onCancel={submitting ? () => {} : onClose}
-      closable={!submitting}
-      maskClosable={!submitting}
-      width={580}
-      footer={null}
-      destroyOnClose
-      styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
-    >
-      <Form form={form} layout="vertical">
+    <ConfigProvider theme={uploadModalTheme}>
+      <Modal
+        title="Upload Data"
+        open={open}
+        onCancel={submitting ? () => {} : onClose}
+        closable={!submitting}
+        maskClosable={!submitting}
+        width={580}
+        footer={null}
+        destroyOnClose
+        className="upload-modal"
+        styles={{
+          mask: { backgroundColor: 'rgba(0, 0, 0, 0.25)' },
+          wrapper: { backgroundColor: 'rgba(30, 41, 59, 0.92)' },
+          header: { backgroundColor: 'rgba(30, 41, 59, 0.92)', color: 'rgba(255, 255, 255, 0.9)', paddingBottom: 10, borderBottom: '1px solid rgba(100, 116, 139, 0.3)' },
+          body: { maxHeight: '70vh', overflowY: 'auto', overflowX: 'hidden', backgroundColor: 'rgba(30, 41, 59, 0.92)', color: 'rgba(255, 255, 255, 0.85)' },
+        }}
+      >
+        <Form form={form} layout="vertical">
         {/* 1. Required: 3D Position CSV */}
         <Form.Item
           label={
-            <span>
-              <Text strong>3D Position CSV</Text>
+            <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
+              3D Position CSV
             </span>
           }
           required
@@ -461,39 +513,38 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             maxCount={1}
             accept=".csv"
             showUploadList={false}
+            style={{ borderColor: 'rgba(100, 116, 139, 0.6)', background: 'rgba(30, 41, 59, 0.5)' }}
           >
             <p className="ant-upload-drag-icon">
               <UploadOutlined style={{ fontSize: 32, color: '#00d9ff' }} />
             </p>
-            <p className="ant-upload-text">Click or drag .csv file here</p>
-            <p className="ant-upload-hint">
+            <p className="ant-upload-text" style={{ color: 'rgba(255, 255, 255, 0.42)' }}>Click or drag .csv file here</p>
+            <p className="ant-upload-hint" style={{ color: 'rgba(255, 255, 255, 0.5)' }}>
               Columns: id, cell_line, chrid, sampleid, start_value, end_value, x, y, z
             </p>
           </Upload.Dragger>
           {positionFile && (
-            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ marginTop: 8 }}>
               {csvLoading ? (
-                <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
-                  <Text type="secondary">Loading {positionFile.name}...</Text>
-                </>
+                  <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>Loading {positionFile.name}...</Text>
+                </div>
               ) : (
-                <>
-                  <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
-                  <Text type="secondary">
-                    {positionFile.name}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14, flexShrink: 0 }} />
+                    <Text style={{ color: 'rgba(255, 255, 255, 0.85)' }}>{positionFile.name}</Text>
                     {parsedMeta?.error && (
-                      <Text type="danger" style={{ marginLeft: 8 }}>
-                        — {parsedMeta.error}
-                      </Text>
+                      <Text style={{ color: '#ff6b6b', marginLeft: 0 }}>— {parsedMeta.error}</Text>
                     )}
-                    {parsedMeta && !parsedMeta.error && (
-                      <Text type="success" style={{ marginLeft: 8 }}>
-                        — {parsedMeta.sampleIds.length} sample(s), resolution={parsedMeta.resolution}
-                      </Text>
-                    )}
-                  </Text>
-                </>
+                  </div>
+                  {parsedMeta && !parsedMeta.error && (
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.45)', paddingLeft: 22 }}>
+                      {parsedMeta.sampleIds.length} sample(s), resolution={parsedMeta.resolution}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -501,7 +552,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
 
         {/* 2. Sample selection (when multiple samples) */}
         {parsedMeta && parsedMeta.sampleIds.length > 1 && (
-          <Form.Item label={<Text strong>Select sample to view</Text>}>
+          <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>Select sample to view</span>}>
             <Select
               style={{ width: '100%' }}
               value={selectedSampleId ?? parsedMeta.sampleIds[0]}
@@ -512,7 +563,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         )}
 
         {/* 3. Optional: bigWig Tracks */}
-        <Form.Item label={<Text strong>Tracks</Text>}>
+        <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>Tracks</span>}>
           {bigwigFiles.map((t, i) => (
             <Space key={i} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', width: '100%' }}>
               <Upload
@@ -562,7 +613,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         </Form.Item>
 
         {/* 4. Optional: ChromHMM bigBed */}
-        <Form.Item label={<Text strong>ChromHMM bigBed</Text>}>
+        <Form.Item label={<span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>ChromHMM bigBed</span>}>
           <Upload.Dragger
             beforeUpload={(file) => {
               if (file.name.toLowerCase().endsWith('.bigbed') || file.name.toLowerCase().endsWith('.bb')) {
@@ -577,17 +628,18 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             maxCount={1}
             accept=".bigBed,.bb"
             showUploadList={false}
+            style={{ borderColor: 'rgba(100, 116, 139, 0.6)', background: 'rgba(30, 41, 59, 0.5)' }}
           >
-            <p className="ant-upload-text">Click or drag .bigBed file here</p>
+            <p className="ant-upload-text" style={{ color: 'rgba(255, 255, 255, 0.42)' }}>Click or drag .bigBed file here</p>
           </Upload.Dragger>
           {chromHMMFile && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
               {chromHMMLoading ? (
                 <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
               ) : (
-                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
+                <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14 }} />
               )}
-              <Text type="secondary">{chromHMMFile.name}</Text>
+              <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{chromHMMFile.name}</Text>
             </div>
           )}
         </Form.Item>
@@ -595,9 +647,8 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         {/* 5. Optional: Distance Matrix (NPZ) - for Enhancer Bins & Filter Combination */}
         <Form.Item
           label={
-            <span>
-              <Text strong>Distance Matrix (NPZ)</Text>
-              <Text type="secondary" style={{ marginLeft: 6, fontSize: 12 }}>Optional</Text>
+            <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
+              Distance Matrix
             </span>
           }
         >
@@ -615,17 +666,18 @@ function UploadModal({ open, onClose }: UploadModalProps) {
             maxCount={1}
             accept=".npz"
             showUploadList={false}
+            style={{ borderColor: 'rgba(100, 116, 139, 0.6)', background: 'rgba(30, 41, 59, 0.5)' }}
           >
-            <p className="ant-upload-text">Click or drag .npz file here</p>
+            <p className="ant-upload-text" style={{ color: 'rgba(255, 255, 255, 0.42)' }}>Click or drag .npz file here</p>
           </Upload.Dragger>
           {distanceMatrixFile && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
               {npzLoading ? (
                 <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
               ) : (
-                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
+                <CheckCircleOutlined style={{ color: '#00d9ff', fontSize: 14 }} />
               )}
-              <Text type="secondary">{distanceMatrixFile.name}</Text>
+              <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{distanceMatrixFile.name}</Text>
             </div>
           )}
         </Form.Item>
@@ -633,7 +685,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         {submitting && (
           <Form.Item>
             <Progress percent={Math.round(uploadProgress)} status="active" />
-            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+            <Text style={{ fontSize: 12, display: 'block', marginTop: 4, color: 'rgba(255, 255, 255, 0.5)' }}>
               {uploadStatus}
             </Text>
           </Form.Item>
@@ -660,6 +712,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         </Form.Item>
       </Form>
     </Modal>
+    </ConfigProvider>
   );
 }
 
