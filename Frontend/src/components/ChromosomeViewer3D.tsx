@@ -18,10 +18,13 @@ import apiClient, {
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
+import { getUploadSession } from "../utils/uploadIndexedDB";
 import { useNavigate } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 
 interface ChromosomeViewerProps {
+    sessionId?: string;
+    resolution?: number;
     cellLine?: string;
     chrId?: string;
     startValue?: number;
@@ -1035,7 +1038,7 @@ function ChromosomeScene({
     showAnalysisResult,
     beadEnrichmentData,
     isPromoterAnalysisActive,
-    enhancerGroups,
+    enhancerGroups: _enhancerGroups,
     significantCombinations,
     hoveredRing,
     setHoveredRing,
@@ -1573,6 +1576,8 @@ function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: 
 }
 
 export interface ViewerPanelProps {
+    sessionId?: string;
+    resolution?: number;
     cellLine: string;
     chrId: string;
     startValue: number;
@@ -1586,6 +1591,8 @@ export interface ViewerPanelProps {
 }
 
 function ChromosomeViewerPanel({
+    sessionId,
+    resolution,
     cellLine,
     chrId,
     startValue,
@@ -1597,6 +1604,7 @@ function ChromosomeViewerPanel({
     showCloseButton = false,
     onClose,
 }: ViewerPanelProps) {
+    const effectiveResolution = resolution ?? 5000;
     const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -1627,7 +1635,7 @@ function ChromosomeViewerPanel({
 
     // Combination filtering states
     const [availableKValues, setAvailableKValues] = useState<number[]>([]);
-    const [selectedKValues, setSelectedKValues] = useState<number[]>([]);
+    const [_selectedKValues, setSelectedKValues] = useState<number[]>([]);
     const [selectedCombinationKeys, setSelectedCombinationKeys] = useState<string[]>([]);
     const [kValuesPopoverOpen, setKValuesPopoverOpen] = useState(false);
     const [combinationStructureData, setCombinationStructureData] = useState<Record<string, CombinationStructureAnalysisResponse | null>>({});
@@ -1640,8 +1648,8 @@ function ChromosomeViewerPanel({
     const [trackTableModalVisible, setTrackTableModalVisible] = useState(false);
     const [trackDataSource, setTrackDataSource] = useState<any[]>([]);
     const [selectedTrackData, setSelectedTrackData] = useState<any[]>([]);
-    const [trackKey, setTrackKey] = useState<string | null>(null);
-    const [searchText, setSearchText] = useState('');
+    const [_trackKey, setTrackKey] = useState<string | null>(null);
+    const [_searchText, setSearchText] = useState('');
     const [searchedColumn, setSearchedColumn] = useState('');
     const [tableKey, setTableKey] = useState(0);
     const searchInput = useRef<any>(null);
@@ -1658,7 +1666,10 @@ function ChromosomeViewerPanel({
     const [encodeTracksRawDataState, setEncodeTracksRawDataState] = useState<Record<string, number[]>>({});
     const [encodeTracksLoading, setEncodeTracksLoading] = useState<Set<string>>(new Set());
 
-    // ChromHMM states
+    // ChromHMM states (uploadChromHMMCsv set when loading from session)
+    const [uploadChromHMMCsv, setUploadChromHMMCsv] = useState<string | null>(null);
+    // Distance matrix (NPZ) - required for Enhancer Bins & Filter Combination in upload mode
+    const [uploadDistanceMatrixBlob, setUploadDistanceMatrixBlob] = useState<Blob | null>(null);
     const [chromHMMData, setChromHMMData] = useState<ChromHMMBin[]>([]);
     const [chromHMMStates, setChromHMMStates] = useState<string[]>([]);
     const [selectedChromHMMState, setSelectedChromHMMState] = useState<string | undefined>(undefined);
@@ -1685,9 +1696,14 @@ function ChromosomeViewerPanel({
     // Gamma for track display enhancement (original tracks or formula score)
     const [gammaValue, setGammaValue] = useState<number>(1);
 
-    // Initialize addedTracks with trackNames from props
+    // Initialize addedTracks: from session when available, else from trackNames prop
     useEffect(() => {
-        const initialTracks = trackNames.map((name, index) => ({
+        const names = (sessionId && initialTracksDataState && Object.keys(initialTracksDataState.tracks).length > 0)
+            ? Object.keys(initialTracksDataState.tracks)
+            : (trackNames ?? []);
+        if (names.length === 0) return;
+
+        const initialTracks = names.map((name, index) => ({
             name: name,
             type: 'initial',
             id: `initial-${index}`,
@@ -1697,12 +1713,11 @@ function ChromosomeViewerPanel({
             color: getTrackColor(name, index)
         }));
 
-        // Only update initial tracks, preserve ENCODE tracks
         setAddedTracks(prevTracks => {
             const encodeTracks = prevTracks.filter(t => t.type === 'encode');
             return [...initialTracks, ...encodeTracks];
         });
-    }, [trackNames, cellLine]);
+    }, [sessionId, trackNames, cellLine, initialTracksDataState]);
 
     // Clean up box assignments when tracks are removed from addedTracks
     useEffect(() => {
@@ -1756,84 +1771,128 @@ function ChromosomeViewerPanel({
             try {
                 setLoading(true);
 
-                // Update global loading progress
-                if (globalLoading) {
-                    updateProgress(72, 'Processing 3D structure data...');
-                }
+                let sampleData: SampleData[];
+                let tracksData: TracksBinnedDataResponse;
+                let rawTracksFromSession: Record<string, number[]> = {};
 
-                // Load sample data (3D positions) from local CSV (dynamic path based on props)
-                const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
-                const positionResponse = await fetch(positionCsvPath);
-                const positionText = await positionResponse.text();
-
-                // Parse CSV
-                const positionLines = positionText.trim().split('\n');
-                const allSampleData: SampleData[] = [];
-
-                for (let i = 1; i < positionLines.length; i++) {
-                    const values = positionLines[i].split(',');
-                    allSampleData.push({
-                        pid: parseInt(values[0]),
-                        cell_line: values[1],
-                        chrId: values[2],
-                        sampleId: parseInt(values[3]),
-                        start_value: parseInt(values[4]),
-                        end_value: parseInt(values[5]),
-                        x: parseFloat(values[6]),
-                        y: parseFloat(values[7]),
-                        z: parseFloat(values[8])
-                    });
-                }
-
-                // Filter by sampleId and sort by genomic position
-                const sampleData = allSampleData
-                    .filter(d => d.sampleId === sampleId)
-                    .sort((a, b) => a.start_value - b.start_value);
-
-                if (sampleData.length === 0) {
-                    throw new Error(`No data found for sampleId: ${sampleId}`);
-                }
-
-                if (globalLoading) {
-                    updateProgress(78, 'Processing tracks data...');
-                }
-
-                // Load tracks data from local JSON (dynamic path based on props)
-                const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
-                const tracksResponse = await fetch(tracksJsonPath);
-                const tracksJson = await tracksResponse.json();
-
-                // Transform JSON data to match TracksBinnedDataResponse interface
-                const tracksData: TracksBinnedDataResponse = {
-                    cell_line: cellLine,
-                    chrId: chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    bin_size: tracksJson.region.bin_size,
-                    normalized: normalize,
-                    tracks: {}
-                };
-
-                // Add each track's data (use normalized if requested, otherwise raw)
-                for (const trackName of trackNames) {
-                    if (tracksJson.tracks[trackName]) {
-                        const trackData = normalize
-                            ? tracksJson.tracks[trackName].normalized
-                            : tracksJson.tracks[trackName].raw;
-
-                        tracksData.tracks[trackName] = {
-                            data: trackData
-                        };
+                if (sessionId) {
+                    // Upload mode: load from IndexedDB
+                    if (globalLoading) updateProgress(72, 'Loading from upload session...');
+                    const session = await getUploadSession(sessionId);
+                    if (!session) {
+                        throw new Error('Upload session not found. Please upload again.');
                     }
+                    const binSize = session.resolution;
+                    const positionLines = session.positionCsvText.trim().split('\n');
+                    const headers = positionLines[0].toLowerCase().split(',').map((h) => h.trim());
+                    const idCol = headers.find((h) => h === 'id' || h === 'pid') || headers[0];
+                    const colIdx = (name: string) => headers.indexOf(name);
+                    const allSampleData: SampleData[] = [];
+                    for (let i = 1; i < positionLines.length; i++) {
+                        const values = positionLines[i].split(',').map((v) => v.trim());
+                        if (values.length < 9) continue;
+                        allSampleData.push({
+                            pid: parseInt(values[colIdx(idCol)] || values[0], 10),
+                            cell_line: values[colIdx('cell_line')] || values[1],
+                            chrId: values[colIdx('chrid')] || values[2],
+                            sampleId: parseInt(values[colIdx('sampleid')] || values[3], 10),
+                            start_value: parseInt(values[colIdx('start_value')] || values[4], 10),
+                            end_value: parseInt(values[colIdx('end_value')] || values[5], 10),
+                            x: parseFloat(values[colIdx('x')] || values[6]) || 0,
+                            y: parseFloat(values[colIdx('y')] || values[7]) || 0,
+                            z: parseFloat(values[colIdx('z')] || values[8]) || 0,
+                        });
+                    }
+                    sampleData = allSampleData
+                        .filter((d) => d.sampleId === sampleId)
+                        .sort((a, b) => a.start_value - b.start_value);
+                    if (sampleData.length === 0) {
+                        throw new Error(`No data found for sampleId: ${sampleId}`);
+                    }
+                    tracksData = {
+                        cell_line: session.cellLine,
+                        chrId: session.chrId,
+                        start_value: session.startValue,
+                        end_value: session.endValue,
+                        bin_size: binSize,
+                        normalized: normalize,
+                        tracks: {},
+                    };
+                    for (const t of session.tracks) {
+                        tracksData.tracks[t.name] = { data: t.data };
+                        rawTracksFromSession[t.name] = t.raw ?? t.data;
+                    }
+                    setTracksRawDataState(rawTracksFromSession);
+                    setUploadChromHMMCsv(session.chromHMMProcessedCsv);
+                    setUploadDistanceMatrixBlob(session.distanceMatrixBlob ?? null);
+                } else {
+                    // Example mode: load from static files
+                    if (globalLoading) updateProgress(72, 'Processing 3D structure data...');
+                    const positionCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`;
+                    const positionResponse = await fetch(positionCsvPath);
+                    const positionText = await positionResponse.text();
+                    const positionLines = positionText.trim().split('\n');
+                    const allSampleData: SampleData[] = [];
+                    for (let i = 1; i < positionLines.length; i++) {
+                        const values = positionLines[i].split(',');
+                        allSampleData.push({
+                            pid: parseInt(values[0], 10),
+                            cell_line: values[1],
+                            chrId: values[2],
+                            sampleId: parseInt(values[3], 10),
+                            start_value: parseInt(values[4], 10),
+                            end_value: parseInt(values[5], 10),
+                            x: parseFloat(values[6]) || 0,
+                            y: parseFloat(values[7]) || 0,
+                            z: parseFloat(values[8]) || 0,
+                        });
+                    }
+                    sampleData = allSampleData
+                        .filter((d) => d.sampleId === sampleId)
+                        .sort((a, b) => a.start_value - b.start_value);
+                    if (sampleData.length === 0) {
+                        throw new Error(`No data found for sampleId: ${sampleId}`);
+                    }
+                    if (globalLoading) updateProgress(78, 'Processing tracks data...');
+                    const tracksJsonPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_tracks_data.json`;
+                    const tracksResponse = await fetch(tracksJsonPath);
+                    const tracksJson = await tracksResponse.json();
+                    tracksData = {
+                        cell_line: cellLine,
+                        chrId: chrId,
+                        start_value: startValue,
+                        end_value: endValue,
+                        bin_size: tracksJson.region.bin_size,
+                        normalized: normalize,
+                        tracks: {},
+                    };
+                    for (const trackName of trackNames) {
+                        if (tracksJson.tracks[trackName]) {
+                            const trackData = normalize
+                                ? tracksJson.tracks[trackName].normalized
+                                : tracksJson.tracks[trackName].raw;
+                            tracksData.tracks[trackName] = { data: trackData };
+                        }
+                    }
+                    const rawTracks: Record<string, number[]> = {};
+                    for (const trackName of trackNames) {
+                        if (tracksJson.tracks[trackName]?.raw) {
+                            rawTracks[trackName] = tracksJson.tracks[trackName].raw;
+                        }
+                    }
+                    setTracksRawDataState(rawTracks);
+                    setUploadChromHMMCsv(null);
+                    setUploadDistanceMatrixBlob(null);
                 }
 
                 if (globalLoading) {
                     updateProgress(85, 'Building 3D chromosome structure...');
                 }
 
-                // Try to load Hi-C data for example mode (e.g. Calu3_chr8_127200000_127750000_hic.csv)
-                const hicCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_hic.csv`;
-                try {
+                // Try to load Hi-C data for example mode (skip for upload mode)
+                if (!sessionId) {
+                  const hicCsvPath = `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_hic.csv`;
+                  try {
                     const hicResponse = await fetch(hicCsvPath);
                     if (hicResponse.ok) {
                         const hicText = await hicResponse.text();
@@ -1855,19 +1914,13 @@ function ChromosomeViewerPanel({
                     } else {
                         setHicData(null);
                     }
-                } catch {
+                  } catch {
                     setHicData(null);
+                  }
                 }
 
                 setSampleDataState(sampleData);
                 setInitialTracksDataState(tracksData);
-                const rawTracks: Record<string, number[]> = {};
-                for (const trackName of trackNames) {
-                    if (tracksJson.tracks[trackName]?.raw) {
-                        rawTracks[trackName] = tracksJson.tracks[trackName].raw;
-                    }
-                }
-                setTracksRawDataState(rawTracks);
                 setError(null);
             } catch (err) {
                 setError(err instanceof Error ? err.message : "Failed to load data");
@@ -1881,13 +1934,16 @@ function ChromosomeViewerPanel({
         };
 
         fetchData();
-    }, [cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
+    }, [sessionId, cellLine, chrId, startValue, endValue, sampleId, trackNames, normalize]);
 
-    // All track names: initial + encode (by accession)
+    // All track names: initial + encode (by accession). For upload mode, derive from initialTracksDataState
     const allTrackNames = useMemo(() => {
         const encodeNames = addedTracks.filter(t => t.type === 'encode').map(t => t.id);
-        return [...trackNames, ...encodeNames];
-    }, [trackNames, addedTracks]);
+        const initialNames = initialTracksDataState
+            ? Object.keys(initialTracksDataState.tracks)
+            : (trackNames ?? []);
+        return [...initialNames, ...encodeNames];
+    }, [trackNames, initialTracksDataState, addedTracks]);
 
     // Merge initial tracks with encode tracks and compute beads
     const beads = useMemo(() => {
@@ -2113,7 +2169,7 @@ function ChromosomeViewerPanel({
             return [];
         }
 
-        const resolution = 5000;
+        const res = effectiveResolution;
         const gene_begin = gene.start;
         const gene_end = gene.end;
         const orientation = gene.orientation;
@@ -2122,8 +2178,8 @@ function ChromosomeViewerPanel({
         const relative_begin = gene_begin - startValue;
         const relative_end = gene_end - startValue;
 
-        const bin_start = Math.floor(Math.max(relative_begin, 0) / resolution);
-        const bin_end = Math.floor(Math.max(relative_end, 0) / resolution) + 1;
+        const bin_start = Math.floor(Math.max(relative_begin, 0) / res);
+        const bin_end = Math.floor(Math.max(relative_end, 0) / res) + 1;
 
         let gene_bins: number[];
 
@@ -2133,7 +2189,7 @@ function ChromosomeViewerPanel({
                 gene_bins = [bin_start];
             } else if (orientation === 'minus') {
                 // For minus strand, TSS is at the end position
-                const tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
+                const tss_bin = Math.floor(Math.max(relative_end, 0) / res);
                 gene_bins = [tss_bin];
             } else {
                 console.warn(`Unknown gene orientation: ${orientation}`);
@@ -2149,7 +2205,7 @@ function ChromosomeViewerPanel({
 
         // Filter bins that exist in the beads array
         return gene_bins.filter(b => b >= 0 && b < beads.length);
-    }, [selectedGene, tssMode, genes, beads, startValue, endValue]);
+    }, [selectedGene, tssMode, genes, beads, startValue, endValue, effectiveResolution]);
 
     // Calculate TSS position for filtering enhancer bins (always calculates TSS regardless of tssMode)
     const tssPosition = useMemo(() => {
@@ -2158,7 +2214,7 @@ function ChromosomeViewerPanel({
         const gene = genes.find(g => g.symbol === selectedGene);
         if (!gene) return null;
 
-        const resolution = 5000;
+        const res = effectiveResolution;
         const gene_begin = gene.start;
         const gene_end = gene.end;
         const orientation = gene.orientation;
@@ -2168,11 +2224,11 @@ function ChromosomeViewerPanel({
 
         let tss_bin: number;
         if (orientation === 'plus') {
-            tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
+            tss_bin = Math.floor(Math.max(relative_begin, 0) / res);
         } else if (orientation === 'minus') {
-            tss_bin = Math.floor(Math.max(relative_end, 0) / resolution);
+            tss_bin = Math.floor(Math.max(relative_end, 0) / res);
         } else {
-            tss_bin = Math.floor(Math.max(relative_begin, 0) / resolution);
+            tss_bin = Math.floor(Math.max(relative_begin, 0) / res);
         }
 
         // Check if the bin is valid
@@ -2180,7 +2236,7 @@ function ChromosomeViewerPanel({
             return tss_bin;
         }
         return null;
-    }, [selectedGene, genes, beads, startValue]);
+    }, [selectedGene, genes, beads, startValue, effectiveResolution]);
 
     // Fetch enhancer bins density from ChromHMM data (state="Enh")
     useEffect(() => {
@@ -2232,14 +2288,14 @@ function ChromosomeViewerPanel({
                 if (tssPosition === null) return true;
 
                 // Check if this enhancer bin overlaps with TSS bead only
-                const tssGenomicStart = startValue + (tssPosition * 5000);
-                const tssGenomicEnd = tssGenomicStart + 5000;
+                const tssGenomicStart = startValue + (tssPosition * effectiveResolution);
+                const tssGenomicEnd = tssGenomicStart + effectiveResolution;
                 const overlapsWithTss = tssGenomicStart < bin.end && tssGenomicEnd > bin.start;
 
                 // Keep bins that don't overlap with TSS
                 return !overlapsWithTss;
             });
-    }, [allEnhancerBins, tssPosition, startValue]);
+    }, [allEnhancerBins, tssPosition, startValue, effectiveResolution]);
 
     // Calculate enhancer bead indices
     useEffect(() => {
@@ -2254,8 +2310,8 @@ function ChromosomeViewerPanel({
             if (bin) {
                 // Find beads that overlap with this enhancer bin
                 beads.forEach((_, beadIndex) => {
-                    const genomicStart = startValue + (beadIndex * 5000);
-                    const genomicEnd = genomicStart + 5000;
+                    const genomicStart = startValue + (beadIndex * effectiveResolution);
+                    const genomicEnd = genomicStart + effectiveResolution;
 
                     if (genomicStart < bin.end && genomicEnd > bin.start) {
                         indices.push(beadIndex);
@@ -2265,55 +2321,55 @@ function ChromosomeViewerPanel({
         });
 
         setEnhancerBeadIndices(indices);
-    }, [selectedEnhancerBins, allEnhancerBins, beads, startValue]);
+    }, [selectedEnhancerBins, allEnhancerBins, beads, startValue, effectiveResolution]);
 
-    // Load ChromHMM CSV data
+    // Load ChromHMM CSV data (from upload session or static file)
     useEffect(() => {
-        const loadChromHMMData = async () => {
-            try {
-                const csvPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`;
-                const response = await fetch(csvPath);
-
-                if (!response.ok) {
-                    throw new Error(`Failed to load CSV: ${response.status}`);
-                }
-
-                const csvText = await response.text();
-
-                // Parse CSV with proper handling of quoted fields
-                const lines = csvText.trim().split('\n');
-
-                const parsedData: ChromHMMBin[] = [];
-                const statesSet = new Set<string>();
-
-                for (let i = 1; i < lines.length; i++) {
-                    const line = lines[i];
-                    // Parse CSV line handling quoted fields
-                    const regex = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
-                    const values = line.split(regex).map(v => v.replace(/^"|"$/g, ''));
-
+        const parseChromHMMCsv = (csvText: string) => {
+            const lines = csvText.trim().split('\n');
+            const parsedData: ChromHMMBin[] = [];
+            const statesSet = new Set<string>();
+            for (let i = 1; i < lines.length; i++) {
+                const line = lines[i];
+                const regex = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+                const values = line.split(regex).map(v => v.replace(/^"|"$/g, ''));
+                if (values.length >= 7) {
                     const bin: ChromHMMBin = {
                         state: values[0].trim(),
                         rgb: values[1].trim(),
-                        bin_start: parseInt(values[2]),
-                        bin_end: parseInt(values[3]),
-                        center: parseInt(values[4]),
-                        bead_index: parseInt(values[5]),
-                        length: parseInt(values[6])
+                        bin_start: parseInt(values[2], 10),
+                        bin_end: parseInt(values[3], 10),
+                        center: parseInt(values[4], 10),
+                        bead_index: parseInt(values[5], 10),
+                        length: parseInt(values[6], 10),
                     };
                     parsedData.push(bin);
                     statesSet.add(bin.state);
                 }
+            }
+            setChromHMMData(parsedData);
+            setChromHMMStates(Array.from(statesSet).sort());
+        };
 
-                setChromHMMData(parsedData);
-                setChromHMMStates(Array.from(statesSet).sort());
+        if (sessionId && uploadChromHMMCsv) {
+            parseChromHMMCsv(uploadChromHMMCsv);
+            return;
+        }
+        if (sessionId) return; // No chromHMM in session
+
+        const loadChromHMMData = async () => {
+            try {
+                const csvPath = `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`;
+                const response = await fetch(csvPath);
+                if (!response.ok) throw new Error(`Failed to load CSV: ${response.status}`);
+                const csvText = await response.text();
+                parseChromHMMCsv(csvText);
             } catch (err) {
                 console.error("Error loading ChromHMM data:", err);
             }
         };
-
         loadChromHMMData();
-    }, [cellLine, chrId, startValue, endValue]);
+    }, [sessionId, uploadChromHMMCsv, cellLine, chrId, startValue, endValue]);
 
     // Calculate ChromHMM bead indices when state is selected
     useEffect(() => {
@@ -2347,9 +2403,10 @@ function ChromosomeViewerPanel({
                 sampleId: sampleId,
                 enhancer_indices: selectedEnhancerBins,
                 promoter_bead_indices: genePositions,
-                resolution: 5000,
+                resolution: effectiveResolution,
                 regulation_threshold: 114.292,
-                enhancer_bins: allEnhancerBins
+                enhancer_bins: allEnhancerBins,
+                distanceMatrixBlob: uploadDistanceMatrixBlob || undefined,
             });
 
             setAnalysisData(response);
@@ -2378,25 +2435,26 @@ function ChromosomeViewerPanel({
             setBeadEnrichmentData(mappedEnrichmentData);
 
             // Transform significant combinations to enhancer groups
-            const groups = response.significant_combinations.map(combo => ({
+            const combos = response.significant_combinations || [];
+            const groups = combos.map((combo: SignificantCombination) => ({
                 beadIndices: combo.bead_ids
             }));
             setEnhancerGroups(groups);
-            setSignificantCombinations(response.significant_combinations || []);
+            setSignificantCombinations(combos);
             setCombinationStructureData({});
             setLoadingCombinationKey(null);
             setExpandedComboKeys([]);
             setSelectedSubtypeKeys(new Set());
 
             // Extract available k values from combinations (now k > 2 from backend)
-            const kValues = [...new Set(response.significant_combinations.map(combo => combo.k))]
+            const kValues = Array.from(new Set<number>(combos.map((c: SignificantCombination) => c.k)))
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
-            setExpandedKKeys(kValues.map(k => `k-${k}`)); // Default expand all k groups
+            setExpandedKKeys(kValues.map((k: number) => `k-${k}`)); // Default expand all k groups
             setSelectedKValues(kValues); // Default select all k values
 
             // Default select all combination keys
-            const allCombinationKeys = response.significant_combinations.map((_, idx) => `combo-${idx}`);
+            const allCombinationKeys = combos.map((_: SignificantCombination, idx: number) => `combo-${idx}`);
             setSelectedCombinationKeys(allCombinationKeys);
             setIsPromoterAnalysisActive(true);
             setShowAnalysisResult(true);
@@ -2428,9 +2486,8 @@ function ChromosomeViewerPanel({
         if (pendingEnhancerBeadIndex === null) return;
 
         // Calculate genomic coordinates for this bead
-        const resolution = 5000;
-        const binStart = startValue + (pendingEnhancerBeadIndex * resolution);
-        const binEnd = binStart + resolution;
+        const binStart = startValue + (pendingEnhancerBeadIndex * effectiveResolution);
+        const binEnd = binStart + effectiveResolution;
         const center = Math.floor((binStart + binEnd) / 2);
 
         // Check if this enhancer bin already exists
@@ -2446,7 +2503,7 @@ function ChromosomeViewerPanel({
                 start: binStart,
                 end: binEnd,
                 center: center,
-                length: resolution
+                length: effectiveResolution
             };
 
             setCustomEnhancerBins(prev => [...prev, newEnhancerBin]);
@@ -2454,7 +2511,7 @@ function ChromosomeViewerPanel({
         }
 
         setPendingEnhancerBeadIndex(null);
-    }, [pendingEnhancerBeadIndex, startValue, enhancerBinsDensity, customEnhancerBins]);
+    }, [pendingEnhancerBeadIndex, startValue, effectiveResolution, enhancerBinsDensity, customEnhancerBins]);
 
     // Handle cancel adding bead to enhancer
     const handleAddEnhancerCancel = useCallback(() => {
@@ -2625,8 +2682,9 @@ function ChromosomeViewerPanel({
                 promoter_bead_indices: genePositions,
                 enhancer_indices: selectedEnhancerBins,
                 enhancer_bins: allEnhancerBins,
-                resolution: 5000,
+                resolution: effectiveResolution,
                 regulation_threshold: 114.292,
+                distanceMatrixBlob: uploadDistanceMatrixBlob || undefined,
             });
             setCombinationStructureData(prev => ({ ...prev, [comboKey]: response }));
         } catch (error) {
@@ -2636,7 +2694,7 @@ function ChromosomeViewerPanel({
         } finally {
             setLoadingCombinationKey(null);
         }
-    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins]);
+    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins, uploadDistanceMatrixBlob]);
 
     // Track table functions
     const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {
@@ -3319,7 +3377,7 @@ function ChromosomeViewerPanel({
                         overflowY: "auto",
                     }}
                 >
-                    {/* Tracks Button */}
+                    {/* Tracks Button - ENCODE always visible; track tags hidden in upload mode when no tracks were uploaded */}
                     <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
                         <ConfigProvider
                             theme={{
@@ -3348,8 +3406,11 @@ function ChromosomeViewerPanel({
                             </Dropdown>
                         </ConfigProvider>
 
-                        {/* Display track tags: unplaced (draggable) + two drop boxes below */}
-                        {addedTracks.length > 0 && (() => {
+                        {/* Display track tags: hide in upload mode when no tracks were uploaded */}
+                        {(() => {
+                            const hasUploadedTracks = !sessionId || (initialTracksDataState && Object.keys(initialTracksDataState.tracks).length > 0);
+                            return hasUploadedTracks && addedTracks.length > 0;
+                        })() && (() => {
                             const hexToRgba = (hex: string, alpha: number) => {
                                 const r = parseInt(hex.slice(1, 3), 16);
                                 const g = parseInt(hex.slice(3, 5), 16);
@@ -3736,10 +3797,11 @@ function ChromosomeViewerPanel({
                                 }}
                             >
                                 <Select
-                                    placeholder="Select a state"
+                                    placeholder={sessionId && !uploadChromHMMCsv ? "No ChromHMM file" : "Select a state"}
                                     size="small"
                                     value={selectedChromHMMState}
                                     onChange={setSelectedChromHMMState}
+                                    disabled={!!(sessionId && !uploadChromHMMCsv)}
                                     suffixIcon={<DownOutlined style={{ color: "rgba(255, 255, 255, 0.45)" }} />}
                                     style={{ width: "100%" }}
                                     showSearch
@@ -3809,14 +3871,14 @@ function ChromosomeViewerPanel({
                                                     size="small"
                                                     block
                                                     loading={enhancerAnalysisLoading}
-                                                    disabled={selectedEnhancerBins.length < 2 || !selectedGene}
+                                                    disabled={selectedEnhancerBins.length < 2 || !selectedGene || !!(sessionId && !uploadDistanceMatrixBlob)}
                                                     onClick={handleEnhancerAnalysis}
                                                     style={{
-                                                        background: selectedEnhancerBins.length < 2 || !selectedGene
+                                                        background: selectedEnhancerBins.length < 2 || !selectedGene || !!(sessionId && !uploadDistanceMatrixBlob)
                                                             ? "rgba(55, 65, 81, 0.5)"
                                                             : "rgba(55, 65, 81, 0.9)",
                                                         borderColor: "rgba(100, 116, 139, 0.6)",
-                                                        color: selectedEnhancerBins.length < 2 || !selectedGene
+                                                        color: selectedEnhancerBins.length < 2 || !selectedGene || !!(sessionId && !uploadDistanceMatrixBlob)
                                                             ? "rgba(255, 255, 255, 0.35)"
                                                             : "rgba(255, 255, 255, 0.85)",
                                                     }}
@@ -3843,14 +3905,15 @@ function ChromosomeViewerPanel({
                             <Button
                                 size="small"
                                 loading={enhancerBinsLoading}
-                                disabled={!selectedGene || allEnhancerBins.length === 0}
+                                disabled={!selectedGene || allEnhancerBins.length === 0 || !!(sessionId && !uploadDistanceMatrixBlob)}
                                 icon={<FilterOutlined style={{ fontSize: '12px' }} />}
                                 style={{
                                     width: "100%",
-                                    background: !selectedGene || allEnhancerBins.length === 0 ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
+                                    background: !selectedGene || allEnhancerBins.length === 0 || !!(sessionId && !uploadDistanceMatrixBlob) ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
                                     borderColor: "rgba(100, 116, 139, 0.6)",
-                                    color: !selectedGene || allEnhancerBins.length === 0 ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
+                                    color: !selectedGene || allEnhancerBins.length === 0 || !!(sessionId && !uploadDistanceMatrixBlob) ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
                                 }}
+                                title={sessionId && !uploadDistanceMatrixBlob ? "Upload distance matrix (NPZ) to enable Enhancer Bins" : undefined}
                             >
                                 Enhancer Bins
                             </Button>
@@ -4175,11 +4238,12 @@ function ChromosomeViewerPanel({
                                         icon={<UnorderedListOutlined style={{ fontSize: '12px' }} />}
                                         style={{
                                             width: "100%",
-                                            background: "rgba(55, 65, 81, 0.9)",
+                                            background: (!showEnhancerAnalysis || !analysisData || !!(sessionId && !uploadDistanceMatrixBlob)) ? "rgba(55, 65, 81, 0.5)" : "rgba(55, 65, 81, 0.9)",
                                             borderColor: "rgba(100, 116, 139, 0.6)",
-                                            color: "rgba(255, 255, 255, 0.85)"
+                                            color: (!showEnhancerAnalysis || !analysisData || !!(sessionId && !uploadDistanceMatrixBlob)) ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.85)"
                                         }}
-                                        disabled={!showEnhancerAnalysis || !analysisData}
+                                        disabled={!showEnhancerAnalysis || !analysisData || !!(sessionId && !uploadDistanceMatrixBlob)}
+                                        title={sessionId && !uploadDistanceMatrixBlob ? "Upload distance matrix (NPZ) to enable Filter Combinations" : undefined}
                                     >
                                         Filter Combinations{significantCombinations.length > 0 ? ` (${selectedCombinationKeys.filter(k => k.startsWith('combo-')).length}/${significantCombinations.length})` : ''}
                                     </Button>
@@ -4380,6 +4444,8 @@ function ChromosomeViewerPanel({
 
 // Wrapper: header + split layout + one or two ChromosomeViewerPanels
 export default function ChromosomeViewer3D({
+    sessionId,
+    resolution,
     cellLine = "Calu3",
     chrId = "chr8",
     startValue = 127200000,
@@ -4599,12 +4665,14 @@ export default function ChromosomeViewer3D({
                     }}
                 >
                     <ChromosomeViewerPanel
+                        sessionId={sessionId}
+                        resolution={resolution}
                         cellLine={cellLine}
                         chrId={chrId}
                         startValue={startValue}
                         endValue={endValue}
                         sampleId={sampleId}
-                        trackNames={trackNames}
+                        trackNames={trackNames ?? []}
                         normalize={normalize}
                         viewKey="main"
                     />
@@ -4632,6 +4700,7 @@ export default function ChromosomeViewer3D({
                                 chrId={comparisonParams.chrId}
                                 startValue={comparisonParams.startValue}
                                 endValue={comparisonParams.endValue}
+                                resolution={5000}
                                 sampleId={comparisonParams.sampleId}
                                 trackNames={trackNames}
                                 normalize={normalize}

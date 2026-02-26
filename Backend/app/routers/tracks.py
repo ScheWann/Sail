@@ -147,15 +147,20 @@ async def process_track_file(
     start_value: int = Query(..., description="Start position"),
     end_value: int = Query(..., description="End position"),
     track_name: str = Query(..., description="Display name for the track (e.g., Accession)"),
+    resolution: int = Query(5000, description="Bin size in bp (must match bead end_value-start_value)"),
     normalize: bool = Query(False, description="Whether to normalize the data"),
     file: UploadFile = File(...),
 ):
     """
     Process an uploaded bigWig file and return binned data.
     Used for ENCODE tracks downloaded to IndexedDB and sent from the frontend.
+    resolution: bin size in bp, should match each bead's (end_value - start_value) from position CSV.
     """
     if file.filename and not file.filename.lower().endswith(('.bigwig', '.bw')):
         raise HTTPException(status_code=400, detail="File must be a bigWig (.bigWig or .bw)")
+    
+    if resolution <= 0:
+        raise HTTPException(status_code=400, detail="resolution must be a positive integer")
     
     try:
         with tempfile.NamedTemporaryFile(suffix=".bigWig", delete=False) as tmp:
@@ -164,7 +169,7 @@ async def process_track_file(
             tmp_path = tmp.name
         
         try:
-            bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, bin_size=5000)
+            bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, bin_size=resolution)
             if bin_values is None:
                 raise HTTPException(
                     status_code=400,
@@ -177,7 +182,7 @@ async def process_track_file(
                 "chrId": chrId,
                 "start_value": start_value,
                 "end_value": end_value,
-                "bin_size": 5000,
+                "bin_size": resolution,
                 "normalized": normalize,
                 "tracks": {
                     track_name: {
@@ -194,6 +199,176 @@ async def process_track_file(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _process_chromhmm_bigbed(
+    bb_path: str,
+    chrom: str,
+    start_value: int,
+    end_value: int,
+    resolution: int,
+) -> str:
+    """
+    Process a ChromHMM bigBed file and generate bins CSV.
+    Returns CSV text: state,rgb,bin_start,bin_end,center,bead_index,length
+    """
+    from collections import defaultdict
+
+    def position_to_bead_index(pos: int) -> int:
+        return (pos - start_value) // resolution
+
+    def enhancer_count(bin_start: int, bin_end: int, regions: list) -> int:
+        return sum(
+            1 for e in regions
+            if e["start"] < bin_end and e["end"] > bin_start
+        )
+
+    def normalize_state_name(states: list) -> str:
+        base_states = set()
+        for state in states:
+            if state in ["Enh1", "Enh2", "Enh"]:
+                base_states.add("Enh")
+            elif state in ["EnhG1", "EnhG2", "EnhG"]:
+                base_states.add("EnhG")
+            elif state in ["TssFlnk", "TssFlnkU", "TssFlnkD"]:
+                base_states.add("TssFlnk")
+            else:
+                base_states.add(state)
+        return list(base_states)[0] if len(base_states) == 1 else ", ".join(sorted(base_states))
+
+    bb = pyBigWig.open(bb_path)
+    if chrom not in bb.chroms():
+        bb.close()
+        raise ValueError(f"Chromosome {chrom} not found in bigBed")
+
+    rgb_to_regions: dict[str, list] = defaultdict(list)
+    intervals = bb.entries(chrom, start_value, end_value) or []
+    for iv in intervals:
+        if len(iv) == 3:
+            s, e, name = iv
+        else:
+            s, e, name = iv[0], iv[1], None
+        if name:
+            fields = name.split("\t")
+            if len(fields) >= 6:
+                rgb = fields[5]
+                rgb_to_regions[rgb].append({"start": int(s), "end": int(e), "state": fields[0]})
+
+    state_to_rgb = {}
+    for rgb, regions in rgb_to_regions.items():
+        for r in regions:
+            state_to_rgb[r["state"]] = rgb
+
+    rgb_to_states = defaultdict(list)
+    for state, rgb in state_to_rgb.items():
+        rgb_to_states[rgb].append(state)
+
+    all_results = []
+    for rgb, states in rgb_to_states.items():
+        unified_state = normalize_state_name(states)
+        regions = rgb_to_regions[rgb]
+        if not regions:
+            continue
+
+        window_has_region = []
+        for pos in range(start_value, end_value, resolution):
+            start_w, end_w = pos, pos + resolution
+            has_region = any((r["start"] < end_w and r["end"] > start_w) for r in regions)
+            window_has_region.append((start_w, end_w, has_region))
+
+        active_windows = [w for w in window_has_region if w[2]]
+        merged = []
+        if active_windows:
+            curr_s, curr_e, _ = active_windows[0]
+            for i in range(1, len(active_windows)):
+                next_s, next_e, _ = active_windows[i]
+                if next_s - curr_e <= resolution:
+                    curr_e = next_e
+                else:
+                    merged.append((curr_s, curr_e))
+                    curr_s, curr_e = next_s, next_e
+            merged.append((curr_s, curr_e))
+
+        final_bins = []
+        for s, e in merged:
+            bin_indices = range(
+                int((s - start_value) // resolution),
+                int((e - start_value) // resolution) + 1,
+            )
+            best_bin = None
+            best_score = 0
+            for idx in bin_indices:
+                bin_start = start_value + idx * resolution
+                bin_end = bin_start + resolution
+                if bin_end <= s or bin_start >= e:
+                    continue
+                score = enhancer_count(bin_start, bin_end, regions)
+                if score > best_score:
+                    best_score = score
+                    best_bin = (bin_start, bin_end)
+            if best_bin is not None and best_score > 0:
+                final_bins.append(best_bin)
+
+        for bin_start, bin_end in final_bins:
+            center = (bin_start + bin_end) // 2
+            bead_index = position_to_bead_index(center)
+            all_results.append({
+                "state": unified_state,
+                "rgb": rgb,
+                "bin_start": bin_start,
+                "bin_end": bin_end,
+                "center": center,
+                "bead_index": bead_index,
+                "length": bin_end - bin_start,
+            })
+
+    bb.close()
+
+    all_results.sort(key=lambda r: r["bead_index"])
+    lines = ["state,rgb,bin_start,bin_end,center,bead_index,length"]
+    for r in all_results:
+        lines.append(f'{r["state"]},"{r["rgb"]}",{r["bin_start"]},{r["bin_end"]},{r["center"]},{r["bead_index"]},{r["length"]}')
+    return "\n".join(lines)
+
+
+@router.post("/process-chromhmm")
+async def process_chromhmm_file(
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position"),
+    end_value: int = Query(..., description="End position"),
+    resolution: int = Query(5000, description="Bin size in bp (must match bead resolution)"),
+    file: UploadFile = File(...),
+):
+    """
+    Process an uploaded ChromHMM bigBed file and return bins CSV.
+    Returns: state,rgb,bin_start,bin_end,center,bead_index,length
+    """
+    if file.filename and not file.filename.lower().endswith((".bigbed", ".bb")):
+        raise HTTPException(
+            status_code=400,
+            detail="File must be a bigBed (.bigBed or .bb)"
+        )
+    if resolution <= 0:
+        raise HTTPException(status_code=400, detail="resolution must be a positive integer")
+
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".bigBed", delete=False) as tmp:
+            content = await file.read()
+            tmp.write(content)
+            tmp_path = tmp.name
+        try:
+            csv_text = _process_chromhmm_bigbed(
+                tmp_path, chrId, start_value, end_value, resolution
+            )
+            return {"csv": csv_text}
+        finally:
+            os.unlink(tmp_path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/process-url")
 async def process_track_url(
     track_url: str = Query(..., description="Full URL to bigWig file (e.g., from encodeproject.org)"),
@@ -201,6 +376,7 @@ async def process_track_url(
     start_value: int = Query(..., description="Start position"),
     end_value: int = Query(..., description="End position"),
     track_name: str = Query(..., description="Display name for the track"),
+    resolution: int = Query(5000, description="Bin size in bp"),
     normalize: bool = Query(False, description="Whether to normalize the data"),
 ):
     """
@@ -215,7 +391,9 @@ async def process_track_url(
         urllib.request.urlretrieve(track_url, tmp_path)
         
         try:
-            bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, bin_size=5000)
+            bin_values = get_binned_data(
+                tmp_path, chrId, start_value, end_value, bin_size=resolution
+            )
             if bin_values is None:
                 raise HTTPException(
                     status_code=400,
@@ -228,7 +406,7 @@ async def process_track_url(
                 "chrId": chrId,
                 "start_value": start_value,
                 "end_value": end_value,
-                "bin_size": 5000,
+                "bin_size": resolution,
                 "normalized": normalize,
                 "tracks": {
                     track_name: {

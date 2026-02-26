@@ -15,23 +15,30 @@ const DEFAULT_EXAMPLE_DATA = {
 
 function ViewerPage() {
   const [searchParams] = useSearchParams()
-  
-  // Parse parameters from URL, fallback to defaults
+
+  const sessionId = searchParams.get('sessionId')
+  const resolution = parseInt(searchParams.get('resolution') || '', 10) || 5000
   const cellLine = searchParams.get('cellLine') || DEFAULT_EXAMPLE_DATA.cellLine
   const chrId = searchParams.get('chrId') || DEFAULT_EXAMPLE_DATA.chrId
   const startValue = parseInt(searchParams.get('startValue') || '', 10) || DEFAULT_EXAMPLE_DATA.startValue
   const endValue = parseInt(searchParams.get('endValue') || '', 10) || DEFAULT_EXAMPLE_DATA.endValue
   const sampleId = parseInt(searchParams.get('sampleId') || '', 10) || DEFAULT_EXAMPLE_DATA.sampleId
 
+  const trackNames = sessionId
+    ? undefined // Will be derived from upload session
+    : ['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3']
+
   return (
     <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden' }}>
       <ChromosomeViewer3D
+        sessionId={sessionId ?? undefined}
+        resolution={sessionId ? resolution : undefined}
         cellLine={cellLine}
         chrId={chrId}
         startValue={startValue}
         endValue={endValue}
         sampleId={sampleId}
-        trackNames={['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3']}
+        trackNames={trackNames}
         normalize={true}
       />
     </div>

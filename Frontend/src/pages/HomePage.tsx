@@ -1,15 +1,18 @@
+import { useState } from 'react';
 import { Button, Dropdown, Typography, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { DatabaseOutlined, UploadOutlined } from '@ant-design/icons';
 import { useLoading } from '../contexts/LoadingContext';
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption, buildDataPaths } from '../utils/exampleData';
+import UploadModal from '../components/UploadModal';
 
 const { Title, Text } = Typography;
 
 const HomePage = () => {
   const navigate = useNavigate();
   const { startLoading, updateProgress, finishLoading } = useLoading();
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
 
   const handleExampleDataClick = async (option: string) => {
     const params = parseExampleDataOption(option);
@@ -179,6 +182,7 @@ const HomePage = () => {
           <Button
             size="large"
             icon={<UploadOutlined />}
+            onClick={() => setUploadModalOpen(true)}
             style={{
               width: '400px',
               height: '50px',
@@ -198,6 +202,8 @@ const HomePage = () => {
           </Button>
         </div>
       </div>
+
+      <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} />
 
       {/* Footer hint */}
       <Text

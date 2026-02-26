@@ -1,11 +1,12 @@
 /**
  * IndexedDB utilities for caching ENCODE track files (bigWig)
  */
-const DB_NAME = 'ChromVIS-Tracks';
-const DB_VERSION = 1;
-const STORE_NAME = 'track-files';
+export const DB_NAME = 'ChromVIS-Tracks';
+const DB_VERSION = 2;
+export const STORE_NAME = 'track-files';
+export const UPLOAD_STORE = 'upload-sessions';
 
-function openDB(): Promise<IDBDatabase> {
+export function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onerror = () => reject(request.error);
@@ -14,6 +15,9 @@ function openDB(): Promise<IDBDatabase> {
       const db = (event.target as IDBOpenDBRequest).result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(UPLOAD_STORE)) {
+        db.createObjectStore(UPLOAD_STORE, { keyPath: 'sessionId' });
       }
     };
   });

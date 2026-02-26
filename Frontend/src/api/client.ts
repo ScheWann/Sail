@@ -73,12 +73,14 @@ class ApiClient {
   /**
    * Process an uploaded bigWig track file (e.g., from ENCODE, cached in IndexedDB).
    * Returns binned data for the given genomic region.
+   * resolution: bin size in bp, must match bead (end_value - start_value).
    */
   async processTrackFile(params: {
     chrId: string;
     start_value: number;
     end_value: number;
     track_name: string;
+    resolution?: number;
     normalize?: boolean;
     file: Blob;
   }) {
@@ -89,6 +91,7 @@ class ApiClient {
       start_value: params.start_value.toString(),
       end_value: params.end_value.toString(),
       track_name: params.track_name,
+      resolution: (params.resolution ?? 5000).toString(),
       normalize: (params.normalize ?? false).toString(),
     });
     const url = `${this.baseUrl}/api/tracks/process-file?${queryParams}`;
@@ -102,6 +105,37 @@ class ApiClient {
       throw new Error(err.detail || `HTTP ${response.status}`);
     }
     return response.json();
+  }
+
+  /**
+   * Process an uploaded ChromHMM bigBed file and return bins CSV.
+   */
+  async processChromHMMFile(params: {
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    resolution: number;
+    file: Blob;
+  }) {
+    const formData = new FormData();
+    formData.append("file", params.file, "chromhmm.bigBed");
+    const queryParams = new URLSearchParams({
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      resolution: params.resolution.toString(),
+    });
+    const url = `${this.baseUrl}/api/tracks/process-chromhmm?${queryParams}`;
+    const response = await fetch(url, {
+      method: "POST",
+      body: formData,
+      headers: {},
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(err.detail || `HTTP ${response.status}`);
+    }
+    return response.json() as Promise<{ csv: string }>;
   }
 
   /**
@@ -236,6 +270,7 @@ class ApiClient {
     resolution?: number;
     regulation_threshold?: number;
     enhancer_bins?: EnhancerBin[];
+    distanceMatrixBlob?: Blob | null;
   }) {
     const queryParams = new URLSearchParams({
       cell_line: params.cell_line,
@@ -245,7 +280,6 @@ class ApiClient {
       sampleId: params.sampleId.toString(),
     });
 
-    // Add array parameters
     params.enhancer_indices.forEach((index) => {
       queryParams.append("enhancer_indices", index.toString());
     });
@@ -262,13 +296,25 @@ class ApiClient {
       queryParams.append("regulation_threshold", params.regulation_threshold.toString());
     }
 
-    // Prepare request body with enhancer bins if provided
-    const body = params.enhancer_bins ? {
-      enhancer_bins: params.enhancer_bins
-    } : undefined;
+    const url = `${this.baseUrl}/api/data/enhancer-promoter-analysis?${queryParams}`;
 
-    return this.request<EnhancerPromoterAnalysisResponse>(`/api/data/enhancer-promoter-analysis?${queryParams}`, {
-      method: 'POST',
+    if (params.distanceMatrixBlob) {
+      const formData = new FormData();
+      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
+      if (params.enhancer_bins) {
+        formData.append("body", JSON.stringify({ enhancer_bins: params.enhancer_bins }));
+      }
+      const response = await fetch(url, {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return response.json();
+    }
+
+    const body = params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : undefined;
+    return this.request<EnhancerPromoterAnalysisResponse>(url, {
+      method: "POST",
       body: body ? JSON.stringify(body) : undefined,
     });
   }
@@ -284,6 +330,7 @@ class ApiClient {
     enhancer_bins?: EnhancerBin[];
     resolution?: number;
     regulation_threshold?: number;
+    distanceMatrixBlob?: Blob | null;
   }) {
     const queryParams = new URLSearchParams({
       cell_line: params.cell_line,
@@ -303,10 +350,24 @@ class ApiClient {
       enhancer_indices: params.enhancer_indices,
       ...(params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : {}),
     };
-    return this.request<CombinationStructureAnalysisResponse>(
-      `/api/data/combination-structure-analysis?${queryParams}`,
-      { method: "POST", body: JSON.stringify(body) }
-    );
+    const url = `${this.baseUrl}/api/data/combination-structure-analysis?${queryParams}`;
+
+    if (params.distanceMatrixBlob) {
+      const formData = new FormData();
+      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
+      formData.append("body", JSON.stringify(body));
+      const response = await fetch(url, {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return response.json();
+    }
+
+    return this.request<CombinationStructureAnalysisResponse>(url, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 }
 

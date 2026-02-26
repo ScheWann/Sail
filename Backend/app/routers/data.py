@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, File, UploadFile
 from pydantic import BaseModel
 from pathlib import Path
 import pandas as pd
@@ -9,6 +9,8 @@ from scipy.spatial.distance import pdist, squareform
 import pyBigWig
 from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
+import io
+import json
 
 router = APIRouter()
 class EnhancerBinData(BaseModel):
@@ -518,8 +520,16 @@ async def get_enhancer_bins_density(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _load_distance_matrix(distance_data: np.lib.npyio.NpzFile) -> pd.DataFrame:
+    """Load distance DataFrame from npz data (from file path or bytes)."""
+    matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
+                          shape=distance_data["shape"])
+    return pd.DataFrame(matrix.toarray())
+
+
 @router.post("/enhancer-promoter-analysis")
 async def enhancer_promoter_analysis(
+    request: Request,
     cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
     chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
     start_value: int = Query(..., description="Start position (e.g., 127200000)"),
@@ -529,7 +539,6 @@ async def enhancer_promoter_analysis(
     promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
-    request_body: Optional[EnhancerPromoterRequest] = None
 ):
     """
     Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
@@ -537,23 +546,44 @@ async def enhancer_promoter_analysis(
     
     If enhancer_bins is provided in the request body, it will be used directly.
     Otherwise, the endpoint will try to fetch enhancer bins from the backend data.
+    For upload mode: send multipart/form-data with distance_matrix (npz file) and body (JSON with enhancer_bins).
     """
     try:
-        # Load distance data
-        distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
-        distance_file_path = DATA_DIR / distance_filename
-        
-        if not distance_file_path.exists():
-            raise HTTPException(
-                status_code=404,
-                detail=f"Distance data file not found: {distance_filename}"
-            )
-        
-        # Load sparse matrix
-        distance_data = np.load(distance_file_path)
-        matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]), 
-                              shape=distance_data["shape"])
-        distance_df = pd.DataFrame(matrix.toarray())
+        # Parse request body and optional distance matrix based on content-type
+        request_body: Optional[EnhancerPromoterRequest] = None
+        content_type = request.headers.get("content-type", "")
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            distance_file = form.get("distance_matrix")
+            if distance_file and hasattr(distance_file, "read"):
+                content = await distance_file.read()
+                distance_data = np.load(io.BytesIO(content))
+                distance_df = _load_distance_matrix(distance_data)
+            else:
+                distance_df = None
+            body_str = form.get("body")
+            if body_str:
+                request_body = EnhancerPromoterRequest(**json.loads(body_str))
+        else:
+            body_bytes = await request.body()
+            if body_bytes:
+                request_body = EnhancerPromoterRequest(**json.loads(body_bytes))
+            distance_df = None
+
+        # Load distance data from disk if not provided in request
+        if distance_df is None:
+            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+            distance_file_path = DATA_DIR / distance_filename
+
+            if not distance_file_path.exists():
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
+                )
+
+            distance_data = np.load(distance_file_path)
+            distance_df = _load_distance_matrix(distance_data)
         
         # Get enhancer bins - either from request body or from backend
         all_bins_density = None
@@ -802,6 +832,7 @@ async def enhancer_promoter_analysis(
 
 @router.post("/combination-structure-analysis")
 async def combination_structure_analysis(
+    request: Request,
     cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
     chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
     start_value: int = Query(..., description="Start position (e.g., 127200000)"),
@@ -810,38 +841,53 @@ async def combination_structure_analysis(
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
     alpha: float = Query(0.7, description="Weight for Jaccard distance in combined metric (default: 0.7)"),
     min_cluster_size: int = Query(2, description="Min samples for a cluster subtype (default: 2)"),
-    request_body: CombinationStructureRequest = ...
 ):
     """
     Perform structure analysis for a specific enhancer combination.
     Triggered when user clicks on a combination text (e.g., "Beads: [77] 501 (10.02%)").
-    
-    Steps:
-    1. Build structure representation (member set E_s + geometric features) per sample
-    2. Compute structure distances (Jaccard + geometric, combined)
-    3. Quantify within-group heterogeneity H(G)
-    4. Find structure subtypes via hierarchical clustering
-    5. Select representative samples (medoid per subtype)
+    For upload mode: send multipart/form-data with distance_matrix (npz file) and body (JSON).
     """
     try:
+        # Parse request body and optional distance matrix based on content-type
+        content_type = request.headers.get("content-type", "")
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            distance_file = form.get("distance_matrix")
+            if distance_file and hasattr(distance_file, "read"):
+                content = await distance_file.read()
+                distance_data = np.load(io.BytesIO(content))
+                distance_df = _load_distance_matrix(distance_data)
+            else:
+                distance_df = None
+            body_str = form.get("body")
+            if not body_str:
+                raise HTTPException(status_code=400, detail="Request body (body field) is required")
+            request_body = CombinationStructureRequest(**json.loads(body_str))
+        else:
+            body_bytes = await request.body()
+            if not body_bytes:
+                raise HTTPException(status_code=400, detail="Request body is required")
+            request_body = CombinationStructureRequest(**json.loads(body_bytes))
+            distance_df = None
+
         bead_ids = request_body.bead_ids
         promoter_bead_indices = request_body.promoter_bead_indices
         enhancer_indices = request_body.enhancer_indices
-        
-        # Load distance data
-        distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
-        distance_file_path = DATA_DIR / distance_filename
-        
-        if not distance_file_path.exists():
-            raise HTTPException(
-                status_code=404,
-                detail=f"Distance data file not found: {distance_filename}"
-            )
-        
-        distance_data = np.load(distance_file_path)
-        matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
-                              shape=distance_data["shape"])
-        distance_df = pd.DataFrame(matrix.toarray())
+
+        # Load distance data from disk if not provided in request
+        if distance_df is None:
+            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+            distance_file_path = DATA_DIR / distance_filename
+
+            if not distance_file_path.exists():
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
+                )
+
+            distance_data = np.load(distance_file_path)
+            distance_df = _load_distance_matrix(distance_data)
         
         # Get enhancer bins
         all_bins_density = None

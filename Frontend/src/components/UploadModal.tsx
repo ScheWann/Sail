@@ -1,0 +1,666 @@
+import { useState, useEffect } from 'react';
+import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress } from 'antd';
+import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import { useLoading } from '../contexts/LoadingContext';
+import apiClient from '../api/client';
+import {
+  storeUploadSession,
+  deleteUploadSession,
+  generateSessionId,
+  type UploadSession,
+  type UploadedTrack,
+} from '../utils/uploadIndexedDB';
+
+const { Text } = Typography;
+
+const ALT_ID_COLUMNS = ['pid', 'id']; // Accept pid or id for bead order
+
+interface ParsedPositionRow {
+  id: number;
+  cell_line: string;
+  chrid: string;
+  sampleid: number;
+  start_value: number;
+  end_value: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface UploadModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+function parseAndValidatePositionCsv(text: string): {
+  rows: ParsedPositionRow[];
+  cellLine: string;
+  chrId: string;
+  startValue: number;
+  endValue: number;
+  sampleIds: number[];
+  resolution: number;
+  error?: string;
+} {
+  const lines = text.trim().split('\n');
+  if (lines.length < 2) {
+    return { rows: [], cellLine: '', chrId: '', startValue: 0, endValue: 0, sampleIds: [], resolution: 0, error: 'CSV must have header and at least one data row' };
+  }
+  const header = lines[0].toLowerCase().replace(/\s/g, '');
+  const headers = header.split(',').map((h) => h.trim().toLowerCase());
+  const idCol = headers.find((h) => ALT_ID_COLUMNS.includes(h));
+  if (!idCol) {
+    return {
+      rows: [],
+      cellLine: '',
+      chrId: '',
+      startValue: 0,
+      endValue: 0,
+      sampleIds: [],
+      resolution: 0,
+      error: `CSV must have "id" or "pid" column. Found: ${headers.join(', ')}`,
+    };
+  }
+  for (const col of ['cell_line', 'chrid', 'sampleid', 'start_value', 'end_value', 'x', 'y', 'z']) {
+    if (!headers.includes(col)) {
+      return {
+        rows: [],
+        cellLine: '',
+        chrId: '',
+        startValue: 0,
+        endValue: 0,
+        sampleIds: [],
+        resolution: 0,
+        error: `Missing required column: ${col}. Found: ${headers.join(', ')}`,
+      };
+    }
+  }
+
+  const colIdx = (name: string) => headers.indexOf(name);
+  const rows: ParsedPositionRow[] = [];
+  const sampleIdSet = new Set<number>();
+  const beadsPerSample = new Map<number, number>();
+  let cellLine = '';
+  let chrId = '';
+  let regionStart = Infinity;
+  let regionEnd = -Infinity;
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    const values = line.split(',').map((v) => v.trim());
+    if (values.length < headers.length) continue;
+    const id = parseInt(values[colIdx(idCol)], 10);
+    const sampleid = parseInt(values[colIdx('sampleid')], 10);
+    const sv = parseInt(values[colIdx('start_value')], 10);
+    const ev = parseInt(values[colIdx('end_value')], 10);
+    if (isNaN(id) || isNaN(sampleid) || isNaN(sv) || isNaN(ev)) continue;
+    sampleIdSet.add(sampleid);
+    beadsPerSample.set(sampleid, (beadsPerSample.get(sampleid) || 0) + 1);
+    if (!cellLine) cellLine = values[colIdx('cell_line')];
+    if (!chrId) chrId = values[colIdx('chrid')];
+    if (sv < regionStart) regionStart = sv;
+    if (ev > regionEnd) regionEnd = ev;
+    rows.push({
+      id,
+      cell_line: values[colIdx('cell_line')],
+      chrid: values[colIdx('chrid')],
+      sampleid,
+      start_value: sv,
+      end_value: ev,
+      x: parseFloat(values[colIdx('x')]) || 0,
+      y: parseFloat(values[colIdx('y')]) || 0,
+      z: parseFloat(values[colIdx('z')]) || 0,
+    });
+  }
+
+  if (rows.length === 0) {
+    return {
+      rows: [],
+      cellLine: '',
+      chrId: '',
+      startValue: 0,
+      endValue: 0,
+      sampleIds: [],
+      resolution: 0,
+      error: 'No valid data rows found',
+    };
+  }
+
+  const startValue = regionStart;
+  const endValue = regionEnd;
+  const regionLen = endValue - startValue;
+  const sampleIds = Array.from(sampleIdSet).sort((a, b) => a - b);
+  const beadsPerSampleList = sampleIds.map((sid) => beadsPerSample.get(sid) || 0);
+  const minBeads = Math.min(...beadsPerSampleList);
+  const maxBeads = Math.max(...beadsPerSampleList);
+  if (minBeads === 0) {
+    return {
+      rows: [],
+      cellLine: '',
+      chrId: '',
+      startValue: 0,
+      endValue: 0,
+      sampleIds: [],
+      resolution: 0,
+      error: 'Some samples have no beads',
+    };
+  }
+  const resolution = Math.round(regionLen / minBeads);
+  if (maxBeads !== minBeads) {
+    const resMax = Math.round(regionLen / maxBeads);
+    if (resMax !== resolution) {
+      return {
+        rows: [],
+        cellLine: '',
+        chrId: '',
+        startValue: 0,
+        endValue: 0,
+        sampleIds: [],
+        resolution: 0,
+        error: `Inconsistent beads per sample (${minBeads}-${maxBeads}). Cannot infer resolution.`,
+      };
+    }
+  }
+
+  return {
+    rows,
+    cellLine,
+    chrId,
+    startValue,
+    endValue,
+    sampleIds,
+    resolution,
+  };
+}
+
+function UploadModal({ open, onClose }: UploadModalProps) {
+  const navigate = useNavigate();
+  const { startLoading, updateProgress, finishLoading } = useLoading();
+  const [form] = Form.useForm();
+  const [positionFile, setPositionFile] = useState<File | null>(null);
+  const [positionCsvText, setPositionCsvText] = useState<string>('');
+  const [parsedMeta, setParsedMeta] = useState<{
+    cellLine: string;
+    chrId: string;
+    startValue: number;
+    endValue: number;
+    sampleIds: number[];
+    resolution: number;
+    error?: string;
+  } | null>(null);
+  const [bigwigFiles, setBigwigFiles] = useState<Array<{
+    file?: File;
+    name: string;
+    loading?: boolean;
+    progress?: number;
+    data?: number[];
+    raw?: number[];
+  }>>([]);
+  const [chromHMMFile, setChromHMMFile] = useState<File | null>(null);
+  const [distanceMatrixFile, setDistanceMatrixFile] = useState<File | null>(null);
+  const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [csvLoading, setCsvLoading] = useState(false);
+  const [chromHMMLoading, setChromHMMLoading] = useState(false);
+  const [npzLoading, setNpzLoading] = useState(false);
+
+  const handlePositionFileChange = (file: File) => {
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      message.error('Position file must be .csv');
+      return;
+    }
+    setPositionFile(file);
+    setCsvLoading(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = reader.result as string;
+      setPositionCsvText(text);
+      const parsed = parseAndValidatePositionCsv(text);
+      if (parsed.error) {
+        setParsedMeta({ ...parsed, error: parsed.error });
+      } else {
+        setParsedMeta({
+          cellLine: parsed.cellLine,
+          chrId: parsed.chrId,
+          startValue: parsed.startValue,
+          endValue: parsed.endValue,
+          sampleIds: parsed.sampleIds,
+          resolution: parsed.resolution,
+        });
+        setSelectedSampleId(parsed.sampleIds[0] ?? null);
+      }
+      setCsvLoading(false);
+    };
+    reader.onerror = () => {
+      setCsvLoading(false);
+      message.error('Failed to read CSV file');
+    };
+    reader.readAsText(file);
+    return false; // Prevent auto upload
+  };
+
+  const handleSubmit = async () => {
+    if (!positionFile || !positionCsvText || !parsedMeta || parsedMeta.error) {
+      message.error('Please upload a valid 3D position CSV file.');
+      return;
+    }
+    const resolution = parsedMeta.resolution;
+    const { cellLine, chrId, startValue, endValue, sampleIds } = parsedMeta;
+
+    setSubmitting(true);
+    setUploadProgress(0);
+    setUploadStatus('Processing tracks...');
+    startLoading();
+    let storedSessionId: string | null = null;
+    try {
+      const tracks: UploadedTrack[] = [];
+      const validBigwigs = bigwigFiles.filter((t) => Boolean(t.file && t.name.trim()));
+      const trackProgressBase = 5;
+      const trackProgressSpan = 30;
+      for (let i = 0; i < validBigwigs.length; i++) {
+        const t = validBigwigs[i];
+        const name = t.name!.trim();
+        const pct = trackProgressBase + (trackProgressSpan * (i + 1)) / Math.max(validBigwigs.length, 1);
+        setUploadProgress(pct);
+        setUploadStatus(`Processing track: ${name}`);
+        updateProgress(pct, `Processing track: ${name}`);
+        if (t.data && t.file) {
+          tracks.push({ name, blob: t.file, data: t.data, raw: t.raw ?? t.data });
+        } else {
+          const result = await apiClient.processTrackFile({
+            chrId,
+            start_value: startValue,
+            end_value: endValue,
+            track_name: name,
+            resolution,
+            normalize: true,
+            file: t.file!,
+          });
+          const trackData = result.tracks[name];
+          if (trackData?.data) {
+            tracks.push({ name, blob: t.file!, data: trackData.data, raw: trackData.data });
+          }
+        }
+      }
+
+      setUploadProgress(40);
+      setUploadStatus('Processing ChromHMM...');
+      updateProgress(40, 'Processing ChromHMM...');
+      let chromHMMProcessedCsv: string | null = null;
+      if (chromHMMFile) {
+        try {
+          const chromResult = await apiClient.processChromHMMFile({
+            chrId,
+            start_value: startValue,
+            end_value: endValue,
+            resolution,
+            file: chromHMMFile,
+          });
+          chromHMMProcessedCsv = chromResult.csv;
+        } catch (err) {
+          message.error(`ChromHMM processing failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        }
+      }
+
+      setUploadProgress(70);
+      setUploadStatus('Storing in IndexedDB...');
+      updateProgress(70, 'Storing in IndexedDB...');
+      const sessionId = generateSessionId();
+      const session: UploadSession = {
+        sessionId,
+        timestamp: Date.now(),
+        positionCsvText,
+        resolution,
+        cellLine,
+        chrId,
+        startValue,
+        endValue,
+        sampleIds,
+        tracks,
+        chromHMMProcessedCsv,
+        distanceMatrixBlob: distanceMatrixFile ? distanceMatrixFile : null,
+      };
+      await storeUploadSession(session);
+      storedSessionId = sessionId;
+
+      setUploadProgress(95);
+      setUploadStatus('Opening viewer...');
+      updateProgress(95, 'Opening viewer...');
+      finishLoading();
+      onClose();
+      const searchParams = new URLSearchParams({
+        sessionId,
+        cellLine,
+        chrId,
+        startValue: startValue.toString(),
+        endValue: endValue.toString(),
+        sampleId: (selectedSampleId ?? sampleIds[0]).toString(),
+        resolution: resolution.toString(),
+      });
+      navigate(`/viewer?${searchParams.toString()}`);
+    } catch (err) {
+      console.error('Upload error:', err);
+      message.error(`Upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      if (storedSessionId) {
+        try {
+          await deleteUploadSession(storedSessionId);
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+      finishLoading();
+    } finally {
+      setSubmitting(false);
+      setUploadProgress(0);
+      setUploadStatus('');
+    }
+  };
+
+  const addBigwigTrack = () => {
+    setBigwigFiles((prev) => [...prev, { name: '' }]);
+  };
+
+  const removeBigwigTrack = (index: number) => {
+    setBigwigFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const updateBigwigTrack = (index: number, field: string, value: unknown) => {
+    setBigwigFiles((prev) =>
+      prev.map((t, i) => (i === index ? { ...t, [field]: value } : t))
+    );
+  };
+
+  const processTrackAtIndex = async (index: number, file: File, trackName: string) => {
+    if (!parsedMeta || parsedMeta.error) return;
+    setBigwigFiles((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, loading: true, progress: 0 } : item))
+    );
+    try {
+      const result = await apiClient.processTrackFile({
+        chrId: parsedMeta.chrId,
+        start_value: parsedMeta.startValue,
+        end_value: parsedMeta.endValue,
+        track_name: trackName,
+        resolution: parsedMeta.resolution,
+        normalize: true,
+        file,
+      });
+      const trackData = result.tracks[trackName];
+      if (trackData?.data) {
+        setBigwigFiles((prev) =>
+          prev.map((item, i) =>
+            i === index
+              ? { ...item, loading: false, progress: 100, data: trackData.data, raw: trackData.data }
+              : item
+          )
+        );
+      } else {
+        throw new Error('No track data returned');
+      }
+    } catch (err) {
+      message.error(`Track "${trackName}" failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      setBigwigFiles((prev) =>
+        prev.map((item, i) => (i === index ? { ...item, loading: false, progress: 0 } : item))
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!parsedMeta || parsedMeta.error) return;
+    bigwigFiles.forEach((t, i) => {
+      if (t.file && !t.data && !t.loading) {
+        const name = t.name?.trim() || `Track ${i + 1}`;
+        processTrackAtIndex(i, t.file, name);
+      }
+    });
+  }, [parsedMeta?.chrId, parsedMeta?.startValue, bigwigFiles.map((x) => !!x.file).join('-')]);
+
+  const tracksWithFiles = bigwigFiles.filter((t) => t.file);
+  const allTracksReady = tracksWithFiles.every((t) => t.data);
+  const hasLoadingTracks = tracksWithFiles.some((t) => t.loading);
+
+  const canSubmit =
+    positionFile &&
+    positionCsvText &&
+    parsedMeta &&
+    !parsedMeta.error &&
+    parsedMeta.resolution > 0 &&
+    !csvLoading &&
+    !chromHMMLoading &&
+    !npzLoading &&
+    allTracksReady &&
+    !hasLoadingTracks;
+
+  return (
+    <Modal
+      title="Upload Data"
+      open={open}
+      onCancel={submitting ? () => {} : onClose}
+      closable={!submitting}
+      maskClosable={!submitting}
+      width={580}
+      footer={null}
+      destroyOnClose
+      styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
+    >
+      <Form form={form} layout="vertical">
+        {/* 1. Required: 3D Position CSV */}
+        <Form.Item
+          label={
+            <span>
+              <Text strong>3D Position CSV</Text>
+            </span>
+          }
+          required
+        >
+          <Upload.Dragger
+            beforeUpload={(file) => handlePositionFileChange(file)}
+            maxCount={1}
+            accept=".csv"
+            showUploadList={false}
+          >
+            <p className="ant-upload-drag-icon">
+              <UploadOutlined style={{ fontSize: 32, color: '#00d9ff' }} />
+            </p>
+            <p className="ant-upload-text">Click or drag .csv file here</p>
+            <p className="ant-upload-hint">
+              Columns: id, cell_line, chrid, sampleid, start_value, end_value, x, y, z
+            </p>
+          </Upload.Dragger>
+          {positionFile && (
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              {csvLoading ? (
+                <>
+                  <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+                  <Text type="secondary">Loading {positionFile.name}...</Text>
+                </>
+              ) : (
+                <>
+                  <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
+                  <Text type="secondary">
+                    {positionFile.name}
+                    {parsedMeta?.error && (
+                      <Text type="danger" style={{ marginLeft: 8 }}>
+                        — {parsedMeta.error}
+                      </Text>
+                    )}
+                    {parsedMeta && !parsedMeta.error && (
+                      <Text type="success" style={{ marginLeft: 8 }}>
+                        — {parsedMeta.sampleIds.length} sample(s), resolution={parsedMeta.resolution}
+                      </Text>
+                    )}
+                  </Text>
+                </>
+              )}
+            </div>
+          )}
+        </Form.Item>
+
+        {/* 2. Sample selection (when multiple samples) */}
+        {parsedMeta && parsedMeta.sampleIds.length > 1 && (
+          <Form.Item label={<Text strong>Select sample to view</Text>}>
+            <Select
+              style={{ width: '100%' }}
+              value={selectedSampleId ?? parsedMeta.sampleIds[0]}
+              onChange={(v) => setSelectedSampleId(v)}
+              options={parsedMeta.sampleIds.map((id) => ({ label: `Sample ${id}`, value: id }))}
+            />
+          </Form.Item>
+        )}
+
+        {/* 3. Optional: bigWig Tracks */}
+        <Form.Item label={<Text strong>Tracks</Text>}>
+          {bigwigFiles.map((t, i) => (
+            <Space key={i} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', width: '100%' }}>
+              <Upload
+                beforeUpload={(file) => {
+                  updateBigwigTrack(i, 'file', file);
+                  if (parsedMeta && !parsedMeta.error) {
+                    const name = (bigwigFiles[i]?.name?.trim() || t.name?.trim() || `Track ${i + 1}`);
+                    processTrackAtIndex(i, file, name);
+                  }
+                  return false;
+                }}
+                maxCount={1}
+                accept=".bigwig,.bw"
+                showUploadList={false}
+              >
+                <Button size="small" icon={<UploadOutlined />} style={{ height: 32 }}>
+                  .bigWig
+                </Button>
+              </Upload>
+              <Input
+                placeholder="Track name"
+                value={t.name}
+                onChange={(e) => updateBigwigTrack(i, 'name', e.target.value)}
+                style={{ width: 180, height: 32 }}
+              />
+              {t.file && (
+                <Progress
+                  percent={t.data ? 100 : t.loading ? 50 : 0}
+                  status={t.data ? 'success' : t.loading ? 'active' : 'exception'}
+                  size="small"
+                  showInfo={false}
+                  style={{ width: 70, margin: 0 }}
+                />
+              )}
+              <Button
+                type="text"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => removeBigwigTrack(i)}
+                style={{ height: 32 }}
+              />
+            </Space>
+          ))}
+          <Button type="dashed" onClick={addBigwigTrack} icon={<PlusOutlined />} block>
+            Add track
+          </Button>
+        </Form.Item>
+
+        {/* 4. Optional: ChromHMM bigBed */}
+        <Form.Item label={<Text strong>ChromHMM bigBed</Text>}>
+          <Upload.Dragger
+            beforeUpload={(file) => {
+              if (file.name.toLowerCase().endsWith('.bigbed') || file.name.toLowerCase().endsWith('.bb')) {
+                setChromHMMLoading(true);
+                setChromHMMFile(file);
+                setTimeout(() => setChromHMMLoading(false), 400);
+              } else {
+                message.error('ChromHMM file must be .bigBed or .bb');
+              }
+              return false;
+            }}
+            maxCount={1}
+            accept=".bigBed,.bb"
+            showUploadList={false}
+          >
+            <p className="ant-upload-text">Click or drag .bigBed file here</p>
+          </Upload.Dragger>
+          {chromHMMFile && (
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              {chromHMMLoading ? (
+                <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+              ) : (
+                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
+              )}
+              <Text type="secondary">{chromHMMFile.name}</Text>
+            </div>
+          )}
+        </Form.Item>
+
+        {/* 5. Optional: Distance Matrix (NPZ) - for Enhancer Bins & Filter Combination */}
+        <Form.Item
+          label={
+            <span>
+              <Text strong>Distance Matrix (NPZ)</Text>
+              <Text type="secondary" style={{ marginLeft: 6, fontSize: 12 }}>Optional</Text>
+            </span>
+          }
+        >
+          <Upload.Dragger
+            beforeUpload={(file) => {
+              if (file.name.toLowerCase().endsWith('.npz')) {
+                setNpzLoading(true);
+                setDistanceMatrixFile(file);
+                setTimeout(() => setNpzLoading(false), 400);
+              } else {
+                message.error('Distance matrix must be .npz format');
+              }
+              return false;
+            }}
+            maxCount={1}
+            accept=".npz"
+            showUploadList={false}
+          >
+            <p className="ant-upload-text">Click or drag .npz file here</p>
+          </Upload.Dragger>
+          {distanceMatrixFile && (
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              {npzLoading ? (
+                <LoadingOutlined spin style={{ color: '#00d9ff', fontSize: 14 }} />
+              ) : (
+                <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 14 }} />
+              )}
+              <Text type="secondary">{distanceMatrixFile.name}</Text>
+            </div>
+          )}
+        </Form.Item>
+
+        {submitting && (
+          <Form.Item>
+            <Progress percent={Math.round(uploadProgress)} status="active" />
+            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+              {uploadStatus}
+            </Text>
+          </Form.Item>
+        )}
+
+        <Form.Item>
+          <Button
+            type="primary"
+            onClick={handleSubmit}
+            loading={submitting}
+            disabled={!canSubmit || submitting}
+            block
+            size="large"
+            title={
+              !canSubmit && hasLoadingTracks
+                ? 'Please wait for all tracks to finish loading'
+                : !canSubmit && tracksWithFiles.length > 0 && !allTracksReady
+                  ? 'Please wait for track processing to complete'
+                  : undefined
+            }
+          >
+            Upload & Open Viewer
+          </Button>
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+export default UploadModal;
