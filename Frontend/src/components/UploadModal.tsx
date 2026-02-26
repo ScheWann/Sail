@@ -754,7 +754,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           </Form.Item>
         )}
 
-        <Form.Item>
+        <Form.Item className="upload-submit-form-item" style={{ marginBottom: 0 }}>
           <Button
             className="upload-submit-btn"
             type="primary"

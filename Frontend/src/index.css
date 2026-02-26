@@ -141,6 +141,25 @@ button:focus-visible {
   background: transparent !important;
 }
 
+/* Upload modal: submit button - fix white bar, unified border-radius */
+.upload-submit-btn.ant-btn {
+  overflow: hidden !important;
+  margin-bottom: 0 !important;
+  border-radius: 8px !important;
+}
+.upload-submit-btn.ant-btn::after {
+  display: none !important;
+}
+.upload-submit-btn.ant-btn .ant-wave {
+  display: none !important;
+}
+/* Form.Item wrapper for submit button - match button border-radius */
+.upload-submit-form-item .ant-form-item-control-input,
+.upload-modal .ant-form-item:has(.upload-submit-btn) .ant-form-item-control-input {
+  border-radius: 8px !important;
+  overflow: hidden !important;
+}
+
 /* Upload modal: disabled primary button - match form theme, not antd default blue */
 .upload-submit-btn.ant-btn-disabled,
 .upload-submit-btn:disabled {
