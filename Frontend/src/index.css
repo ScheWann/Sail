@@ -86,7 +86,21 @@ button:focus-visible {
 .ant-select-disabled .ant-select-selector {
   background-color: rgba(50, 60, 80, 0.6) !important;
   color: rgba(255, 255, 255, 0.4) !important;
-  border-color: rgba(100, 116, 139, 0.3) !important;
+  border-color: rgba(100, 116, 139, 0.35) !important;
+}
+
+/* Control panel: ChromHMM selector when disabled (no ChromHMM upload) - match dark theme, avoid white border */
+.chromhmm-select-wrap .ant-select .ant-select-selector,
+.chromhmm-select-wrap .ant-select-disabled .ant-select-selector,
+.chromhmm-select-wrap .rc-select-selector,
+.chromhmm-select-wrap .ant-select-disabled .rc-select-selector {
+  border-color: rgba(100, 116, 139, 0.6) !important;
+  background-color: rgba(55, 65, 81, 0.9) !important;
+}
+.chromhmm-select-wrap .ant-select-disabled .ant-select-selector,
+.chromhmm-select-wrap .ant-select-disabled .rc-select-selector {
+  border-color: rgba(100, 116, 139, 0.35) !important;
+  background-color: rgba(50, 60, 80, 0.6) !important;
 }
 
 .ant-switch-disabled {

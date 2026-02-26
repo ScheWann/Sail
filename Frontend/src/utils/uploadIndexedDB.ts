@@ -23,6 +23,8 @@ export interface UploadSession {
   startValue: number;
   endValue: number;
   sampleIds: number[];
+  /** User-selected sampleId when uploading - used when URL sampleId is missing (optional for backward compat) */
+  selectedSampleId?: number;
   // Optional tracks (bigwig) - includes processed data for viewer
   tracks: UploadedTrack[];
   // Optional chromHMM bigBed - processed bins CSV

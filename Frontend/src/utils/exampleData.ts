@@ -29,6 +29,9 @@ export function parseExampleDataOption(option: string): ExampleDataParams | null
   };
 }
 
+const DEFAULT_OPTION_KEY = Object.keys(EXAMPLE_DATA_OPTIONS)[0];
+export const DEFAULT_EXAMPLE_DATA: ExampleDataParams = parseExampleDataOption(DEFAULT_OPTION_KEY)!;
+
 // Normalize cell line for file paths (monocytes->Monocytes; Calu3, GM12878 unchanged)
 function cellLineForPath(s: string): string {
   if (s === 'monocytes') return 'Monocytes';

@@ -408,6 +408,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         startValue,
         endValue,
         sampleIds,
+        selectedSampleId: selectedSampleId ?? sampleIds[0],
         tracks,
         chromHMMProcessedCsv,
         distanceMatrixBlob: distanceMatrixFile ? distanceMatrixFile : null,

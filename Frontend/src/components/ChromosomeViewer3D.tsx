@@ -19,7 +19,7 @@ import apiClient, {
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
 import { getUploadSession } from "../utils/uploadIndexedDB";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 
 interface ChromosomeViewerProps {
@@ -148,19 +148,24 @@ function matchBeadsToTracks(
         // since samples should be ordered by genomic position
         const binIndex = sampleIndex;
 
-        // Extract track values for this sample/bin
+        // Extract track values for this sample/bin (sanitize NaN for Three.js)
         const trackValues = trackNames.map((trackName) => {
             const trackData = tracksResponse.tracks[trackName];
             if (trackData && trackData.data && binIndex < trackData.data.length) {
-                return trackData.data[binIndex];
+                const v = trackData.data[binIndex];
+                return Number.isFinite(v) ? v : 0;
             }
             return 0;
         });
 
+        const safeX = Number.isFinite(sample.x) ? sample.x : 0;
+        const safeY = Number.isFinite(sample.y) ? sample.y : 0;
+        const safeZ = Number.isFinite(sample.z) ? sample.z : 0;
+
         return {
-            position: [sample.x, sample.y, sample.z],
+            position: [safeX, safeY, safeZ],
             trackValues,
-            sampleData: sample,
+            sampleData: { ...sample, x: safeX, y: safeY, z: safeZ },
         };
     });
 }
@@ -176,6 +181,14 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
     const scale = 1;
 
     if (beads.length < 2 || numTracks === 0) return null;
+
+    const hasValidPositions = beads.every(
+        (b) =>
+            Number.isFinite(b.position[0]) &&
+            Number.isFinite(b.position[1]) &&
+            Number.isFinite(b.position[2])
+    );
+    if (!hasValidPositions) return null;
 
     // Calculate both baseline and actual radar vertices for each bead
     const beadBaselineVertices = beads.map((bead, beadIndex) => {
@@ -205,7 +218,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
                 nextPos[0] - prevPos[0],
                 nextPos[1] - prevPos[1],
                 nextPos[2] - prevPos[2]
-            ).normalize();
+            );
+            if (tangent.lengthSq() > 1e-10) tangent.normalize();
         } else if (beadIndex === 0 && beads.length > 1) {
             const nextPos = [
                 beads[1].position[0] * scale,
@@ -217,7 +231,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
                 nextPos[0] - position[0],
                 nextPos[1] - position[1],
                 nextPos[2] - position[2]
-            ).normalize();
+            );
+            if (tangent.lengthSq() > 1e-10) tangent.normalize();
         } else if (beadIndex === beads.length - 1 && beads.length > 1) {
             const prevPos = [
                 beads[beadIndex - 1].position[0] * scale,
@@ -229,7 +244,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
                 position[0] - prevPos[0],
                 position[1] - prevPos[1],
                 position[2] - prevPos[2]
-            ).normalize();
+            );
+            if (tangent.lengthSq() > 1e-10) tangent.normalize();
         }
 
         // Use a global reference direction to ensure consistency
@@ -239,13 +255,13 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 
         right.crossVectors(tangent, globalUp);
 
-        if (right.length() < 0.001) {
+        if (right.lengthSq() < 1e-6) {
             const altUp = new THREE.Vector3(1, 0, 0);
             right.crossVectors(tangent, altUp);
         }
-
-        right.normalize();
-        up.crossVectors(right, tangent).normalize();
+        if (right.lengthSq() > 1e-10) right.normalize();
+        up.crossVectors(right, tangent);
+        if (up.lengthSq() > 1e-10) up.normalize();
 
         // Calculate baseline vertices (tangent to sphere - baseline radar plot)
         const baselineVertices: THREE.Vector3[] = [];
@@ -258,7 +274,8 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
             const angle = (i / numTracks) * Math.PI * 2;
             // Use the actual track index to get the correct track value
             const trackIdx = activeTrackIndices[i];
-            const trackValue = bead.trackValues[trackIdx];
+            const rawVal = bead.trackValues?.[trackIdx];
+            const trackValue = Number.isFinite(rawVal) ? rawVal : 0;
 
             // Baseline vertex (white skeleton)
             const baselineX = Math.cos(angle) * baselineRadius;
@@ -1146,8 +1163,11 @@ function ChromosomeScene({
                         const p1 = points[0];
                         const p2 = points[1];
                         const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-                        const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
-                        const perp = new THREE.Vector3(-dir.y, dir.x, dir.z).normalize().multiplyScalar(8);
+                        const dir = new THREE.Vector3().subVectors(p2, p1);
+                        if (dir.lengthSq() < 1e-10) return null;
+                        dir.normalize();
+                        const perp = new THREE.Vector3(-dir.y, dir.x, dir.z);
+                        if (perp.lengthSq() > 1e-10) perp.normalize().multiplyScalar(8);
                         const offset1 = mid.clone().add(perp);
                         const offset2 = mid.clone().sub(perp);
                         curvePoints = [p1, offset1, p2, offset2];
@@ -1604,6 +1624,7 @@ function ChromosomeViewerPanel({
     showCloseButton = false,
     onClose,
 }: ViewerPanelProps) {
+    const [searchParams, setSearchParams] = useSearchParams();
     const effectiveResolution = resolution ?? 5000;
     const { isLoading: globalLoading, updateProgress, finishLoading } = useLoading();
     const [loading, setLoading] = useState(true);
@@ -1782,6 +1803,15 @@ function ChromosomeViewerPanel({
                     if (!session) {
                         throw new Error('Upload session not found. Please upload again.');
                     }
+                    // Use session's selectedSampleId when URL sampleId is missing/invalid or not in session
+                    const effectiveSampleId = (session.sampleIds?.includes(sampleId)
+                        ? sampleId
+                        : (session.selectedSampleId ?? session.sampleIds?.[0] ?? sampleId));
+                    if (effectiveSampleId !== sampleId && sessionId) {
+                        const next = new URLSearchParams(searchParams);
+                        next.set('sampleId', String(effectiveSampleId));
+                        setSearchParams(next, { replace: true });
+                    }
                     const binSize = session.resolution;
                     const positionLines = session.positionCsvText.trim().split('\n');
                     const headers = positionLines[0].toLowerCase().split(',').map((h) => h.trim());
@@ -1791,6 +1821,9 @@ function ChromosomeViewerPanel({
                     for (let i = 1; i < positionLines.length; i++) {
                         const values = positionLines[i].split(',').map((v) => v.trim());
                         if (values.length < 9) continue;
+                        const x = parseFloat(values[colIdx('x')] ?? values[6]);
+                        const y = parseFloat(values[colIdx('y')] ?? values[7]);
+                        const z = parseFloat(values[colIdx('z')] ?? values[8]);
                         allSampleData.push({
                             pid: parseInt(values[colIdx(idCol)] || values[0], 10),
                             cell_line: values[colIdx('cell_line')] || values[1],
@@ -1798,16 +1831,16 @@ function ChromosomeViewerPanel({
                             sampleId: parseInt(values[colIdx('sampleid')] || values[3], 10),
                             start_value: parseInt(values[colIdx('start_value')] || values[4], 10),
                             end_value: parseInt(values[colIdx('end_value')] || values[5], 10),
-                            x: parseFloat(values[colIdx('x')] || values[6]) || 0,
-                            y: parseFloat(values[colIdx('y')] || values[7]) || 0,
-                            z: parseFloat(values[colIdx('z')] || values[8]) || 0,
+                            x: Number.isFinite(x) ? x : 0,
+                            y: Number.isFinite(y) ? y : 0,
+                            z: Number.isFinite(z) ? z : 0,
                         });
                     }
                     sampleData = allSampleData
-                        .filter((d) => d.sampleId === sampleId)
+                        .filter((d) => d.sampleId === effectiveSampleId)
                         .sort((a, b) => a.start_value - b.start_value);
                     if (sampleData.length === 0) {
-                        throw new Error(`No data found for sampleId: ${sampleId}`);
+                        throw new Error(`No data found for sampleId: ${effectiveSampleId}`);
                     }
                     tracksData = {
                         cell_line: session.cellLine,
@@ -3776,10 +3809,25 @@ function ChromosomeViewerPanel({
 
                     {/* ChromHMM State Selector */}
                     <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #444" }}>
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
+                        <style>{`
+                            .chromhmm-select-wrap .ant-select-disabled,
+                            .chromhmm-select-wrap .ant-select.ant-select-disabled,
+                            .chromhmm-select-root.ant-select-disabled {
+                                --ant-select-border-color: rgba(100, 116, 139, 0.35) !important;
+                                --ant-select-background-color: rgba(50, 60, 80, 0.6) !important;
+                                border-color: rgba(100, 116, 139, 0.35) !important;
+                                background-color: rgba(50, 60, 80, 0.6) !important;
+                                box-shadow: none !important;
+                            }
+                        `}</style>
+                        <div className="chromhmm-select-wrap" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "8px" }}>
                             <span style={{ fontSize: "12px" }}>ChromHMM:</span>
                             <ConfigProvider
                                 theme={{
+                                    token: {
+                                        colorBorderDisabled: "rgba(100, 116, 139, 0.35)",
+                                        colorBgContainerDisabled: "rgba(50, 60, 80, 0.6)",
+                                    },
                                     components: {
                                         Select: {
                                             fontSize: 14,
@@ -3812,6 +3860,7 @@ function ChromosomeViewerPanel({
                                         value: state,
                                     }))}
                                     notFoundContent="No states found"
+                                    rootClassName="chromhmm-select-root"
                                 />
                             </ConfigProvider>
                         </div>

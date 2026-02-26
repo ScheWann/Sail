@@ -3,15 +3,7 @@ import { BrowserRouter, Routes, Route, useSearchParams } from 'react-router-dom'
 import HomePage from './pages/HomePage'
 import ChromosomeViewer3D from './components/ChromosomeViewer3D'
 import { LoadingProvider } from './contexts/LoadingContext'
-
-// Default values for example data
-const DEFAULT_EXAMPLE_DATA = {
-  cellLine: 'Calu3',
-  chrId: 'chr8',
-  startValue: 127200000,
-  endValue: 127750000,
-  sampleId: 1422,
-}
+import { DEFAULT_EXAMPLE_DATA } from './utils/exampleData'
 
 function ViewerPage() {
   const [searchParams] = useSearchParams()
@@ -22,7 +14,9 @@ function ViewerPage() {
   const chrId = searchParams.get('chrId') || DEFAULT_EXAMPLE_DATA.chrId
   const startValue = parseInt(searchParams.get('startValue') || '', 10) || DEFAULT_EXAMPLE_DATA.startValue
   const endValue = parseInt(searchParams.get('endValue') || '', 10) || DEFAULT_EXAMPLE_DATA.endValue
-  const sampleId = parseInt(searchParams.get('sampleId') || '', 10) || DEFAULT_EXAMPLE_DATA.sampleId
+  const sampleIdParam = searchParams.get('sampleId');
+  const sampleIdParsed = sampleIdParam !== null && sampleIdParam !== '' ? parseInt(sampleIdParam, 10) : NaN;
+  const sampleId = Number.isNaN(sampleIdParsed) ? DEFAULT_EXAMPLE_DATA.sampleId : sampleIdParsed
 
   const trackNames = sessionId
     ? undefined // Will be derived from upload session
