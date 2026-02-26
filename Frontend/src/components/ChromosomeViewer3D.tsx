@@ -1825,6 +1825,7 @@ function ChromosomeViewerPanel({
                     setTracksRawDataState(rawTracksFromSession);
                     setUploadChromHMMCsv(session.chromHMMProcessedCsv);
                     setUploadDistanceMatrixBlob(session.distanceMatrixBlob ?? null);
+                    setHicData(session.hicData ?? null);
                 } else {
                     // Example mode: load from static files
                     if (globalLoading) updateProgress(72, 'Processing 3D structure data...');

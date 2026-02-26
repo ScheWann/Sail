@@ -28,6 +28,65 @@ interface ParsedPositionRow {
   z: number;
 }
 
+interface ParsedHicRow {
+  cell_line: string;
+  chrid: string;
+  ibp: number;
+  jbp: number;
+  fq: number;
+  fdr: number;
+  rawc: number;
+}
+
+function parseAndValidateHicCsv(
+  text: string
+): { rows: ParsedHicRow[]; error?: string } {
+  const lines = text.trim().split('\n');
+  if (lines.length < 2) {
+    return { rows: [], error: 'CSV must have header and at least one data row' };
+  }
+  const header = lines[0].toLowerCase().replace(/\s/g, '');
+  const headers = header.split(',').map((h) => h.trim().toLowerCase());
+  const required = ['cell_line', 'chrid', 'ibp', 'jbp', 'fq', 'fdr', 'rawc'];
+  for (const col of required) {
+    if (!headers.includes(col)) {
+      return {
+        rows: [],
+        error: `Missing required column: ${col}. Found: ${headers.join(', ')}`,
+      };
+    }
+  }
+
+  const colIdx = (name: string) => headers.indexOf(name);
+  const rows: ParsedHicRow[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    const values = line.split(',').map((v) => v.trim());
+    if (values.length < headers.length) continue;
+    const ibp = parseInt(values[colIdx('ibp')], 10);
+    const jbp = parseInt(values[colIdx('jbp')], 10);
+    const fq = parseFloat(values[colIdx('fq')]);
+    const fdr = parseFloat(values[colIdx('fdr')]);
+    const rawc = parseFloat(values[colIdx('rawc')]);
+    if (isNaN(ibp) || isNaN(jbp)) continue;
+    rows.push({
+      cell_line: values[colIdx('cell_line')],
+      chrid: values[colIdx('chrid')],
+      ibp,
+      jbp,
+      fq: isNaN(fq) ? 0 : fq,
+      fdr: isNaN(fdr) ? 0 : fdr,
+      rawc: isNaN(rawc) ? 0 : rawc,
+    });
+  }
+
+  if (rows.length === 0) {
+    return { rows: [], error: 'No valid data rows found' };
+  }
+  return { rows };
+}
+
 interface UploadModalProps {
   open: boolean;
   onClose: () => void;
@@ -199,6 +258,8 @@ function UploadModal({ open, onClose }: UploadModalProps) {
   }>>([]);
   const [chromHMMFile, setChromHMMFile] = useState<File | null>(null);
   const [distanceMatrixFile, setDistanceMatrixFile] = useState<File | null>(null);
+  const [hicCsvFile, setHicCsvFile] = useState<File | null>(null);
+  const [hicParsedData, setHicParsedData] = useState<ParsedHicRow[] | null>(null);
   const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -206,6 +267,34 @@ function UploadModal({ open, onClose }: UploadModalProps) {
   const [csvLoading, setCsvLoading] = useState(false);
   const [chromHMMLoading, setChromHMMLoading] = useState(false);
   const [npzLoading, setNpzLoading] = useState(false);
+  const [hicCsvLoading, setHicCsvLoading] = useState(false);
+
+  const handleHicCsvChange = (file: File) => {
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      message.error('Hi-C file must be .csv');
+      return;
+    }
+    setHicCsvFile(file);
+    setHicCsvLoading(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = reader.result as string;
+      const parsed = parseAndValidateHicCsv(text);
+      if (parsed.error) {
+        message.error(`Hi-C CSV: ${parsed.error}`);
+        setHicParsedData(null);
+      } else {
+        setHicParsedData(parsed.rows);
+      }
+      setHicCsvLoading(false);
+    };
+    reader.onerror = () => {
+      setHicCsvLoading(false);
+      message.error('Failed to read Hi-C CSV file');
+    };
+    reader.readAsText(file);
+    return false;
+  };
 
   const handlePositionFileChange = (file: File) => {
     if (!file.name.toLowerCase().endsWith('.csv')) {
@@ -322,6 +411,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         tracks,
         chromHMMProcessedCsv,
         distanceMatrixBlob: distanceMatrixFile ? distanceMatrixFile : null,
+        hicData: hicParsedData && hicParsedData.length > 0 ? hicParsedData.map((r) => ({ ibp: r.ibp, jbp: r.jbp, fq: r.fq, fdr: r.fdr, rawc: r.rawc })) : null,
       };
       await storeUploadSession(session);
       storedSessionId = sessionId;
@@ -431,6 +521,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     !csvLoading &&
     !chromHMMLoading &&
     !npzLoading &&
+    !hicCsvLoading &&
     allTracksReady &&
     !hasLoadingTracks;
 
@@ -741,6 +832,43 @@ function UploadModal({ open, onClose }: UploadModalProps) {
                 <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
               )}
               <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{distanceMatrixFile.name}</Text>
+            </div>
+          )}
+        </Form.Item>
+
+        {/* 6. Optional: Hi-C CSV - controls heatmap below diagonal */}
+        <Form.Item
+          label={
+            <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
+              Hi-C CSV
+            </span>
+          }
+        >
+          <Upload.Dragger
+            beforeUpload={(file) => handleHicCsvChange(file)}
+            maxCount={1}
+            accept=".csv"
+            showUploadList={false}
+            style={{ borderColor: 'rgba(100, 116, 139, 0.6)', background: 'rgba(30, 41, 59, 0.5)' }}
+          >
+            <p className="ant-upload-text" style={{ color: 'rgba(255, 255, 255, 0.42)' }}>Click or drag .csv file here</p>
+          </Upload.Dragger>
+          {hicCsvFile && (
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              {hicCsvLoading ? (
+                <>
+                  <LoadingOutlined spin style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
+                  <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>Loading {hicCsvFile.name}...</Text>
+                </>
+              ) : (
+                <>
+                  <CheckCircleOutlined style={{ color: 'rgba(96, 165, 180, 0.85)', fontSize: 14 }} />
+                  <Text style={{ color: 'rgba(255, 255, 255, 0.65)' }}>{hicCsvFile.name}</Text>
+                  {hicParsedData && (
+                    <Text style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.45)' }}>({hicParsedData.length} rows)</Text>
+                  )}
+                </>
+              )}
             </div>
           )}
         </Form.Item>

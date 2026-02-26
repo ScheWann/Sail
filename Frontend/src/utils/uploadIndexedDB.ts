@@ -29,6 +29,8 @@ export interface UploadSession {
   chromHMMProcessedCsv: string | null;
   // Optional distance matrix (NPZ) - required for Enhancer Bins & Filter Combination
   distanceMatrixBlob: Blob | null;
+  // Optional Hi-C CSV - controls heatmap below diagonal (lower triangle)
+  hicData?: Array<{ ibp: number; jbp: number; fq: number; fdr: number; rawc: number }> | null;
 }
 
 export async function storeUploadSession(session: UploadSession): Promise<void> {
