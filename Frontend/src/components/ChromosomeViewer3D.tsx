@@ -4147,7 +4147,7 @@ function ChromosomeViewerPanel({
 
                                             {/* Combination Tree Selection */}
                                             <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
-                                                <div style={{ marginBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                                <div style={{ position: "sticky", top: 0, zIndex: 1, marginBottom: "8px", paddingBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(30, 41, 59, 0.98)" }}>
                                                     <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
                                                     <ConfigProvider
                                                         theme={{
