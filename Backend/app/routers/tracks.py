@@ -22,19 +22,17 @@ def normalize_data(data: List[float]) -> List[float]:
     
     arr = np.array(data)
     
-    # Log transformation, then min-max normalization, then gamma correction
+    # Log transformation, then min-max normalization.
+    # Gamma correction is applied on the frontend (user-adjustable slider).
     # Log transform (log2(x + 1) to handle zeros)
     log_transformed = np.log2(arr + 1)
     
-    # Min-max normalization
+    # Min-max normalization to [0, 1]
     min_val = log_transformed.min()
     max_val = log_transformed.max()
     if max_val - min_val == 0:
         return [0.0] * len(data)
     normalized = (log_transformed - min_val) / (max_val - min_val)
-    
-    # Gamma transformation (gamma = 1.5)
-    normalized = normalized ** 2.5
     return normalized.tolist()
 
 def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: int = 5000):
