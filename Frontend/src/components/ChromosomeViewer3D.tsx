@@ -59,6 +59,12 @@ const PRESET_FORMULAS = [
     { key: 'poised_enhancer', label: 'Poised Enhancer', formula: 'H3K4me1 \\ H3K27ac', must: ['H3K4me1'], not: ['H3K27ac'] },
 ] as const;
 
+type FormulaItem = { key: string; label: string; formula: string; must: string[]; not: string[] };
+
+function getTrackNameForFormula(track: { id?: string; name?: string; Target?: string; AssayType?: string }): string {
+    return track.Target || track.AssayType || track.name || track.id || '';
+}
+
 function findTrackIdByName(tracks: { id: string; name?: string; Target?: string; AssayType?: string }[], name: string): string | null {
     const n = name.toLowerCase();
     const t = tracks.find(t =>
@@ -1695,7 +1701,10 @@ function ChromosomeViewerPanel({
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
     const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
     const [trackIdsInNotBox, setTrackIdsInNotBox] = useState<string[]>([]);
-    const [selectedPreset, setSelectedPreset] = useState<(typeof PRESET_FORMULAS)[number]['key'] | null>(null);
+    const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
+    const [customFormulas, setCustomFormulas] = useState<FormulaItem[]>([]);
+    const [showAddFormulaModal, setShowAddFormulaModal] = useState(false);
+    const [addFormulaName, setAddFormulaName] = useState('');
     const [sampleDataState, setSampleDataState] = useState<SampleData[]>([]);
     const [initialTracksDataState, setInitialTracksDataState] = useState<TracksBinnedDataResponse | null>(null);
     const [hicData, setHicData] = useState<Array<{ ibp: number; jbp: number; fq: number; fdr: number; rawc: number }> | null>(null);
@@ -1764,17 +1773,22 @@ function ChromosomeViewerPanel({
         setTrackIdsInNotBox(prev => prev.filter(id => validIds.has(id)));
     }, [addedTracks]);
 
+    const allFormulas: FormulaItem[] = useMemo(() => [
+        ...PRESET_FORMULAS.map(p => ({ key: p.key, label: p.label, formula: p.formula, must: [...p.must], not: [...p.not] })),
+        ...customFormulas
+    ], [customFormulas]);
+
     // Auto-clear preset when box contents no longer match the selected preset
     useEffect(() => {
         if (!selectedPreset) return;
-        const preset = PRESET_FORMULAS.find(p => p.key === selectedPreset);
+        const preset = allFormulas.find(p => p.key === selectedPreset);
         if (!preset) return;
         const mustIds = preset.must.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
         const notIds = preset.not.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
         const mustMatch = mustIds.length === trackIdsInMustBox.length && mustIds.every(id => trackIdsInMustBox.includes(id));
         const notMatch = notIds.length === trackIdsInNotBox.length && notIds.every(id => trackIdsInNotBox.includes(id));
         if (!mustMatch || !notMatch) setSelectedPreset(null);
-    }, [selectedPreset, trackIdsInMustBox, trackIdsInNotBox, addedTracks]);
+    }, [selectedPreset, trackIdsInMustBox, trackIdsInNotBox, addedTracks, allFormulas]);
 
     // Reset analysis results when key parameters change
     useEffect(() => {
@@ -3698,9 +3712,9 @@ function ChromosomeViewerPanel({
                                                     setTrackIdsInMustBox([]);
                                                     setTrackIdsInNotBox([]);
                                                 }}
-                                                onChange={(v: typeof selectedPreset) => {
+                                                onChange={(v: string | null) => {
                                                     if (!v) return;
-                                                    const preset = PRESET_FORMULAS.find(p => p.key === v);
+                                                    const preset = allFormulas.find(p => p.key === v);
                                                     if (!preset) return;
                                                     const mustIds = preset.must.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
                                                     const notIds = preset.not.map(n => findTrackIdByName(addedTracks, n)).filter(Boolean) as string[];
@@ -3709,9 +3723,9 @@ function ChromosomeViewerPanel({
                                                     setSelectedPreset(v);
                                                 }}
                                                 style={{ width: "100%" }}
-                                                options={PRESET_FORMULAS.map(p => ({ value: p.key, label: p.label }))}
+                                                options={allFormulas.map(p => ({ value: p.key, label: p.label }))}
                                                 optionRender={(opt) => {
-                                                    const p = PRESET_FORMULAS.find(x => x.key === opt.value);
+                                                    const p = allFormulas.find(x => x.key === opt.value);
                                                     return (
                                                         <div>
                                                             <div style={{ fontWeight: 600 }}>{opt.label}</div>
@@ -3789,6 +3803,113 @@ function ChromosomeViewerPanel({
                                         );
                                     })}
                                     </div>
+                                    {/* Add formula button - enabled only when MUST or NOT has at least one tag */}
+                                    <div style={{ marginTop: "8px" }}>
+                                        <ConfigProvider
+                                            theme={{
+                                                components: {
+                                                    Button: {
+                                                        defaultBg: "rgba(55, 65, 81, 0.9)",
+                                                        defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                                        defaultColor: "rgba(255, 255, 255, 0.85)",
+                                                        defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                                        defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                        defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                    }
+                                                }
+                                            }}
+                                        >
+                                            <Button
+                                                size="small"
+                                                disabled={trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0}
+                                                onClick={() => {
+                                                    setAddFormulaName('');
+                                                    setShowAddFormulaModal(true);
+                                                }}
+                                                style={{ width: "100%", fontSize: "11px" }}
+                                            >
+                                                Add
+                                            </Button>
+                                        </ConfigProvider>
+                                    </div>
+                                    <ConfigProvider
+                                        theme={{
+                                            components: {
+                                                Modal: {
+                                                    contentBg: "rgba(30, 41, 59, 0.98)",
+                                                    headerBg: "rgba(30, 41, 59, 0.98)",
+                                                    titleColor: "rgba(255, 255, 255, 0.9)",
+                                                    colorText: "rgba(255, 255, 255, 0.85)",
+                                                    colorIcon: "rgba(255, 255, 255, 0.6)",
+                                                    colorIconHover: "rgba(255, 255, 255, 0.9)",
+                                                },
+                                                Button: {
+                                                    defaultBg: "rgba(55, 65, 81, 0.9)",
+                                                    defaultBorderColor: "rgba(100, 116, 139, 0.6)",
+                                                    defaultColor: "rgba(255, 255, 255, 0.85)",
+                                                    defaultHoverBg: "rgba(71, 85, 105, 0.95)",
+                                                    defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                    defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                    colorPrimary: "rgba(96, 165, 180, 0.95)",
+                                                    colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
+                                                    primaryColor: "rgba(30, 41, 59, 0.95)",
+                                                },
+                                                Input: {
+                                                    colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                                    colorBorder: "rgba(100, 116, 139, 0.6)",
+                                                    colorText: "rgba(255, 255, 255, 0.85)",
+                                                    colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                                    activeBorderColor: "rgba(96, 165, 180, 0.8)",
+                                                    hoverBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                },
+                                            }
+                                        }}
+                                    >
+                                        <Modal
+                                            className="add-formula-modal"
+                                            title="Add Custom Formula"
+                                            open={showAddFormulaModal}
+                                            onCancel={() => setShowAddFormulaModal(false)}
+                                            footer={
+                                                <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                                                    <Button onClick={() => setShowAddFormulaModal(false)}>Cancel</Button>
+                                                    <Button
+                                                        type="primary"
+                                                        disabled={!addFormulaName.trim()}
+                                                        onClick={() => {
+                                                            const name = addFormulaName.trim();
+                                                            if (!name) return;
+                                                            const mustNames = trackIdsInMustBox.map(id => addedTracks.find(t => t.id === id)).filter(Boolean).map(t => getTrackNameForFormula(t!)).filter(Boolean);
+                                                            const notNames = trackIdsInNotBox.map(id => addedTracks.find(t => t.id === id)).filter(Boolean).map(t => getTrackNameForFormula(t!)).filter(Boolean);
+                                                            let formulaStr = '';
+                                                            if (mustNames.length > 0) formulaStr = mustNames.join(' ∩ ');
+                                                            if (notNames.length > 0) formulaStr += (formulaStr ? ' \\ ' : '') + notNames.join(' \\ ');
+                                                            const newKey = `custom_${Date.now()}`;
+                                                            const newFormula: FormulaItem = { key: newKey, label: name, formula: formulaStr, must: mustNames, not: notNames };
+                                                            setCustomFormulas(prev => [...prev, newFormula]);
+                                                            setSelectedPreset(newKey);
+                                                            setShowAddFormulaModal(false);
+                                                        }}
+                                                    >
+                                                        Confirm
+                                                    </Button>
+                                                </div>
+                                            }
+                                            styles={{
+                                                mask: { backgroundColor: "rgba(0, 0, 0, 0.65)" },
+                                                header: { background: "rgba(30, 41, 59, 0.98)", color: "rgba(255, 255, 255, 0.9)" },
+                                                body: { background: "rgba(30, 41, 59, 0.98)" },
+                                                footer: { background: "rgba(30, 41, 59, 0.98)" },
+                                            }}
+                                        >
+                                            <Input
+                                                value={addFormulaName}
+                                                style={{ marginTop: "5px", marginBottom: "5px" }}
+                                                onChange={(e) => setAddFormulaName(e.target.value)}
+                                                placeholder="Enter formula name"
+                                            />
+                                        </Modal>
+                                    </ConfigProvider>
                                     {/* Gamma slider: controls original tracks when boxes empty, formula score when boxes have values */}
                                     <div style={{ marginTop: "10px" }}>
                                         <div style={{
