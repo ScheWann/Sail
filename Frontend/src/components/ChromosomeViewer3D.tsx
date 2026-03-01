@@ -3577,18 +3577,19 @@ function ChromosomeViewerPanel({
                                 const textColor = isDisabled ? 'rgba(255, 255, 255, 0.4)' : '#fff';
                                 const closable = removeFromBox ? true : (track.type !== 'initial');
                                 const onClose = removeFromBox ? () => removeFromBox(track.id) : () => removeTrack(track.id);
-                                const smallCloseIcon = removeFromBox ? (
-                                    <CloseOutlined style={{ fontSize: 8 }} />
+                                const closeIconSize = removeFromBox ? 8 : 10;
+                                const closeIcon = closable ? (
+                                    <CloseOutlined style={{ fontSize: closeIconSize, color: 'white' }} />
                                 ) : undefined;
-                                const tagStyles = removeFromBox
-                                    ? { icon: { fontSize: 8, lineHeight: '20px', display: 'inline-flex', alignItems: 'center' } as React.CSSProperties }
+                                const tagStyles = closable
+                                    ? { icon: { fontSize: closeIconSize, lineHeight: '20px', height: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', verticalAlign: 'middle', color: 'white' } as React.CSSProperties }
                                     : undefined;
                                 const canDrag = draggable || !!sourceBox;
                                 return (
                                     <Tag
                                         key={track.id}
                                         closable={closable}
-                                        closeIcon={smallCloseIcon}
+                                        closeIcon={closeIcon}
                                         styles={tagStyles}
                                         onClose={onClose}
                                         onClick={removeFromBox ? undefined : () => toggleTrackVisibility(track.id)}
@@ -3604,6 +3605,8 @@ function ChromosomeViewerPanel({
                                             margin: 0,
                                             padding: "0 4px",
                                             lineHeight: "20px",
+                                            display: "inline-flex",
+                                            alignItems: "center",
                                             backgroundColor: bgColor,
                                             color: textColor,
                                             borderColor: borderColor,
