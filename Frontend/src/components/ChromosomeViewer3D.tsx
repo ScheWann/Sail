@@ -3702,6 +3702,7 @@ function ChromosomeViewerPanel({
                                             }}
                                         >
                                             <Select
+                                                key={allFormulas.map(f => f.key).join(',')}
                                                 placeholder="Select a functional formula"
                                                 size="small"
                                                 value={selectedPreset}
@@ -3726,10 +3727,35 @@ function ChromosomeViewerPanel({
                                                 options={allFormulas.map(p => ({ value: p.key, label: p.label }))}
                                                 optionRender={(opt) => {
                                                     const p = allFormulas.find(x => x.key === opt.value);
+                                                    const isCustom = p && p.key.startsWith('custom_');
                                                     return (
-                                                        <div>
-                                                            <div style={{ fontWeight: 600 }}>{opt.label}</div>
-                                                            {p && <div style={{ fontSize: 10, opacity: 0.8 }}>{p.formula}</div>}
+                                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
+                                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                                <div style={{ fontWeight: 600 }}>{opt.label}</div>
+                                                                {p && <div style={{ fontSize: 10, opacity: 0.8 }}>{p.formula}</div>}
+                                                            </div>
+                                                            {isCustom && (
+                                                                <span
+                                                                    role="button"
+                                                                    tabIndex={-1}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        e.preventDefault();
+                                                                        setCustomFormulas(prev => prev.filter(f => f.key !== p!.key));
+                                                                        if (selectedPreset === p!.key) {
+                                                                            setSelectedPreset(null);
+                                                                            setTrackIdsInMustBox([]);
+                                                                            setTrackIdsInNotBox([]);
+                                                                        }
+                                                                    }}
+                                                                    onMouseDown={(e) => e.stopPropagation()}
+                                                                    style={{ padding: "2px", cursor: "pointer", color: "rgba(255,255,255,0.5)", flexShrink: 0 }}
+                                                                    onMouseEnter={(e) => { e.currentTarget.style.color = "rgba(255, 107, 107, 0.9)"; }}
+                                                                    onMouseLeave={(e) => { e.currentTarget.style.color = "rgba(255,255,255,0.5)"; }}
+                                                                >
+                                                                    <CloseOutlined style={{ fontSize: 12 }} />
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     );
                                                 }}
