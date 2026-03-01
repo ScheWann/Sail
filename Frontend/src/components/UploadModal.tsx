@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress, ConfigProvider } from 'antd';
 import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined, ClockCircleOutlined, DownOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
-import { useLoading } from '../contexts/LoadingContext';
 import apiClient from '../api/client';
 import {
   storeUploadSession,
@@ -90,6 +89,8 @@ function parseAndValidateHicCsv(
 interface UploadModalProps {
   open: boolean;
   onClose: () => void;
+  /** If false, close modal without navigating after upload (e.g. when opened from viewer) */
+  navigateOnSuccess?: boolean;
 }
 
 function parseAndValidatePositionCsv(text: string): {
@@ -233,9 +234,8 @@ function parseAndValidatePositionCsv(text: string): {
   };
 }
 
-function UploadModal({ open, onClose }: UploadModalProps) {
+function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalProps) {
   const navigate = useNavigate();
-  const { startLoading, updateProgress, finishLoading } = useLoading();
   const [form] = Form.useForm();
   const [positionFile, setPositionFile] = useState<File | null>(null);
   const [positionCsvText, setPositionCsvText] = useState<string>('');
@@ -342,7 +342,6 @@ function UploadModal({ open, onClose }: UploadModalProps) {
     setSubmitting(true);
     setUploadProgress(0);
     setUploadStatus('Processing tracks...');
-    startLoading();
     let storedSessionId: string | null = null;
     try {
       const tracks: UploadedTrack[] = [];
@@ -355,7 +354,6 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         const pct = trackProgressBase + (trackProgressSpan * (i + 1)) / Math.max(validBigwigs.length, 1);
         setUploadProgress(pct);
         setUploadStatus(`Processing track: ${name}`);
-        updateProgress(pct, `Processing track: ${name}`);
         if (t.data && t.file) {
           tracks.push({ name, blob: t.file, data: t.data, raw: t.raw ?? t.data });
         } else {
@@ -377,7 +375,6 @@ function UploadModal({ open, onClose }: UploadModalProps) {
 
       setUploadProgress(40);
       setUploadStatus('Processing ChromHMM...');
-      updateProgress(40, 'Processing ChromHMM...');
       let chromHMMProcessedCsv: string | null = null;
       if (chromHMMFile) {
         try {
@@ -396,7 +393,6 @@ function UploadModal({ open, onClose }: UploadModalProps) {
 
       setUploadProgress(70);
       setUploadStatus('Storing in IndexedDB...');
-      updateProgress(70, 'Storing in IndexedDB...');
       const sessionId = generateSessionId();
       const session: UploadSession = {
         sessionId,
@@ -418,20 +414,20 @@ function UploadModal({ open, onClose }: UploadModalProps) {
       storedSessionId = sessionId;
 
       setUploadProgress(95);
-      setUploadStatus('Opening viewer...');
-      updateProgress(95, 'Opening viewer...');
-      finishLoading();
+      setUploadStatus(navigateOnSuccess ? 'Opening viewer...' : 'Done');
       onClose();
-      const searchParams = new URLSearchParams({
-        sessionId,
-        cellLine,
-        chrId,
-        startValue: startValue.toString(),
-        endValue: endValue.toString(),
-        sampleId: (selectedSampleId ?? sampleIds[0]).toString(),
-        resolution: resolution.toString(),
-      });
-      navigate(`/viewer?${searchParams.toString()}`);
+      if (navigateOnSuccess) {
+        const searchParams = new URLSearchParams({
+          sessionId,
+          cellLine,
+          chrId,
+          startValue: startValue.toString(),
+          endValue: endValue.toString(),
+          sampleId: (selectedSampleId ?? sampleIds[0]).toString(),
+          resolution: resolution.toString(),
+        });
+        navigate(`/viewer?${searchParams.toString()}`);
+      }
     } catch (err) {
       console.error('Upload error:', err);
       message.error(`Upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -442,7 +438,6 @@ function UploadModal({ open, onClose }: UploadModalProps) {
           // ignore cleanup errors
         }
       }
-      finishLoading();
     } finally {
       setSubmitting(false);
       setUploadProgress(0);
@@ -929,7 +924,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
                   : undefined
             }
           >
-            Upload & Open Viewer
+            Upload
           </Button>
         </Form.Item>
       </Form>

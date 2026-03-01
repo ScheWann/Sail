@@ -203,7 +203,7 @@ const HomePage = () => {
         </div>
       </div>
 
-      <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} />
+      <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} navigateOnSuccess={false} />
 
       {/* Footer hint */}
       <Text

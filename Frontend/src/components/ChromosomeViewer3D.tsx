@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { MenuProps } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -18,9 +18,10 @@ import apiClient, {
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
-import { getUploadSession } from "../utils/uploadIndexedDB";
+import { getUploadSession, getAllUploadSessions } from "../utils/uploadIndexedDB";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
+import UploadModal from "./UploadModal";
 
 interface ChromosomeViewerProps {
     sessionId?: string;
@@ -4756,8 +4757,19 @@ export default function ChromosomeViewer3D({
     normalize = true,
 }: ChromosomeViewerProps) {
     const navigate = useNavigate();
+    const [uploadModalOpen, setUploadModalOpen] = useState(false);
+    const [uploadedSessions, setUploadedSessions] = useState<Array<{
+        sessionId: string;
+        cellLine: string;
+        chrId: string;
+        startValue: number;
+        endValue: number;
+        sampleId: number;
+        timestamp: number;
+    }>>([]);
     const [comparisonParams, setComparisonParams] = useState<{
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
+        sessionId?: string;
     } | null>(null);
     const [isClosing, setIsClosing] = useState(false);
     const [rightPanelReady, setRightPanelReady] = useState(false);
@@ -4821,6 +4833,22 @@ export default function ChromosomeViewer3D({
         };
     }, [comparisonParams, isClosing]);
 
+    useEffect(() => {
+        getAllUploadSessions().then((sessions) => {
+            setUploadedSessions(
+                sessions.map((s) => ({
+                    sessionId: s.sessionId,
+                    cellLine: s.cellLine,
+                    chrId: s.chrId,
+                    startValue: s.startValue,
+                    endValue: s.endValue,
+                    sampleId: s.selectedSampleId ?? s.sampleIds[0] ?? 0,
+                    timestamp: s.timestamp,
+                }))
+            );
+        }).catch(() => setUploadedSessions([]));
+    }, [uploadModalOpen]);
+
     const handleExampleDataClick = useCallback(async (option: string) => {
         const params = parseExampleDataOption(option);
         if (!params) return;
@@ -4838,13 +4866,14 @@ export default function ChromosomeViewer3D({
         const params = parseExampleDataOption(option);
         if (!params) return false;
         const matchesMain =
+            !sessionId &&
             params.cellLine === cellLine &&
             params.chrId === chrId &&
             params.startValue === startValue &&
             params.endValue === endValue &&
             params.sampleId === sampleId;
         if (matchesMain) return true;
-        if (comparisonParams) {
+        if (comparisonParams && !comparisonParams.sessionId) {
             const matchesComparison =
                 params.cellLine === comparisonParams.cellLine &&
                 params.chrId === comparisonParams.chrId &&
@@ -4854,10 +4883,46 @@ export default function ChromosomeViewer3D({
             if (matchesComparison) return true;
         }
         return false;
-    }, [cellLine, chrId, startValue, endValue, sampleId, comparisonParams]);
+    }, [sessionId, cellLine, chrId, startValue, endValue, sampleId, comparisonParams]);
 
-    const exampleDropdownItems: MenuProps["items"] = useMemo(() =>
-        Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => {
+    const handleUploadedSessionClick = useCallback(
+        (s: { sessionId: string; cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number }) => {
+            const isSameAsMain =
+                sessionId === s.sessionId &&
+                cellLine === s.cellLine &&
+                chrId === s.chrId &&
+                startValue === s.startValue &&
+                endValue === s.endValue &&
+                sampleId === s.sampleId;
+            if (isSameAsMain) return;
+            const isSameAsComparison =
+                comparisonParams?.sessionId === s.sessionId &&
+                comparisonParams.cellLine === s.cellLine &&
+                comparisonParams.chrId === s.chrId &&
+                comparisonParams.startValue === s.startValue &&
+                comparisonParams.endValue === s.endValue &&
+                comparisonParams.sampleId === s.sampleId;
+            if (isSameAsComparison) return;
+            setComparisonParams({
+                cellLine: s.cellLine,
+                chrId: s.chrId,
+                startValue: s.startValue,
+                endValue: s.endValue,
+                sampleId: s.sampleId,
+                sessionId: s.sessionId,
+            });
+        },
+        [sessionId, cellLine, chrId, startValue, endValue, sampleId, comparisonParams]
+    );
+
+    const isUploadedSessionDisplayed = useCallback(
+        (s: { sessionId: string }) =>
+            sessionId === s.sessionId || comparisonParams?.sessionId === s.sessionId,
+        [sessionId, comparisonParams]
+    );
+
+    const exampleDropdownItems: MenuProps["items"] = useMemo(() => {
+        const exampleItems: NonNullable<MenuProps["items"]> = Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => {
             const disabled = isOptionDisplayed(option);
             return {
                 key: `example-${index}`,
@@ -4873,7 +4938,34 @@ export default function ChromosomeViewer3D({
                 disabled,
                 onClick: () => handleExampleDataClick(option),
             };
-        }), [handleExampleDataClick, isOptionDisplayed]);
+        });
+        const uploadItems: NonNullable<MenuProps["items"]> = uploadedSessions.map((s) => {
+            const label = `${s.cellLine}-${s.chrId}-${s.startValue}-${s.endValue}`;
+            const disabled = isUploadedSessionDisplayed(s);
+            return {
+                key: `upload-${s.sessionId}`,
+                label: (
+                    <span style={{
+                        padding: "4px 8px",
+                        display: "block",
+                        color: disabled ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.85)",
+                    }}>
+                        {label} (Uploaded)
+                    </span>
+                ),
+                disabled,
+                onClick: () => handleUploadedSessionClick(s),
+            };
+        });
+        if (uploadItems.length > 0) {
+            return [
+                ...exampleItems,
+                { type: "divider" as const, key: "upload-divider" },
+                ...uploadItems,
+            ];
+        }
+        return exampleItems;
+    }, [handleExampleDataClick, isOptionDisplayed, handleUploadedSessionClick, isUploadedSessionDisplayed, uploadedSessions]);
 
     return (
         <div style={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -4904,42 +4996,64 @@ export default function ChromosomeViewer3D({
                 >
                     ChromVIS
                 </span>
-                <Dropdown
-                    menu={{
-                        items: exampleDropdownItems,
-                        style: {
-                            width: "360px",
-                            minWidth: "360px",
-                            maxWidth: "360px",
-                            padding: 0,
-                            background: "rgba(30, 41, 59, 0.98)",
-                            border: "1px solid rgba(100, 116, 139, 0.5)",
-                            borderRadius: "8px",
-                        },
-                    }}
-                    trigger={["hover"]}
-                    placement="bottomRight"
-                    overlayStyle={{ width: "360px", padding: 0 }}
-                >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <Button
                         size="middle"
-                        icon={<DatabaseOutlined />}
+                        icon={<UploadOutlined />}
+                        onClick={() => setUploadModalOpen(true)}
                         style={{
                             fontSize: "13px",
                             fontWeight: 500,
-                            background: "rgba(0, 217, 255, 0.15)",
-                            color: "#00d9ff",
-                            border: "1px solid rgba(0, 217, 255, 0.4)",
+                            background: "transparent",
+                            color: "rgba(255, 255, 255, 0.85)",
+                            border: "1px solid rgba(100, 116, 139, 0.6)",
                             borderRadius: "6px",
                             display: "flex",
                             alignItems: "center",
                             gap: "6px",
                         }}
                     >
-                        Example Data
+                        Upload
                     </Button>
-                </Dropdown>
+                    <Dropdown
+                        menu={{
+                            items: exampleDropdownItems,
+                            style: {
+                                width: "360px",
+                                minWidth: "360px",
+                                maxWidth: "360px",
+                                padding: 0,
+                                background: "rgba(30, 41, 59, 0.98)",
+                                border: "1px solid rgba(100, 116, 139, 0.5)",
+                                borderRadius: "8px",
+                            },
+                        }}
+                        trigger={["hover"]}
+                        placement="bottomRight"
+                        overlayStyle={{ width: "360px", padding: 0 }}
+                    >
+                        <Button
+                            size="middle"
+                            icon={<DatabaseOutlined />}
+                            style={{
+                                fontSize: "13px",
+                                fontWeight: 500,
+                                background: "rgba(0, 217, 255, 0.15)",
+                                color: "#00d9ff",
+                                border: "1px solid rgba(0, 217, 255, 0.4)",
+                                borderRadius: "6px",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "6px",
+                            }}
+                        >
+                            Data
+                        </Button>
+                    </Dropdown>
+                </div>
             </header>
+
+            <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} navigateOnSuccess={false} />
 
             <div
                 style={{
@@ -4997,13 +5111,14 @@ export default function ChromosomeViewer3D({
                     {comparisonParams && rightPanelReady && (
                         <div style={{ flex: 1, minWidth: 0 }}>
                             <ChromosomeViewerPanel
+                                sessionId={comparisonParams.sessionId}
+                                resolution={5000}
                                 cellLine={comparisonParams.cellLine}
                                 chrId={comparisonParams.chrId}
                                 startValue={comparisonParams.startValue}
                                 endValue={comparisonParams.endValue}
-                                resolution={5000}
                                 sampleId={comparisonParams.sampleId}
-                                trackNames={trackNames}
+                                trackNames={trackNames ?? []}
                                 normalize={normalize}
                                 viewKey="comparison"
                                 showCloseButton

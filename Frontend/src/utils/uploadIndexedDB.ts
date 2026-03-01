@@ -59,6 +59,18 @@ export async function getUploadSession(sessionId: string): Promise<UploadSession
   });
 }
 
+export async function getAllUploadSessions(): Promise<UploadSession[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(UPLOAD_STORE, 'readonly');
+    const store = tx.objectStore(UPLOAD_STORE);
+    const request = store.getAll();
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result ?? []);
+    tx.oncomplete = () => db.close();
+  });
+}
+
 export async function deleteUploadSession(sessionId: string): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
