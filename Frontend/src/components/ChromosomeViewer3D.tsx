@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { MenuProps } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined, DeleteOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -18,7 +18,7 @@ import apiClient, {
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
-import { getUploadSession, getAllUploadSessions } from "../utils/uploadIndexedDB";
+import { getUploadSession, getAllUploadSessions, deleteUploadSession } from "../utils/uploadIndexedDB";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
@@ -4921,6 +4921,26 @@ export default function ChromosomeViewer3D({
         [sessionId, comparisonParams]
     );
 
+    const handleDeleteUploadedSession = useCallback(
+        async (e: React.MouseEvent, s: { sessionId: string }) => {
+            e.stopPropagation();
+            try {
+                await deleteUploadSession(s.sessionId);
+                setUploadedSessions((prev) => prev.filter((x) => x.sessionId !== s.sessionId));
+                if (comparisonParams?.sessionId === s.sessionId) {
+                    setComparisonParams(null);
+                }
+                if (sessionId === s.sessionId) {
+                    navigate("/");
+                }
+                message.success("Data deleted");
+            } catch (err) {
+                message.error(`Failed to delete: ${err instanceof Error ? err.message : "Unknown error"}`);
+            }
+        },
+        [comparisonParams, sessionId, navigate]
+    );
+
     const exampleDropdownItems: MenuProps["items"] = useMemo(() => {
         const exampleItems: NonNullable<MenuProps["items"]> = Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => {
             const disabled = isOptionDisplayed(option);
@@ -4945,12 +4965,22 @@ export default function ChromosomeViewer3D({
             return {
                 key: `upload-${s.sessionId}`,
                 label: (
-                    <span style={{
-                        padding: "4px 8px",
-                        display: "block",
-                        color: disabled ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.85)",
-                    }}>
-                        {label} (Uploaded)
+                    <span
+                        style={{
+                            padding: "4px 8px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                            color: disabled ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.85)",
+                        }}
+                    >
+                        <span style={{ flex: 1, minWidth: 0 }}>{label} (Uploaded)</span>
+                        <DeleteOutlined
+                            style={{ fontSize: "12px", color: "rgba(255, 100, 100, 0.85)", flexShrink: 0 }}
+                            onClick={(e) => handleDeleteUploadedSession(e, s)}
+                            title="Delete"
+                        />
                     </span>
                 ),
                 disabled,
@@ -4960,12 +4990,26 @@ export default function ChromosomeViewer3D({
         if (uploadItems.length > 0) {
             return [
                 ...exampleItems,
-                { type: "divider" as const, key: "upload-divider" },
+                {
+                    key: "upload-divider",
+                    disabled: true,
+                    label: (
+                        <div
+                            style={{
+                                height: 1,
+                                background: "rgba(148, 163, 184, 0.6)",
+                                margin: "4px 0",
+                                pointerEvents: "none",
+                            }}
+                        />
+                    ),
+                    style: { padding: "0 8px", minHeight: 9, cursor: "default" },
+                },
                 ...uploadItems,
             ];
         }
         return exampleItems;
-    }, [handleExampleDataClick, isOptionDisplayed, handleUploadedSessionClick, isUploadedSessionDisplayed, uploadedSessions]);
+    }, [handleExampleDataClick, isOptionDisplayed, handleUploadedSessionClick, isUploadedSessionDisplayed, handleDeleteUploadedSession, uploadedSessions]);
 
     return (
         <div style={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
