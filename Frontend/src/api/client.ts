@@ -296,7 +296,8 @@ class ApiClient {
       queryParams.append("regulation_threshold", params.regulation_threshold.toString());
     }
 
-    const url = `${this.baseUrl}/api/data/enhancer-promoter-analysis?${queryParams}`;
+    const endpoint = `/api/data/enhancer-promoter-analysis?${queryParams}`;
+    const url = `${this.baseUrl}${endpoint}`;
 
     if (params.distanceMatrixBlob) {
       const formData = new FormData();
@@ -313,7 +314,7 @@ class ApiClient {
     }
 
     const body = params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : undefined;
-    return this.request<EnhancerPromoterAnalysisResponse>(url, {
+    return this.request<EnhancerPromoterAnalysisResponse>(endpoint, {
       method: "POST",
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -350,7 +351,8 @@ class ApiClient {
       enhancer_indices: params.enhancer_indices,
       ...(params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : {}),
     };
-    const url = `${this.baseUrl}/api/data/combination-structure-analysis?${queryParams}`;
+    const endpoint = `/api/data/combination-structure-analysis?${queryParams}`;
+    const url = `${this.baseUrl}${endpoint}`;
 
     if (params.distanceMatrixBlob) {
       const formData = new FormData();
@@ -364,7 +366,7 @@ class ApiClient {
       return response.json();
     }
 
-    return this.request<CombinationStructureAnalysisResponse>(url, {
+    return this.request<CombinationStructureAnalysisResponse>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),
     });
