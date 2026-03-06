@@ -4593,46 +4593,75 @@ function ChromosomeViewerPanel({
                 )}
                 </div>
 
-                {/* Legend */}
+                {/* Legend + Hovered bead info */}
                 <div
                     className={showCloseButton ? "control-panel-fade-in-left" : undefined}
                     style={{
                         position: "absolute",
                         top: "10px",
                         left: "10px",
-                        background: "rgba(30, 41, 59, 0.95)",
-                        border: "1px solid rgba(100, 116, 139, 0.5)",
-                        color: "#fff",
-                        padding: "15px",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        maxWidth: "220px",
-                        textAlign: "left",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: "8px",
                     }}
                 >
-                    <div style={{ marginBottom: "10px", fontSize: "11px", color: "rgba(255, 255, 255, 0.9)", lineHeight: 1.5, textAlign: "left" }}>
-                        <div><strong>Cell Line:</strong> {cellLine}</div>
-                        <div><strong>ChrID:</strong> {chrId}</div>
-                        <div><strong>Region:</strong> {startValue.toLocaleString()} – {endValue.toLocaleString()}</div>
-                        <div><strong>Sample ID:</strong> {sampleId}</div>
+                    <div
+                        style={{
+                            background: "rgba(30, 41, 59, 0.95)",
+                            border: "1px solid rgba(100, 116, 139, 0.5)",
+                            color: "#fff",
+                            padding: "15px",
+                            borderRadius: "8px",
+                            fontSize: "12px",
+                            maxWidth: "220px",
+                            textAlign: "left",
+                        }}
+                    >
+                        <div style={{ marginBottom: "10px", fontSize: "11px", color: "rgba(255, 255, 255, 0.9)", lineHeight: 1.5, textAlign: "left" }}>
+                            <div><strong>Cell Line:</strong> {cellLine}</div>
+                            <div><strong>ChrID:</strong> {chrId}</div>
+                            <div><strong>Region:</strong> {startValue.toLocaleString()} – {endValue.toLocaleString()}</div>
+                            <div><strong>Sample ID:</strong> {sampleId}</div>
+                        </div>
+                        <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
+                        <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
+                            Default
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
+                            Selected
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
+                            Gene Region
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
+                            Enhancer Bins
+                        </div>
                     </div>
-                    <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
-                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                        <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
-                        Default
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                        <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
-                        Selected
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                        <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
-                        Gene Region
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                        <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
-                        Enhancer Bins
-                    </div>
+                    {/* Hovered bead info - below Legend */}
+                    {hoveredBead?.viewKey === panelViewKey && hoveredBead.beadIndex >= 0 && hoveredBead.beadIndex < beads.length && (
+                        <div
+                            style={{
+                                background: "rgba(30, 41, 59, 0.95)",
+                                border: "1px solid rgba(100, 116, 139, 0.5)",
+                                color: "#fff",
+                                padding: "10px 15px",
+                                borderRadius: "8px",
+                                fontSize: "11px",
+                                maxWidth: "220px",
+                                textAlign: "left",
+                                lineHeight: 1.5,
+                            }}
+                        >
+                            <div style={{ fontWeight: "bold", marginBottom: "4px" }}>Hovered Bead:</div>
+                            <div><strong>Index:</strong> {hoveredBead.beadIndex}</div>
+                            <div><strong>Range:</strong> {(startValue + hoveredBead.beadIndex * effectiveResolution).toLocaleString()} – {(Math.min(startValue + (hoveredBead.beadIndex + 1) * effectiveResolution, endValue)).toLocaleString()}</div>
+                        </div>
+                    )}
                 </div>
             </div>
 
