@@ -1398,19 +1398,24 @@ function BeadDistanceHeatmap({
             for (let j = 0; j < n; j++) {
                 let fillColor: string;
                 if (i > j) {
-                    // Upper triangle (on screen: top-left, large i): distance matrix
+                    // Below diagonal (on screen: top-left): distance matrix
                     const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                    fillColor = heatmapColorScale(t);
+                    fillColor = heatmapColorScale(t); // small distance = dark, large = bright
                 } else {
-                    // Lower triangle + diagonal (on screen: bottom-right, i<=j): Hi-C data when available
+                    // Above diagonal + diagonal (on screen: bottom-right, i<=j): Hi-C data when available
                     if (hasHic) {
                         const key = `${i},${j}`;
                         const hic = hicMap.get(key);
-                        const t = hic ? Math.min(1, hic.fq / 0.3) : 0;
-                        fillColor = heatmapColorScale(t);
+                        if (hic) {
+                            const t = Math.min(1, hic.fq / 0.3);
+                            fillColor = heatmapColorScale(t); // small contact = dark, large = bright
+                        } else {
+                            const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
+                            fillColor = heatmapColorScale(t); // small distance = dark, large = bright
+                        }
                     } else {
                         const t = range > 0 ? Math.min(1, Math.max(0, (matrix[i][j] - minVal) / range)) : 0;
-                        fillColor = heatmapColorScale(t);
+                        fillColor = heatmapColorScale(t); // small distance = dark, large = bright
                     }
                 }
                 ctx.fillStyle = fillColor;
