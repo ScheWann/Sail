@@ -2552,6 +2552,20 @@ function ChromosomeViewerPanel({
         }
     }, [selectedBeadIndex]);
 
+    // Helper to compute allEnhancerBins (same logic as useMemo) for finding bin index
+    const computeAllEnhancerBins = useCallback((customBins: EnhancerBin[]) => {
+        const combined = [...enhancerBinsDensity];
+        customBins.forEach(customBin => {
+            const exists = combined.some(
+                bin => bin.start === customBin.start && bin.end === customBin.end
+            );
+            if (!exists) {
+                combined.push(customBin);
+            }
+        });
+        return combined.sort((a, b) => a.start - b.start);
+    }, [enhancerBinsDensity]);
+
     // Handle confirm adding bead to enhancer
     const handleAddEnhancerConfirm = useCallback(() => {
         if (pendingEnhancerBeadIndex === null) return;
@@ -2566,8 +2580,19 @@ function ChromosomeViewerPanel({
             bin => bin.start === binStart && bin.end === binEnd
         );
 
+        const selectBinDirectly = (binIndex: number) => {
+            setSelectedEnhancerBins(prev =>
+                prev.includes(binIndex) ? prev : [...prev, binIndex]
+            );
+        };
+
         if (existingBin) {
-            message.info('This bead is already in the Enhancer Bins list');
+            message.info('Already in Enhancer Bins, selected');
+            const bins = computeAllEnhancerBins(customEnhancerBins);
+            const idx = bins.findIndex(b => b.start === binStart && b.end === binEnd);
+            if (idx >= 0) {
+                selectBinDirectly(idx);
+            }
         } else {
             // Create a new enhancer bin
             const newEnhancerBin: EnhancerBin = {
@@ -2578,11 +2603,18 @@ function ChromosomeViewerPanel({
             };
 
             setCustomEnhancerBins(prev => [...prev, newEnhancerBin]);
-            message.success(`Enhancer bin added: ${binStart.toLocaleString()} - ${binEnd.toLocaleString()}`);
+            message.success(`Enhancer bin added: ${binStart.toLocaleString()} - ${binEnd.toLocaleString()}, selected`);
+
+            // Compute index in the updated list (with new bin added)
+            const bins = computeAllEnhancerBins([...customEnhancerBins, newEnhancerBin]);
+            const idx = bins.findIndex(b => b.start === binStart && b.end === binEnd);
+            if (idx >= 0) {
+                selectBinDirectly(idx);
+            }
         }
 
         setPendingEnhancerBeadIndex(null);
-    }, [pendingEnhancerBeadIndex, startValue, effectiveResolution, enhancerBinsDensity, customEnhancerBins]);
+    }, [pendingEnhancerBeadIndex, startValue, effectiveResolution, enhancerBinsDensity, customEnhancerBins, computeAllEnhancerBins]);
 
     // Handle cancel adding bead to enhancer
     const handleAddEnhancerCancel = useCallback(() => {
