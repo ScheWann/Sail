@@ -4621,11 +4621,11 @@ function ChromosomeViewerPanel({
                         >
                             <CloseOutlined />
                         </span>
-                        <RadarPlot2D
+                        {/* <RadarPlot2D
                             beadData={isFormulaMode && pipelineBeads ? pipelineBeads[selectedBeadIndex] : beads[selectedBeadIndex]}
                             trackNames={isFormulaMode ? ["Formula Score"] : allTrackNames}
                             enabledTrackIndices={pipelineEnabledTrackIndices}
-                        />
+                        /> */}
                     </div>
                 )}
                 </div>
