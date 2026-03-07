@@ -2,7 +2,7 @@
 export const EXAMPLE_DATA_OPTIONS: Record<string, number> = {
   'Calu3-Chr8-127200000-127750000': 1422,
   'GM12878-Chr8-127200000-127750000': 4193,
-  'monocytes-Chr8-127200000-127750000': 2805,
+  'Monocytes-Chr8-127200000-127750000': 2805,
 };
 
 export interface ExampleDataParams {
