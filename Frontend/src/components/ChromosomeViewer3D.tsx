@@ -1660,7 +1660,7 @@ function ChromosomeViewerPanel({
     startValue,
     endValue,
     sampleId,
-    trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3"],
+    trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3", "RNASeq"],
     normalize = true,
     viewKey: panelViewKey = "main",
     showCloseButton = false,
@@ -4832,7 +4832,7 @@ export default function ChromosomeViewer3D({
     startValue = 127200000,
     endValue = 127750000,
     sampleId = 0,
-    trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3"],
+    trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3", "RNASeq"],
     normalize = true,
 }: ChromosomeViewerProps) {
     const navigate = useNavigate();

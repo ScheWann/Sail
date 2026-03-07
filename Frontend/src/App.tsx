@@ -20,7 +20,7 @@ function ViewerPage() {
 
   const trackNames = sessionId
     ? undefined // Will be derived from upload session
-    : ['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3']
+    : ['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3', 'RNASeq']
 
   return (
     <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden' }}>
