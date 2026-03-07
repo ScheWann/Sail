@@ -4251,8 +4251,7 @@ function ChromosomeViewerPanel({
                             onOpenChange={setEnhancerBinsPopoverOpen}
                             placement="left"
                             align={{ offset: [-18, 0] }}
-                            overlayStyle={{ background: "transparent" }}
-                            overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                            styles={{ root: { background: "transparent" }, container: { padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" } }}
                         >
                             <Button
                                 size="small"
@@ -4582,8 +4581,7 @@ function ChromosomeViewerPanel({
                                     onOpenChange={setKValuesPopoverOpen}
                                     placement="left"
                                     align={{ offset: [-18, 0] }}
-                                    overlayStyle={{ background: "transparent" }}
-                                    overlayInnerStyle={{ padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" }}
+                                    styles={{ root: { background: "transparent" }, container: { padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" } }}
                                 >
                                     <Button
                                         size="small"
@@ -5153,7 +5151,7 @@ export default function ChromosomeViewer3D({
                         }}
                         trigger={["hover"]}
                         placement="bottomRight"
-                        overlayStyle={{ width: "360px", padding: 0 }}
+                        styles={{ root: { width: "360px", padding: 0 } }}
                     >
                         <Button
                             size="middle"
