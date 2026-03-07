@@ -82,10 +82,10 @@ const TRACK_COLORS = [
     "#45b7d1", // Blue
     "#f9ca24", // Yellow
     "#6c5ce7", // Purple
-    "#00d2d3", // Teal
     "#ff9ff3", // Pink
-    "#54a0ff", // Light Blue
     "#a29bfe", // Lavender
+    "#00d2d3", // Teal
+    "#54a0ff", // Light Blue
 ];
 
 function getTrackColor(_trackName: string | undefined, index: number): string {
