@@ -1061,6 +1061,19 @@ function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => 
     return null;
 }
 
+// OrbitControls with target set to structure centroid (rotation center at chromosome center)
+function CenteredOrbitControls({ beads }: { beads: BeadData[] }) {
+    const target = useMemo(() => {
+        if (!beads || beads.length === 0) return new THREE.Vector3(0, 0, 0);
+        const n = beads.length;
+        const cx = beads.reduce((s, b) => s + b.position[0], 0) / n;
+        const cy = beads.reduce((s, b) => s + b.position[1], 0) / n;
+        const cz = beads.reduce((s, b) => s + b.position[2], 0) / n;
+        return new THREE.Vector3(cx, cy, cz);
+    }, [beads]);
+    return <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} target={target} />;
+}
+
 // Main 3D scene component
 function ChromosomeScene({
     beads,
@@ -3321,7 +3334,7 @@ function ChromosomeViewerPanel({
                         tssPosition={tssPosition}
                         highlightedTADRange={highlightedTADByView[panelViewKey] || null}
                     />
-                    <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                    <CenteredOrbitControls beads={beads} />
                 </Canvas>
 
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
@@ -3469,7 +3482,7 @@ function ChromosomeViewerPanel({
                                                 highlightedTADRange={highlightedTADByView[key] || null}
                                                 onFirstPaint={() => setLoadingSamples(prev => { const n = new Set(prev); n.delete(key); return n; })}
                                             />
-                                            <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} />
+                                            <CenteredOrbitControls beads={sampleBeads ?? []} />
                                     </Canvas>
                                     {sampleBeads && sampleBeads.length > 0 && (
                                         <BeadDistanceHeatmap
