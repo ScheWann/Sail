@@ -337,145 +337,114 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
     const radarPolygonVertices: number[] = [];
     const radarPolygonColors: number[] = [];
 
-    // Create triangular fill areas between baseline and actual signal
-    const triangleFillGeometry = new THREE.BufferGeometry();
-    const triangleVertices: number[] = [];
-    const triangleColors: number[] = [];
-    const triangleIndices: number[] = [];
+    // Ribbon fill + per-bead darker highlight, both built from a single global Catmull-Rom
+    // curve per track so there are no gaps between beads.
+    const triangleFillGeometry    = new THREE.BufferGeometry();
+    const beadHighlightGeometry   = new THREE.BufferGeometry();
+    const triangleVertices:  number[] = [];
+    const triangleColors:    number[] = [];
+    const triangleIndices:   number[] = [];
+    const highlightVertices: number[] = [];
+    const highlightColors:   number[] = [];
+    const highlightIndices:  number[] = [];
+    let   triIdx  = 0;
+    let   hiIdx   = 0;
 
-    // Build radar polygon outlines for each bead (baseline)
-    for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
-        const beadBaseline = beadBaselineVertices[beadIdx].baseline;
+    // subdivisionsPerSegment must be even so that the bead index lands exactly on a sample.
+    const subdivisionsPerSegment = 8;
+    // One quad on each side of the bead (bead sits exactly on the boundary between them).
+    const highlightHalfWidth = 1;
 
-        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            const nextTrackIdx = (trackIdx + 1) % numTracks;
+    for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+        const allBaselinePoints = beads.map((_, i) => beadBaselineVertices[i].baseline[trackIdx]);
+        const allActualPoints   = beads.map((_, i) => beadBaselineVertices[i].actual[trackIdx]);
 
-            const currentVertex = beadBaseline[trackIdx];
-            const nextVertex = beadBaseline[nextTrackIdx];
+        // One continuous curve through every bead – no per-segment slicing needed.
+        const baselineCurve = new THREE.CatmullRomCurve3(allBaselinePoints, false, 'catmullrom', 0.3);
+        const actualCurve   = new THREE.CatmullRomCurve3(allActualPoints,   false, 'catmullrom', 0.3);
 
-            radarPolygonVertices.push(
-                currentVertex.x, currentVertex.y, currentVertex.z,
-                nextVertex.x, nextVertex.y, nextVertex.z
-            );
+        const totalSamples   = (beads.length - 1) * subdivisionsPerSegment + 1;
+        const baselinePoints = baselineCurve.getPoints(totalSamples - 1);
+        const actualPoints   = actualCurve.getPoints(totalSamples - 1);
 
-            const whiteColor = new THREE.Color("#ffffff");
-            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
-            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
+        const originalTrackIdx = activeTrackIndices[trackIdx];
+        const trackName  = trackNames?.[originalTrackIdx];
+        const trackColor = new THREE.Color(getTrackColor(trackName, originalTrackIdx));
+        const hsl = { h: 0, s: 0, l: 0 };
+        trackColor.getHSL(hsl);
+        const darkColor = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l * 1.5);
+
+        // --- Full ribbon (normal track color) ---
+        for (let i = 0; i < baselinePoints.length - 1; i++) {
+            const bl1 = baselinePoints[i],  bl2 = baselinePoints[i + 1];
+            const ac1 = actualPoints[i],    ac2 = actualPoints[i + 1];
+            triangleVertices.push(bl1.x, bl1.y, bl1.z, bl2.x, bl2.y, bl2.z,
+                                  ac1.x, ac1.y, ac1.z, ac2.x, ac2.y, ac2.z);
+            for (let j = 0; j < 4; j++) triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
+            triangleIndices.push(triIdx, triIdx + 1, triIdx + 2,
+                                 triIdx + 1, triIdx + 3, triIdx + 2);
+            triIdx += 4;
+        }
+
+        // --- Darker highlight patch on the same ribbon surface at each bead ---
+        // Bead beadIdx sits at sample index (beadIdx * subdivisionsPerSegment) in the array.
+        for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
+            const center = beadIdx * subdivisionsPerSegment;
+            // lo…hi gives exactly highlightHalfWidth quads on each side of the bead boundary:
+            //   quads [center-1, center] and [center, center+1]
+            const lo = Math.max(0, center - highlightHalfWidth);
+            const hi = Math.min(baselinePoints.length - 2, center + highlightHalfWidth - 1);
+
+            for (let i = lo; i <= hi; i++) {
+                const bl1 = baselinePoints[i],  bl2 = baselinePoints[i + 1];
+                const ac1 = actualPoints[i],    ac2 = actualPoints[i + 1];
+                highlightVertices.push(bl1.x, bl1.y, bl1.z, bl2.x, bl2.y, bl2.z,
+                                       ac1.x, ac1.y, ac1.z, ac2.x, ac2.y, ac2.z);
+                for (let j = 0; j < 4; j++) highlightColors.push(darkColor.r, darkColor.g, darkColor.b);
+                highlightIndices.push(hiIdx, hiIdx + 1, hiIdx + 2,
+                                      hiIdx + 1, hiIdx + 3, hiIdx + 2);
+                hiIdx += 4;
+            }
         }
     }
 
-    // Build triangular fill areas between baseline and actual signal with smooth interpolation
-    let vertexIndex = 0;
-    const subdivisionsPerSegment = 8; // Number of interpolation points between each pair of beads
-
-    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+    // Build radar polygon outlines for each bead (white baseline)
+    for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
+        const beadBaseline = beadBaselineVertices[beadIdx].baseline;
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            // Get vertices for the triangular area
-            const currentBaseline = beadBaselineVertices[beadIdx].baseline[trackIdx];
-            const nextBaseline = beadBaselineVertices[beadIdx + 1].baseline[trackIdx];
-            const currentActual = beadBaselineVertices[beadIdx].actual[trackIdx];
-            const nextActual = beadBaselineVertices[beadIdx + 1].actual[trackIdx];
-
-            // Create smooth curve points for baseline and actual signal
-            // Use Catmull-Rom spline for smooth interpolation
-            let prevBaseline = currentBaseline;
-            let prevActual = currentActual;
-
-            if (beadIdx > 0) {
-                prevBaseline = beadBaselineVertices[beadIdx - 1].baseline[trackIdx];
-                prevActual = beadBaselineVertices[beadIdx - 1].actual[trackIdx];
-            }
-
-            let nextNextBaseline = nextBaseline;
-            let nextNextActual = nextActual;
-
-            if (beadIdx < beads.length - 2) {
-                nextNextBaseline = beadBaselineVertices[beadIdx + 2].baseline[trackIdx];
-                nextNextActual = beadBaselineVertices[beadIdx + 2].actual[trackIdx];
-            }
-
-            // Create Catmull-Rom curves
-            const baselineCurve = new THREE.CatmullRomCurve3(
-                [prevBaseline, currentBaseline, nextBaseline, nextNextBaseline],
-                false,
-                'catmullrom',
-                0.3
-            );
-
-            const actualCurve = new THREE.CatmullRomCurve3(
-                [prevActual, currentActual, nextActual, nextNextActual],
-                false,
-                'catmullrom',
-                0.3
-            );
-
-            // Sample points along the curves (only the segment between current and next bead)
-            const startT = beadIdx > 0 ? 0.33 : 0;
-            const endT = beadIdx < beads.length - 2 ? 0.67 : 1.0;
-
-            const totalPoints = subdivisionsPerSegment * 3;
-            const baselinePoints = baselineCurve.getPoints(totalPoints);
-            const actualPoints = actualCurve.getPoints(totalPoints);
-
-            const startIdx = Math.floor(startT * baselinePoints.length);
-            const endIdx = Math.floor(endT * baselinePoints.length);
-
-            const segmentBaselinePoints = baselinePoints.slice(startIdx, endIdx);
-            const segmentActualPoints = actualPoints.slice(startIdx, endIdx);
-
-            // Add track-specific color based on original track index
-            const originalTrackIdx = activeTrackIndices[trackIdx];
-            const trackName = trackNames?.[originalTrackIdx];
-            const trackColor = new THREE.Color(getTrackColor(trackName, originalTrackIdx));
-
-            // Create triangles between interpolated points
-            for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
-                const bl1 = segmentBaselinePoints[i];
-                const bl2 = segmentBaselinePoints[i + 1];
-                const ac1 = segmentActualPoints[i];
-                const ac2 = segmentActualPoints[i + 1];
-
-                // Add vertices for this segment
-                triangleVertices.push(
-                    bl1.x, bl1.y, bl1.z,
-                    bl2.x, bl2.y, bl2.z,
-                    ac1.x, ac1.y, ac1.z,
-                    ac2.x, ac2.y, ac2.z
-                );
-
-                // Add colors for all vertices
-                for (let j = 0; j < 4; j++) {
-                    triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
-                }
-
-                // Create triangles
-                triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
-                triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
-
-                vertexIndex += 4;
-            }
+            const nextTrackIdx = (trackIdx + 1) % numTracks;
+            const cv = beadBaseline[trackIdx];
+            const nv = beadBaseline[nextTrackIdx];
+            radarPolygonVertices.push(cv.x, cv.y, cv.z, nv.x, nv.y, nv.z);
+            const w = new THREE.Color("#ffffff");
+            radarPolygonColors.push(w.r, w.g, w.b, w.r, w.g, w.b);
         }
     }
 
     // Set geometry attributes
     radarPolygonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(radarPolygonVertices, 3));
-    radarPolygonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(radarPolygonColors, 3));
+    radarPolygonGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(radarPolygonColors,   3));
 
     triangleFillGeometry.setAttribute('position', new THREE.Float32BufferAttribute(triangleVertices, 3));
-    triangleFillGeometry.setAttribute('color', new THREE.Float32BufferAttribute(triangleColors, 3));
+    triangleFillGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(triangleColors,   3));
     triangleFillGeometry.setIndex(triangleIndices);
     triangleFillGeometry.computeVertexNormals();
 
+    beadHighlightGeometry.setAttribute('position', new THREE.Float32BufferAttribute(highlightVertices, 3));
+    beadHighlightGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(highlightColors,   3));
+    beadHighlightGeometry.setIndex(highlightIndices);
+    beadHighlightGeometry.computeVertexNormals();
+
     return (
         <group>
-            {/* Triangular fill areas - colored triangles between baseline and actual signal */}
+            {/* Full ribbon – normal track color */}
             <mesh geometry={triangleFillGeometry}>
-                <meshBasicMaterial
-                    vertexColors
-                    transparent
-                    opacity={0.8 * opacity}
-                    side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial vertexColors transparent opacity={0.8 * opacity} side={THREE.DoubleSide} />
+            </mesh>
+
+            {/* Per-bead highlight – same ribbon surface, darker color */}
+            <mesh geometry={beadHighlightGeometry}>
+                <meshBasicMaterial vertexColors transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide} depthWrite={false} />
             </mesh>
 
             {/* Baseline skeleton connections - white tube between beads */}
@@ -491,12 +460,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 
             {/* Radar plot polygon outlines - white polygons at each bead */}
             <lineSegments geometry={radarPolygonGeometry}>
-                <lineBasicMaterial
-                    vertexColors
-                    linewidth={3}
-                    transparent
-                    opacity={0.9 * opacity}
-                />
+                <lineBasicMaterial vertexColors linewidth={3} transparent opacity={0.9 * opacity} />
             </lineSegments>
         </group>
     );
