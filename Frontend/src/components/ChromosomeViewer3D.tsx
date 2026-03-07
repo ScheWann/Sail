@@ -4071,7 +4071,7 @@ function ChromosomeViewerPanel({
                         </ConfigProvider>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span style={{ fontSize: "12px" }}>TSS:</span>
+                        <span style={{ fontSize: "12px" }}>Promoter:</span>
                         <ConfigProvider
                             theme={{
                                 components: {
