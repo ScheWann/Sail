@@ -1650,6 +1650,8 @@ export interface ViewerPanelProps {
     viewKey?: string;
     showCloseButton?: boolean;
     onClose?: () => void;
+    gammaValue?: number;
+    onGammaChange?: (value: number) => void;
 }
 
 function ChromosomeViewerPanel({
@@ -1665,6 +1667,8 @@ function ChromosomeViewerPanel({
     viewKey: panelViewKey = "main",
     showCloseButton = false,
     onClose,
+    gammaValue: externalGammaValue,
+    onGammaChange: externalOnGammaChange,
 }: ViewerPanelProps) {
     const [searchParams, setSearchParams] = useSearchParams();
     const effectiveResolution = resolution ?? 5000;
@@ -1760,7 +1764,10 @@ function ChromosomeViewerPanel({
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
     // Gamma for track display enhancement (original tracks or formula score)
-    const [gammaValue, setGammaValue] = useState<number>(1);
+    // When external gamma props are provided (shared mode), use them; otherwise use internal state
+    const [internalGammaValue, setInternalGammaValue] = useState<number>(1);
+    const gammaValue = externalGammaValue !== undefined ? externalGammaValue : internalGammaValue;
+    const setGammaValue = externalOnGammaChange ?? setInternalGammaValue;
 
     // Initialize addedTracks: from session when available, else from trackNames prop
     useEffect(() => {
@@ -2087,6 +2094,19 @@ function ChromosomeViewerPanel({
             trackValues: bead.trackValues.map(v => Math.pow(Math.max(0, v), gammaValue)),
         }));
     }, [beads, gammaValue]);
+
+    // Apply gamma to sample comparison beads so the left panel stays in sync with gamma slider
+    const selectedSamplesDataWithGamma = useMemo(() => {
+        if (gammaValue === 1) return selectedSamplesData;
+        const result: { [key: string]: BeadData[] } = {};
+        for (const [key, sampleBeads] of Object.entries(selectedSamplesData)) {
+            result[key] = sampleBeads.map(bead => ({
+                ...bead,
+                trackValues: bead.trackValues.map(v => Math.pow(Math.max(0, v), gammaValue)),
+            }));
+        }
+        return result;
+    }, [selectedSamplesData, gammaValue]);
 
     // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
     useEffect(() => {
@@ -3417,7 +3437,7 @@ function ChromosomeViewerPanel({
                         const subtype = structure.subtypes[subtypeIdx];
                         if (!subtype) return null;
 
-                        const sampleBeads = selectedSamplesData[key];
+                        const sampleBeads = selectedSamplesDataWithGamma[key];
                         const isLoading = loadingSamples.has(key);
 
                         return (
@@ -4848,6 +4868,7 @@ export default function ChromosomeViewer3D({
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
         sessionId?: string;
     } | null>(null);
+    const [sharedGamma, setSharedGamma] = useState<number>(1);
     const [isClosing, setIsClosing] = useState(false);
     const [rightPanelReady, setRightPanelReady] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -5211,6 +5232,8 @@ export default function ChromosomeViewer3D({
                         trackNames={trackNames ?? []}
                         normalize={normalize}
                         viewKey="main"
+                        gammaValue={sharedGamma}
+                        onGammaChange={setSharedGamma}
                     />
                 </div>
                 {/* Right panel - side by side, no overlay */}
@@ -5244,6 +5267,8 @@ export default function ChromosomeViewer3D({
                                 viewKey="comparison"
                                 showCloseButton
                                 onClose={handleCloseComparison}
+                                gammaValue={sharedGamma}
+                                onGammaChange={setSharedGamma}
                             />
                         </div>
                     )}
