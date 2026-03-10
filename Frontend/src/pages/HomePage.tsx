@@ -152,9 +152,11 @@ const HomePage = () => {
             }}
             trigger={['hover']}
             placement="bottom"
-            overlayStyle={{
-              width: '400px',
-              padding: 0,
+            styles={{
+              root: {
+                width: '400px',
+                padding: 0,
+              },
             }}
           >
             <Button

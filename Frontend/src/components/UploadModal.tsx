@@ -643,10 +643,9 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
         onCancel={submitting ? () => {} : onClose}
         closable={!submitting}
         mask={false}
-        maskClosable={!submitting}
         width={580}
         footer={null}
-        destroyOnClose
+        destroyOnHidden
         className="upload-modal"
         styles={{
           wrapper: { backgroundColor: 'transparent' },
