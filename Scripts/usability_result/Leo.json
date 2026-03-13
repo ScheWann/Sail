@@ -1,0 +1,120 @@
+{
+  "exportedAt": "2026-03-11T20:10:05.560Z",
+  "summary": {
+    "totalQuestions": 17,
+    "phase2Correct": 3,
+    "phase3Correct": 3,
+    "phase5Correct": 3
+  },
+  "results": {
+    "Phase1-Question1": {
+      "timeSpentMs": 22393,
+      "timeSpentSeconds": "12.39",
+      "similarity": 5,
+      "confidence": 5
+    },
+    "Phase1-Question2": {
+      "timeSpentMs": 48518,
+      "timeSpentSeconds": "48.52",
+      "similarity": 5,
+      "confidence": 5
+    },
+    "Phase1-Question3": {
+      "timeSpentMs": 36687,
+      "timeSpentSeconds": "36.69",
+      "similarity": 5,
+      "confidence": 5
+    },
+    "Phase2-Question1": {
+      "timeSpentMs": 19277,
+      "timeSpentSeconds": "19.28",
+      "correct": true,
+      "userAnswer": "B",
+      "correctAnswer": "B"
+    },
+    "Phase2-Question2": {
+      "timeSpentMs": 12622,
+      "timeSpentSeconds": "12.62",
+      "correct": true,
+      "userAnswer": "A",
+      "correctAnswer": "A"
+    },
+    "Phase2-Question3": {
+      "timeSpentMs": 23607,
+      "timeSpentSeconds": "23.61",
+      "correct": true,
+      "userAnswer": "D",
+      "correctAnswer": "D"
+    },
+    "Phase3-Question1": {
+      "timeSpentMs": 25147,
+      "timeSpentSeconds": "25.15",
+      "correct": true,
+      "userBeadIndex": 59,
+      "correctBeadIndex": 59
+    },
+    "Phase3-Question2": {
+      "timeSpentMs": 9783,
+      "timeSpentSeconds": "9.78",
+      "correct": true,
+      "userBeadIndex": 41,
+      "correctBeadIndex": 42
+    },
+    "Phase3-Question3": {
+      "timeSpentMs": 12768,
+      "timeSpentSeconds": "12.77",
+      "correct": true,
+      "userBeadIndex": 74,
+      "correctBeadIndex": 73
+    },
+    "Phase4-Question1": {
+      "timeSpentMs": 16859,
+      "timeSpentSeconds": "16.86",
+      "userAnswer": 5
+    },
+    "Phase4-Question2": {
+      "timeSpentMs": 22469,
+      "timeSpentSeconds": "22.47",
+      "userAnswer": 5
+    },
+    "Phase4-Question3": {
+      "timeSpentMs": 54005,
+      "timeSpentSeconds": "54.01",
+      "userAnswer": 3
+    },
+    "Phase4-Question4": {
+      "timeSpentMs": 39045,
+      "timeSpentSeconds": "39.05",
+      "userAnswer": 3
+    },
+    "Phase4-Question5": {
+      "timeSpentMs": 23187,
+      "timeSpentSeconds": "23.19",
+      "userAnswer": 2
+    },
+    "Phase5-Question1": {
+      "timeSpentMs": 61873,
+      "timeSpentSeconds": "61.87",
+      "correct": true,
+      "userAnswer": 2,
+      "correctAnswer": 2,
+      "confidence": 5
+    },
+    "Phase5-Question2": {
+      "timeSpentMs": 35876,
+      "timeSpentSeconds": "35.88",
+      "correct": true,
+      "userAnswer": 3,
+      "correctAnswer": 3,
+      "confidence": 4
+    },
+    "Phase5-Question3": {
+      "timeSpentMs": 37116,
+      "timeSpentSeconds": "37.12",
+      "correct": true,
+      "userAnswer": 1,
+      "correctAnswer": 1,
+      "confidence": 1
+    }
+  }
+}
