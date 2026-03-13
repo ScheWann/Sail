@@ -8,3 +8,6 @@
 /Backend/venv
 /Backend/app/__pycache__
 /Backend/app/routers/__pycache__
+
+/Scripts/usability_result
+/Scripts/plots_resolution_bp_reference
