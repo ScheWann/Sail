@@ -76,6 +76,11 @@ function findTrackIdByName(tracks: { id: string; name?: string; Target?: string;
     return t ? t.id : null;
 }
 
+/** Top-right control column width; bead-distance heatmap outer box matches this. */
+const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
+/** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
+const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
+
 const TRACK_COLORS = [
     "#ff6b6b", // Red
     "#bf812d", // Brown
@@ -1274,7 +1279,7 @@ function heatmapColorScale(t: number): string {
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
 function BeadDistanceHeatmap({
     beads,
-    size = 140,
+    size = BEAD_DISTANCE_HEATMAP_SIZE_PX,
     insetRight,
     hoveredBeadIndex,
     viewKey,
@@ -1728,8 +1733,8 @@ function ChromosomeViewerPanel({
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
     // Gamma for track display enhancement (original tracks or formula score)
-    // When external gamma props are provided (shared mode), use them; otherwise use internal state
-    const [internalGammaValue, setInternalGammaValue] = useState<number>(1);
+    // When external gamma props are provided (e.g. parent split layout), use them; otherwise use internal state
+    const [internalGammaValue, setInternalGammaValue] = useState<number>(5);
     const gammaValue = externalGammaValue !== undefined ? externalGammaValue : internalGammaValue;
     const setGammaValue = externalOnGammaChange ?? setInternalGammaValue;
 
@@ -3537,7 +3542,7 @@ function ChromosomeViewerPanel({
                         position: "absolute",
                         top: "10px",
                         right: "10px",
-                        width: "250px",
+                        width: `${VIEWER_RIGHT_PANEL_WIDTH_PX}px`,
                         display: "flex",
                         flexDirection: "column",
                         gap: "10px",
@@ -4832,7 +4837,8 @@ export default function ChromosomeViewer3D({
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
         sessionId?: string;
     } | null>(null);
-    const [sharedGamma, setSharedGamma] = useState<number>(1);
+    const [mainGamma, setMainGamma] = useState<number>(5);
+    const [comparisonGamma, setComparisonGamma] = useState<number>(5);
     const [isClosing, setIsClosing] = useState(false);
     const [rightPanelReady, setRightPanelReady] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -5196,8 +5202,8 @@ export default function ChromosomeViewer3D({
                         trackNames={trackNames ?? []}
                         normalize={normalize}
                         viewKey="main"
-                        gammaValue={sharedGamma}
-                        onGammaChange={setSharedGamma}
+                        gammaValue={mainGamma}
+                        onGammaChange={setMainGamma}
                     />
                 </div>
                 {/* Right panel - side by side, no overlay */}
@@ -5231,8 +5237,8 @@ export default function ChromosomeViewer3D({
                                 viewKey="comparison"
                                 showCloseButton
                                 onClose={handleCloseComparison}
-                                gammaValue={sharedGamma}
-                                onGammaChange={setSharedGamma}
+                                gammaValue={comparisonGamma}
+                                onGammaChange={setComparisonGamma}
                             />
                         </div>
                     )}
