@@ -102,11 +102,11 @@ const TRACK_COLORS = [
     "#ffff33",  // Yellow
 
     // Extra colors
-    "#bf812d", // Brown
     "#ff9ff3", // Pink
     "#a29bfe", // Lavender
     "#00d2d3", // Teal
     "#54a0ff", // Light Blue
+    "#bf812d", // Brown
 ];
 
 /** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
@@ -669,7 +669,7 @@ function BeadSphere({
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
-        beadColor = "#9C27B0"; // Purple for ChromHMM state highlight
+        beadColor = "#bf812d"; // Brown for ChromHMM state highlight
     }
 
     return (
@@ -4688,20 +4688,20 @@ function ChromosomeViewerPanel({
                         </div>
                         <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
-                            Default
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
+                            Hovered Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
-                            Selected
+                            Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
-                            Gene Region
+                            TAD Boundary
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
-                            Enhancer Bins
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#bf812d", marginRight: "6px", borderRadius: "2px" }} />
+                            ChromHMM Beads
                         </div>
                     </div>
                     {/* Hovered bead info - below Legend */}
