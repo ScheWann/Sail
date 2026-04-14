@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
+import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
 import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { MenuProps } from "antd";
 import type { TreeDataNode } from "antd";
@@ -493,7 +494,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -502,14 +503,12 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     nextPosition?: [number, number, number];
     scaleInBox?: number;
     isHovered?: boolean;
-    isInHighlightedTAD?: boolean;
     isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
-    if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
-    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
+    if (isGeneHighlighted) markerColor = "#FFEB3B";
+    else if (isHovered) markerColor = "#00d9ff";
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -565,7 +564,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -573,14 +572,12 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     beadIndex: number;
     scaleInBox?: number;
     isHovered?: boolean;
-    isInHighlightedTAD?: boolean;
     isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
-    if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
-    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
+    if (isGeneHighlighted) markerColor = "#FFEB3B";
+    else if (isHovered) markerColor = "#00d9ff";
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
@@ -622,7 +619,6 @@ function BeadSphere({
     onClick,
     onHover,
     isHovered = false,
-    isInHighlightedTAD = false,
     showAddEnhancerPopup,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
@@ -635,7 +631,6 @@ function BeadSphere({
     isChromHMMHighlighted: boolean;
     beadIndex: number;
     isHovered?: boolean;
-    isInHighlightedTAD?: boolean;
     showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
     isPromoterAnalysisActive: boolean;
@@ -645,7 +640,6 @@ function BeadSphere({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
 }) {
-    // Determine bead radius — TAD / hover / gene / ChromHMM share the same scale as TAD (1.5×); enhancer stays 3×
     const baseBeadRadius = 3.5;
     const enlargedRadius = baseBeadRadius * 3;
     const tadEnlargedRadius = baseBeadRadius * 2.5;
@@ -653,16 +647,13 @@ function BeadSphere({
     const shouldEnlargeGene = isGeneHighlighted;
     const beadRadius = shouldEnlargeEnhancer
         ? enlargedRadius
-        : isInHighlightedTAD || isHovered || shouldEnlargeGene || isChromHMMHighlighted
+        : isHovered || shouldEnlargeGene || isChromHMMHighlighted
             ? tadEnlargedRadius
             : baseBeadRadius;
 
-    // Determine bead color based on selection, highlighting, hover, TAD (gene uses former hover yellow; hover matches selected cyan)
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
         beadColor = "#00d9ff"; // Bright cyan for selected
-    } else if (isInHighlightedTAD) {
-        beadColor = "#FF7043"; // Coral orange for TAD highlight
     } else if (isGeneHighlighted) {
         beadColor = "#FFEB3B"; // Gene / TSS (promoter) — former hover accent
     } else if (isHovered) {
@@ -690,7 +681,7 @@ function BeadSphere({
                     opacity={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted ? 0.15 : 0.9}
                     metalness={0.3}
                     roughness={0.1}
-                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted || isHovered || isInHighlightedTAD ? 0.5 : 0.3}
+                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted || isHovered ? 0.5 : 0.3}
                 />
             </mesh>
 
@@ -836,6 +827,65 @@ function BeadSphere({
     );
 }
 
+// 3D translucent membrane wrapping beads within a TAD range (convex hull + padding)
+function TADMembrane({ beads, tadRange, scale = 1 }: {
+    beads: BeadData[];
+    tadRange: { start: number; end: number };
+    scale?: number;
+}) {
+    const geometry = useMemo(() => {
+        const positions: THREE.Vector3[] = [];
+        for (let i = tadRange.start; i < tadRange.end; i++) {
+            if (i >= 0 && i < beads.length) {
+                const bead = beads[i];
+                positions.push(new THREE.Vector3(
+                    bead.position[0] * scale,
+                    bead.position[1] * scale,
+                    bead.position[2] * scale,
+                ));
+            }
+        }
+
+        if (positions.length < 4) return null;
+
+        const centroid = new THREE.Vector3();
+        positions.forEach(p => centroid.add(p));
+        centroid.divideScalar(positions.length);
+
+        const padding = 8;
+        const expandedPoints = positions.map(p => {
+            const dir = new THREE.Vector3().subVectors(p, centroid);
+            const len = dir.length();
+            if (len < 1e-6) return p.clone().add(new THREE.Vector3(padding, 0, 0));
+            return p.clone().add(dir.normalize().multiplyScalar(padding));
+        });
+
+        try {
+            return new ConvexGeometry(expandedPoints);
+        } catch {
+            return null;
+        }
+    }, [beads, tadRange, scale]);
+
+    if (!geometry) return null;
+
+    return (
+        <mesh geometry={geometry}>
+            <meshPhysicalMaterial
+                color="#999999"
+                transparent
+                opacity={0.18}
+                side={THREE.DoubleSide}
+                metalness={0.05}
+                roughness={0.4}
+                depthWrite={false}
+                emissive="#999999"
+                emissiveIntensity={0.15}
+            />
+        </mesh>
+    );
+}
+
 // Component to render all beads with analysis results 
 function BeadsDisplay({
     beads,
@@ -843,7 +893,6 @@ function BeadsDisplay({
     onBeadClick,
     onBeadHover,
     hoveredBeadIndex,
-    highlightedTADRange,
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
@@ -859,7 +908,6 @@ function BeadsDisplay({
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
     onBeadHover?: (beadIndex: number | null) => void;
     hoveredBeadIndex?: number | null;
-    highlightedTADRange?: { start: number; end: number } | null;
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
@@ -891,10 +939,9 @@ function BeadsDisplay({
                         : undefined;
 
                     const isHovered = hoveredBeadIndex === index;
-                    const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
                     const isGene = genePositions.includes(index);
                     const isChrom = chromHMMBeadIndices.includes(index);
-                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
+                    const scaleLikeTad = !!(isHovered || isGene || isChrom);
                     return (
                         <StartMarker
                             key={index}
@@ -906,7 +953,6 @@ function BeadsDisplay({
                             nextPosition={nextScaledPosition}
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
-                            isInHighlightedTAD={!!isInTAD}
                             isGeneHighlighted={isGene}
                         />
                     );
@@ -915,10 +961,9 @@ function BeadsDisplay({
                 // Render special marker for end bead (last index)
                 if (index === lastIndex) {
                     const isHovered = hoveredBeadIndex === index;
-                    const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
                     const isGene = genePositions.includes(index);
                     const isChrom = chromHMMBeadIndices.includes(index);
-                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
+                    const scaleLikeTad = !!(isHovered || isGene || isChrom);
                     return (
                         <EndMarker
                             key={index}
@@ -929,7 +974,6 @@ function BeadsDisplay({
                             beadIndex={index}
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
-                            isInHighlightedTAD={!!isInTAD}
                             isGeneHighlighted={isGene}
                         />
                     );
@@ -937,7 +981,6 @@ function BeadsDisplay({
 
                 // Render regular bead sphere for all other beads
                 const isHovered = hoveredBeadIndex === index;
-                const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
                 return (
                     <BeadSphere
                         key={index}
@@ -949,7 +992,6 @@ function BeadsDisplay({
                         isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
                         beadIndex={index}
                         isHovered={isHovered}
-                        isInHighlightedTAD={!!isInTAD}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
@@ -1145,7 +1187,6 @@ function ChromosomeScene({
                 onBeadClick={onBeadClick}
                 onBeadHover={onBeadHover}
                 hoveredBeadIndex={hoveredBeadIndex}
-                highlightedTADRange={highlightedTADRange}
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
@@ -1156,6 +1197,11 @@ function ChromosomeScene({
                 onAddEnhancerConfirm={onAddEnhancerConfirm}
                 onAddEnhancerCancel={onAddEnhancerCancel}
             />
+
+            {/* TAD membrane wrapping highlighted beads */}
+            {highlightedTADRange && (
+                <TADMembrane beads={beads} tadRange={highlightedTADRange} />
+            )}
 
             {/* Connected pipeline with track surfaces (use formula score beads when must/not have tracks) */}
             <ChromosomePipeline
@@ -1447,10 +1493,10 @@ function BeadDistanceHeatmap({
         ctx.lineTo(0, size);
         ctx.closePath();
         ctx.clip();
-        ctx.lineWidth = 1;
         for (const { start, end } of tadIntervals) {
             const isHighlighted = highlightedTAD && highlightedTAD.start === start && highlightedTAD.end === end;
-            ctx.strokeStyle = isHighlighted ? "#FF7043" : "#ffffff";
+            ctx.lineWidth = isHighlighted ? 3 : 1;
+            ctx.strokeStyle = isHighlighted ? "#333333" : "#ffffff";
             ctx.setLineDash([]);
             const x = start * cellW;
             const y = (n - end) * cellH;
@@ -4703,10 +4749,6 @@ function ChromosomeViewerPanel({
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
                             Gene / Promoter
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
-                            TAD Boundary
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#bf812d", marginRight: "6px", borderRadius: "2px" }} />
