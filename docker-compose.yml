@@ -1,0 +1,37 @@
+# ── Development mode ─────────────────────────────────────────────────────────
+# Start: docker compose up --build
+#
+# - Backend  → http://localhost:8000  (hot-reload, source mounted)
+# - Frontend → http://localhost:5173  (Vite HMR, source mounted)
+# - Data/    → mounted read-only from the host into the backend container
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+      target: dev
+    volumes:
+      # Hot-reload: changes to Backend/app are reflected without rebuilding
+      - ./Backend/app:/chromvis/Backend/app
+      # Data directory: mount from host (not baked into the image)
+      - ./Data:/chromvis/Data:ro
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+      target: dev
+    volumes:
+      # HMR: only source files are mounted; node_modules stay in the container
+      - ./Frontend/src:/app/src
+      - ./Frontend/public:/app/public
+    ports:
+      - "5173:5173"
+    environment:
+      # Vite dev server reads VITE_* env vars at startup
+      - VITE_API_URL=http://localhost:8000
+    depends_on:
+      - backend

@@ -1,0 +1,25 @@
+# Root .dockerignore — used when the build context is the repo root (backend build)
+
+# Data is mounted as a volume at runtime, never baked into the image
+Data/
+
+# Frontend has its own Docker build context
+Frontend/
+
+# Notebooks and reference scripts
+Scripts/
+
+# Python virtual environment
+Backend/venv/
+
+# Python bytecode
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+
+# Git metadata
+.git/
+.gitignore
+
+# Documentation
+*.md
