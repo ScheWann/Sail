@@ -1445,8 +1445,8 @@ function BeadDistanceHeatmap({
 
         // Draw crosshair when bead is hovered
         if (hoveredBeadIndex != null && hoveredBeadIndex >= 0 && hoveredBeadIndex < n) {
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = "#000000";
+            ctx.lineWidth = 3;
             ctx.setLineDash([2, 2]);
             const cx = (hoveredBeadIndex + 0.5) * cellW;
             const cy = (n - 1 - hoveredBeadIndex + 0.5) * cellH;
