@@ -641,20 +641,17 @@ function BeadSphere({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
 }) {
-    // Determine bead radius - enlarge on hover, in heatmap box, or for enhancer/gene
+    // Determine bead radius — TAD / hover / gene / ChromHMM share the same scale as TAD (1.5×); enhancer stays 3×
     const baseBeadRadius = 3.5;
     const enlargedRadius = baseBeadRadius * 3;
-    const hoverEnlargedRadius = baseBeadRadius * 1.3;
+    const tadEnlargedRadius = baseBeadRadius * 2.5;
     const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
     const shouldEnlargeGene = isGeneHighlighted;
-    const tadEnlargedRadius = baseBeadRadius * 1.5;
-    const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene)
+    const beadRadius = shouldEnlargeEnhancer
         ? enlargedRadius
-        : isInHighlightedTAD
+        : isInHighlightedTAD || isHovered || shouldEnlargeGene || isChromHMMHighlighted
             ? tadEnlargedRadius
-            : isHovered
-                ? hoverEnlargedRadius
-                : baseBeadRadius;
+            : baseBeadRadius;
 
     // Determine bead color based on selection, highlighting, hover, TAD
     let beadColor = "#FFFFFF"; // Default white
@@ -891,6 +888,9 @@ function BeadsDisplay({
 
                     const isHovered = hoveredBeadIndex === index;
                     const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
+                    const isGene = genePositions.includes(index);
+                    const isChrom = chromHMMBeadIndices.includes(index);
+                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
                     return (
                         <StartMarker
                             key={index}
@@ -900,7 +900,7 @@ function BeadsDisplay({
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
-                            scaleInBox={isInTAD ? 1.5 : isHovered ? 1.3 : 1}
+                            scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
                         />
@@ -911,6 +911,9 @@ function BeadsDisplay({
                 if (index === lastIndex) {
                     const isHovered = hoveredBeadIndex === index;
                     const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
+                    const isGene = genePositions.includes(index);
+                    const isChrom = chromHMMBeadIndices.includes(index);
+                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
                     return (
                         <EndMarker
                             key={index}
@@ -919,7 +922,7 @@ function BeadsDisplay({
                             onClick={onBeadClick}
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
-                            scaleInBox={isInTAD ? 1.5 : isHovered ? 1.3 : 1}
+                            scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
                         />
