@@ -24,6 +24,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
 
+/** Skip raycasting so R3F does not emit pointer/over events (avoids hover React updates while orbiting). */
+const noopMeshRaycast: THREE.Mesh["raycast"] = () => {};
+/** Must restore explicitly: passing `raycast={undefined}` after noop often leaves the no-op in place on the Three object. */
+const meshDefaultRaycast = THREE.Mesh.prototype.raycast;
+
 interface ChromosomeViewerProps {
     sessionId?: string;
     resolution?: number;
@@ -82,33 +87,37 @@ const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
 /** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 
-// const TRACK_COLORS = [
-//     "#ff6b6b", // Red
-//     "#bf812d", // Brown
-//     "#45b7d1", // Blue
-//     "#f9ca24", // Yellow
-//     "#6c5ce7", // Purple
-//     "#ff9ff3", // Pink
-//     "#a29bfe", // Lavender
-//     "#00d2d3", // Teal
-//     "#54a0ff", // Light Blue
-// ];
-
 const TRACK_COLORS = [
-    "#e41a1c",  // Red
-    "#377eb8",  // Blue
-    "#4daf4a",  // Green
-    "#984ea3",  // Purple
-    "#ff7f00",  // Orange
-    "#ffff33",  // Yellow
-
-    // Extra colors
+    "#ff6b6b", // Red
+    "#45b7d1", // Blue
+    "#4daf4a", // Green
+    "#6c5ce7", // Purple
+    "#f3722c", // Orange
+    "#f9ca24", // Yellow
+        
+    // Extra colors:
     "#ff9ff3", // Pink
     "#a29bfe", // Lavender
     "#00d2d3", // Teal
     "#54a0ff", // Light Blue
     "#bf812d", // Brown
 ];
+
+// const TRACK_COLORS = [
+//     "#e41a1c",  // Red
+//     "#377eb8",  // Blue
+//     "#4daf4a",  // Green
+//     "#984ea3",  // Purple
+//     "#ff7f00",  // Orange
+//     "#ffff33",  // Yellow
+
+//     // Extra colors
+//     "#ff9ff3", // Pink
+//     "#a29bfe", // Lavender
+//     "#00d2d3", // Teal
+//     "#54a0ff", // Light Blue
+//     "#bf812d", // Brown
+// ];
 
 /** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
 const FORMULA_PIPELINE_TRACK_COLOR = "#ff6b6b";
@@ -494,7 +503,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isGeneHighlighted = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isGeneHighlighted = false, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -504,6 +513,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     scaleInBox?: number;
     isHovered?: boolean;
     isGeneHighlighted?: boolean;
+    disablePointerEvents?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
@@ -541,6 +551,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
                 rotation={rotation}
+                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
@@ -564,7 +575,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isGeneHighlighted = false }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isGeneHighlighted = false, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -573,6 +584,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     scaleInBox?: number;
     isHovered?: boolean;
     isGeneHighlighted?: boolean;
+    disablePointerEvents?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
@@ -582,6 +594,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
+                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
@@ -622,6 +635,7 @@ function BeadSphere({
     showAddEnhancerPopup,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
+    disablePointerEvents = false,
 }: {
     position: [number, number, number];
     beadData: BeadData;
@@ -639,6 +653,7 @@ function BeadSphere({
     showAddEnhancerPopup: boolean;
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
+    disablePointerEvents?: boolean;
 }) {
     const baseBeadRadius = 3.5;
     const enlargedRadius = baseBeadRadius * 3;
@@ -667,6 +682,7 @@ function BeadSphere({
     return (
         <group position={position}>
             <mesh
+                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
@@ -902,6 +918,7 @@ function BeadsDisplay({
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
+    disableBeadPointerEvents = false,
 }: {
     beads: BeadData[];
     selectedBeadIndex: number | null;
@@ -917,6 +934,7 @@ function BeadsDisplay({
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
+    disableBeadPointerEvents?: boolean;
 }) {
     const scale = 1; // Fixed scale multiplier as requested
     const lastIndex = beads.length - 1;
@@ -954,6 +972,7 @@ function BeadsDisplay({
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isGeneHighlighted={isGene}
+                            disablePointerEvents={disableBeadPointerEvents}
                         />
                     );
                 }
@@ -975,6 +994,7 @@ function BeadsDisplay({
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isGeneHighlighted={isGene}
+                            disablePointerEvents={disableBeadPointerEvents}
                         />
                     );
                 }
@@ -1000,6 +1020,7 @@ function BeadsDisplay({
                         showAddEnhancerPopup={pendingEnhancerBeadIndex === index}
                         onAddEnhancerConfirm={onAddEnhancerConfirm}
                         onAddEnhancerCancel={onAddEnhancerCancel}
+                        disablePointerEvents={disableBeadPointerEvents}
                     />
                 );
             })}
@@ -1103,7 +1124,7 @@ function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => 
 }
 
 // OrbitControls with target set to structure centroid (rotation center at chromosome center)
-function CenteredOrbitControls({ beads }: { beads: BeadData[] }) {
+function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[]; onOrbitingChange?: (active: boolean) => void }) {
     const target = useMemo(() => {
         if (!beads || beads.length === 0) return new THREE.Vector3(0, 0, 0);
         const n = beads.length;
@@ -1112,7 +1133,19 @@ function CenteredOrbitControls({ beads }: { beads: BeadData[] }) {
         const cz = beads.reduce((s, b) => s + b.position[2], 0) / n;
         return new THREE.Vector3(cx, cy, cz);
     }, [beads]);
-    return <OrbitControls enableZoom={true} enablePan={true} enableRotate={true} target={target} />;
+    const orbitingChangeRef = useRef(onOrbitingChange);
+    orbitingChangeRef.current = onOrbitingChange;
+
+    return (
+        <OrbitControls
+            enableZoom={true}
+            enablePan={true}
+            enableRotate={true}
+            target={target}
+            onStart={() => orbitingChangeRef.current?.(true)}
+            onEnd={() => orbitingChangeRef.current?.(false)}
+        />
+    );
 }
 
 // Main 3D scene component
@@ -1175,7 +1208,21 @@ function ChromosomeScene({
     highlightedTADRange?: { start: number; end: number } | null;
     onFirstPaint?: () => void;
 }) {
+    const [orbitInteracting, setOrbitInteracting] = useState(false);
+    const hoverClearRef = useRef({ onBeadHover, setHoveredRing });
+    hoverClearRef.current = { onBeadHover, setHoveredRing };
+
+    const handleOrbitingChange = useCallback((active: boolean) => {
+        setOrbitInteracting(active);
+        if (active) {
+            const h = hoverClearRef.current;
+            h.onBeadHover?.(null);
+            h.setHoveredRing(null);
+        }
+    }, []);
+
     return (
+        <>
         <group>
             {onFirstPaint != null && (
                 <FirstFrameNotifier onFirstPaint={onFirstPaint} hasContent={(beads?.length ?? 0) > 0} />
@@ -1196,6 +1243,7 @@ function ChromosomeScene({
                 pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                 onAddEnhancerConfirm={onAddEnhancerConfirm}
                 onAddEnhancerCancel={onAddEnhancerCancel}
+                disableBeadPointerEvents={orbitInteracting}
             />
 
             {/* TAD membrane wrapping highlighted beads */}
@@ -1275,6 +1323,7 @@ function ChromosomeScene({
                         <group key={`significant-combination-ring-${originalIdx}`}>
                             <mesh
                                 geometry={tubeGeometry}
+                                raycast={orbitInteracting ? noopMeshRaycast : meshDefaultRaycast}
                                 onPointerOver={() => setHoveredRing({ type: 'combination', index: originalIdx })}
                                 onPointerOut={() => setHoveredRing(null)}
                             >
@@ -1300,6 +1349,8 @@ function ChromosomeScene({
             <pointLight position={[-10, 10, 10]} intensity={0.8} />
             <pointLight position={[0, 0, 15]} intensity={1.0} />
         </group>
+        <CenteredOrbitControls beads={beads} onOrbitingChange={handleOrbitingChange} />
+        </>
     );
 }
 
@@ -3403,7 +3454,6 @@ function ChromosomeViewerPanel({
                         tssPosition={tssPosition}
                         highlightedTADRange={highlightedTADByView[panelViewKey] || null}
                     />
-                    <CenteredOrbitControls beads={beads} />
                 </Canvas>
 
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
@@ -3551,7 +3601,6 @@ function ChromosomeViewerPanel({
                                                 highlightedTADRange={highlightedTADByView[key] || null}
                                                 onFirstPaint={() => setLoadingSamples(prev => { const n = new Set(prev); n.delete(key); return n; })}
                                             />
-                                            <CenteredOrbitControls beads={sampleBeads ?? []} />
                                     </Canvas>
                                     {sampleBeads && sampleBeads.length > 0 && (
                                         <BeadDistanceHeatmap
