@@ -81,12 +81,28 @@ const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
 /** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 
+// const TRACK_COLORS = [
+//     "#ff6b6b", // Red
+//     "#bf812d", // Brown
+//     "#45b7d1", // Blue
+//     "#f9ca24", // Yellow
+//     "#6c5ce7", // Purple
+//     "#ff9ff3", // Pink
+//     "#a29bfe", // Lavender
+//     "#00d2d3", // Teal
+//     "#54a0ff", // Light Blue
+// ];
+
 const TRACK_COLORS = [
-    "#ff6b6b", // Red
+    "#e41a1c",  // Red
+    "#377eb8",  // Blue
+    "#4daf4a",  // Green
+    "#984ea3",  // Purple
+    "#ff7f00",  // Orange
+    "#ffff33",  // Yellow
+
+    // Extra colors
     "#bf812d", // Brown
-    "#45b7d1", // Blue
-    "#f9ca24", // Yellow
-    "#6c5ce7", // Purple
     "#ff9ff3", // Pink
     "#a29bfe", // Lavender
     "#00d2d3", // Teal
