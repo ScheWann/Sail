@@ -100,7 +100,6 @@ const TRACK_COLORS = [
     "#a29bfe", // Lavender
     "#00d2d3", // Teal
     "#54a0ff", // Light Blue
-    "#bf812d", // Brown
 ];
 
 // const TRACK_COLORS = [
@@ -116,7 +115,6 @@ const TRACK_COLORS = [
 //     "#a29bfe", // Lavender
 //     "#00d2d3", // Teal
 //     "#54a0ff", // Light Blue
-//     "#bf812d", // Brown
 // ];
 
 /** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
@@ -517,7 +515,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
-    if (isGeneHighlighted) markerColor = "#FFEB3B";
+    if (isGeneHighlighted) markerColor = "#ffafcc";
     else if (isHovered) markerColor = "#00d9ff";
 
     // Calculate rotation to point cone tip towards the next bead
@@ -588,7 +586,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
-    if (isGeneHighlighted) markerColor = "#FFEB3B";
+    if (isGeneHighlighted) markerColor = "#ffafcc";
     else if (isHovered) markerColor = "#00d9ff";
 
     return (
@@ -670,13 +668,13 @@ function BeadSphere({
     if (isSelected) {
         beadColor = "#00d9ff"; // Bright cyan for selected
     } else if (isGeneHighlighted) {
-        beadColor = "#FFEB3B"; // Gene / TSS (promoter) — former hover accent
+        beadColor = "#ffafcc"; // Gene / TSS (promoter)
     } else if (isHovered) {
         beadColor = "#00d9ff"; // Same as selected bead
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
-        beadColor = "#bf812d"; // Brown for ChromHMM state highlight
+        beadColor = "#b08968"; // Brown for ChromHMM state highlight
     }
 
     return (
@@ -4796,11 +4794,11 @@ function ChromosomeViewerPanel({
                             Hovered / Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#ffafcc", marginRight: "6px", borderRadius: "2px" }} />
                             Gene / Promoter
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#bf812d", marginRight: "6px", borderRadius: "2px" }} />
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#b08968", marginRight: "6px", borderRadius: "2px" }} />
                             ChromHMM Beads
                         </div>
                     </div>
