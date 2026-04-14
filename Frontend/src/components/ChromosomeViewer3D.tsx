@@ -109,6 +109,9 @@ const TRACK_COLORS = [
     "#54a0ff", // Light Blue
 ];
 
+/** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
+const FORMULA_PIPELINE_TRACK_COLOR = "#ff6b6b";
+
 function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
 }
@@ -199,7 +202,7 @@ function matchBeadsToTracks(
 }
 
 // Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1 }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number }) {
+function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
     const totalTracks = beads[0]?.trackValues.length || 5;
     // Use all tracks if enabledTrackIndices is not provided
     const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
@@ -390,7 +393,9 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 
         const originalTrackIdx = activeTrackIndices[trackIdx];
         const trackName  = trackNames?.[originalTrackIdx];
-        const trackColor = new THREE.Color(getTrackColor(trackName, originalTrackIdx));
+        const trackColor = new THREE.Color(
+            trackColorOverride ?? getTrackColor(trackName, originalTrackIdx),
+        );
         const hsl = { h: 0, s: 0, l: 0 };
         trackColor.getHSL(hsl);
         const darkColor = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l * 1.5);
@@ -1080,6 +1085,7 @@ function ChromosomeScene({
     enabledTrackIndices,
     pipelineBeads: pipelineBeadsProp,
     pipelineEnabledTrackIndices: pipelineEnabledTrackIndicesProp,
+    pipelineTrackColorOverride,
     trackNames,
     pipelineOpacity,
     pendingEnhancerBeadIndex,
@@ -1108,6 +1114,7 @@ function ChromosomeScene({
     enabledTrackIndices: number[];
     pipelineBeads?: BeadData[] | null;
     pipelineEnabledTrackIndices?: number[];
+    pipelineTrackColorOverride?: string;
     trackNames?: string[];
     pipelineOpacity: number;
     pendingEnhancerBeadIndex: number | null;
@@ -1146,6 +1153,7 @@ function ChromosomeScene({
                 beads={pipelineBeadsProp ?? beads}
                 enabledTrackIndices={pipelineEnabledTrackIndicesProp ?? enabledTrackIndices}
                 trackNames={trackNames}
+                trackColorOverride={pipelineTrackColorOverride}
                 opacity={pipelineOpacity}
             />
 
@@ -3331,6 +3339,7 @@ function ChromosomeViewerPanel({
                         enabledTrackIndices={enabledTrackIndices}
                         pipelineBeads={pipelineBeads}
                         pipelineEnabledTrackIndices={pipelineEnabledTrackIndices}
+                        pipelineTrackColorOverride={isFormulaMode ? FORMULA_PIPELINE_TRACK_COLOR : undefined}
                         trackNames={allTrackNames}
                         pipelineOpacity={pipelineOpacity}
                         pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
