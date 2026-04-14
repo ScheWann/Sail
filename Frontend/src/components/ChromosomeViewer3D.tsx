@@ -493,7 +493,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -503,11 +503,13 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     scaleInBox?: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
+    isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
     if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
+    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
+    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -563,7 +565,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -572,11 +574,13 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     scaleInBox?: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
+    isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
     if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
+    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
+    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
@@ -653,16 +657,16 @@ function BeadSphere({
             ? tadEnlargedRadius
             : baseBeadRadius;
 
-    // Determine bead color based on selection, highlighting, hover, TAD
+    // Determine bead color based on selection, highlighting, hover, TAD (gene uses former hover yellow; hover matches selected cyan)
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
         beadColor = "#00d9ff"; // Bright cyan for selected
     } else if (isInHighlightedTAD) {
         beadColor = "#FF7043"; // Coral orange for TAD highlight
-    } else if (isHovered) {
-        beadColor = "#FFEB3B"; // Yellow on hover
     } else if (isGeneHighlighted) {
-        beadColor = "#26C6DA"; // Teal for gene/TSS highlight (theme-matching)
+        beadColor = "#FFEB3B"; // Gene / TSS (promoter) — former hover accent
+    } else if (isHovered) {
+        beadColor = "#00d9ff"; // Same as selected bead
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
@@ -903,6 +907,7 @@ function BeadsDisplay({
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
+                            isGeneHighlighted={isGene}
                         />
                     );
                 }
@@ -925,6 +930,7 @@ function BeadsDisplay({
                             scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
+                            isGeneHighlighted={isGene}
                         />
                     );
                 }
@@ -4691,12 +4697,12 @@ function ChromosomeViewerPanel({
                         </div>
                         <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
-                            Hovered Bead
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
+                            Hovered / Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
-                            Selected Bead
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
+                            Gene / Promoter
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
