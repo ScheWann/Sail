@@ -516,7 +516,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
     if (isGeneHighlighted) markerColor = "#ffafcc";
-    else if (isHovered) markerColor = "#00d9ff";
+    else if (isHovered) markerColor = "#0077b6";
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -587,7 +587,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
     if (isGeneHighlighted) markerColor = "#ffafcc";
-    else if (isHovered) markerColor = "#00d9ff";
+    else if (isHovered) markerColor = "#0077b6";
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
@@ -666,11 +666,11 @@ function BeadSphere({
 
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
-        beadColor = "#00d9ff"; // Bright cyan for selected
+        beadColor = "#0077b6"; // Selected bead
     } else if (isGeneHighlighted) {
         beadColor = "#ffafcc"; // Gene / TSS (promoter)
     } else if (isHovered) {
-        beadColor = "#00d9ff"; // Same as selected bead
+        beadColor = "#0077b6"; // Hovered bead (same as selected)
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
@@ -4790,7 +4790,7 @@ function ChromosomeViewerPanel({
                         </div>
                         <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#0077b6", marginRight: "6px", borderRadius: "2px" }} />
                             Hovered / Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
