@@ -11,10 +11,12 @@ app = FastAPI(
 
 # Configure CORS for Vite frontend (typically runs on port 5173)
 origins = [
-    "http://localhost:5173",
-    "http://localhost:5174",
+    "http://localhost:5173",   # Vite dev server (local)
+    "http://localhost:5174",   # Vite dev server (alternate port)
     "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
+    "http://localhost",        # production via Nginx (port 80)
+    "http://127.0.0.1",
 ]
 
 app.add_middleware(

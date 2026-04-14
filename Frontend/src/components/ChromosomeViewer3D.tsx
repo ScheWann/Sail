@@ -76,17 +76,41 @@ function findTrackIdByName(tracks: { id: string; name?: string; Target?: string;
     return t ? t.id : null;
 }
 
+/** Top-right control column width; bead-distance heatmap outer box matches this. */
+const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
+/** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
+const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
+
+// const TRACK_COLORS = [
+//     "#ff6b6b", // Red
+//     "#bf812d", // Brown
+//     "#45b7d1", // Blue
+//     "#f9ca24", // Yellow
+//     "#6c5ce7", // Purple
+//     "#ff9ff3", // Pink
+//     "#a29bfe", // Lavender
+//     "#00d2d3", // Teal
+//     "#54a0ff", // Light Blue
+// ];
+
 const TRACK_COLORS = [
-    "#ff6b6b", // Red
-    "#bf812d", // Brown
-    "#45b7d1", // Blue
-    "#f9ca24", // Yellow
-    "#6c5ce7", // Purple
+    "#e41a1c",  // Red
+    "#377eb8",  // Blue
+    "#4daf4a",  // Green
+    "#984ea3",  // Purple
+    "#ff7f00",  // Orange
+    "#ffff33",  // Yellow
+
+    // Extra colors
     "#ff9ff3", // Pink
     "#a29bfe", // Lavender
     "#00d2d3", // Teal
     "#54a0ff", // Light Blue
+    "#bf812d", // Brown
 ];
+
+/** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
+const FORMULA_PIPELINE_TRACK_COLOR = "#ff6b6b";
 
 function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
@@ -178,7 +202,7 @@ function matchBeadsToTracks(
 }
 
 // Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1 }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number }) {
+function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
     const totalTracks = beads[0]?.trackValues.length || 5;
     // Use all tracks if enabledTrackIndices is not provided
     const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
@@ -337,145 +361,116 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
     const radarPolygonVertices: number[] = [];
     const radarPolygonColors: number[] = [];
 
-    // Create triangular fill areas between baseline and actual signal
-    const triangleFillGeometry = new THREE.BufferGeometry();
-    const triangleVertices: number[] = [];
-    const triangleColors: number[] = [];
-    const triangleIndices: number[] = [];
+    // Ribbon fill + per-bead darker highlight, both built from a single global Catmull-Rom
+    // curve per track so there are no gaps between beads.
+    const triangleFillGeometry    = new THREE.BufferGeometry();
+    const beadHighlightGeometry   = new THREE.BufferGeometry();
+    const triangleVertices:  number[] = [];
+    const triangleColors:    number[] = [];
+    const triangleIndices:   number[] = [];
+    const highlightVertices: number[] = [];
+    const highlightColors:   number[] = [];
+    const highlightIndices:  number[] = [];
+    let   triIdx  = 0;
+    let   hiIdx   = 0;
 
-    // Build radar polygon outlines for each bead (baseline)
-    for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
-        const beadBaseline = beadBaselineVertices[beadIdx].baseline;
+    // subdivisionsPerSegment must be even so that the bead index lands exactly on a sample.
+    const subdivisionsPerSegment = 8;
+    // One quad on each side of the bead (bead sits exactly on the boundary between them).
+    const highlightHalfWidth = 1;
 
-        for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            const nextTrackIdx = (trackIdx + 1) % numTracks;
+    for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
+        const allBaselinePoints = beads.map((_, i) => beadBaselineVertices[i].baseline[trackIdx]);
+        const allActualPoints   = beads.map((_, i) => beadBaselineVertices[i].actual[trackIdx]);
 
-            const currentVertex = beadBaseline[trackIdx];
-            const nextVertex = beadBaseline[nextTrackIdx];
+        // One continuous curve through every bead – no per-segment slicing needed.
+        const baselineCurve = new THREE.CatmullRomCurve3(allBaselinePoints, false, 'catmullrom', 0.3);
+        const actualCurve   = new THREE.CatmullRomCurve3(allActualPoints,   false, 'catmullrom', 0.3);
 
-            radarPolygonVertices.push(
-                currentVertex.x, currentVertex.y, currentVertex.z,
-                nextVertex.x, nextVertex.y, nextVertex.z
-            );
+        const totalSamples   = (beads.length - 1) * subdivisionsPerSegment + 1;
+        const baselinePoints = baselineCurve.getPoints(totalSamples - 1);
+        const actualPoints   = actualCurve.getPoints(totalSamples - 1);
 
-            const whiteColor = new THREE.Color("#ffffff");
-            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
-            radarPolygonColors.push(whiteColor.r, whiteColor.g, whiteColor.b);
+        const originalTrackIdx = activeTrackIndices[trackIdx];
+        const trackName  = trackNames?.[originalTrackIdx];
+        const trackColor = new THREE.Color(
+            trackColorOverride ?? getTrackColor(trackName, originalTrackIdx),
+        );
+        const hsl = { h: 0, s: 0, l: 0 };
+        trackColor.getHSL(hsl);
+        const darkColor = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l * 1.5);
+
+        // --- Full ribbon (normal track color) ---
+        for (let i = 0; i < baselinePoints.length - 1; i++) {
+            const bl1 = baselinePoints[i],  bl2 = baselinePoints[i + 1];
+            const ac1 = actualPoints[i],    ac2 = actualPoints[i + 1];
+            triangleVertices.push(bl1.x, bl1.y, bl1.z, bl2.x, bl2.y, bl2.z,
+                                  ac1.x, ac1.y, ac1.z, ac2.x, ac2.y, ac2.z);
+            for (let j = 0; j < 4; j++) triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
+            triangleIndices.push(triIdx, triIdx + 1, triIdx + 2,
+                                 triIdx + 1, triIdx + 3, triIdx + 2);
+            triIdx += 4;
+        }
+
+        // --- Darker highlight patch on the same ribbon surface at each bead ---
+        // Bead beadIdx sits at sample index (beadIdx * subdivisionsPerSegment) in the array.
+        for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
+            const center = beadIdx * subdivisionsPerSegment;
+            // lo…hi gives exactly highlightHalfWidth quads on each side of the bead boundary:
+            //   quads [center-1, center] and [center, center+1]
+            const lo = Math.max(0, center - highlightHalfWidth);
+            const hi = Math.min(baselinePoints.length - 2, center + highlightHalfWidth - 1);
+
+            for (let i = lo; i <= hi; i++) {
+                const bl1 = baselinePoints[i],  bl2 = baselinePoints[i + 1];
+                const ac1 = actualPoints[i],    ac2 = actualPoints[i + 1];
+                highlightVertices.push(bl1.x, bl1.y, bl1.z, bl2.x, bl2.y, bl2.z,
+                                       ac1.x, ac1.y, ac1.z, ac2.x, ac2.y, ac2.z);
+                for (let j = 0; j < 4; j++) highlightColors.push(darkColor.r, darkColor.g, darkColor.b);
+                highlightIndices.push(hiIdx, hiIdx + 1, hiIdx + 2,
+                                      hiIdx + 1, hiIdx + 3, hiIdx + 2);
+                hiIdx += 4;
+            }
         }
     }
 
-    // Build triangular fill areas between baseline and actual signal with smooth interpolation
-    let vertexIndex = 0;
-    const subdivisionsPerSegment = 8; // Number of interpolation points between each pair of beads
-
-    for (let beadIdx = 0; beadIdx < beads.length - 1; beadIdx++) {
+    // Build radar polygon outlines for each bead (white baseline)
+    for (let beadIdx = 0; beadIdx < beads.length; beadIdx++) {
+        const beadBaseline = beadBaselineVertices[beadIdx].baseline;
         for (let trackIdx = 0; trackIdx < numTracks; trackIdx++) {
-            // Get vertices for the triangular area
-            const currentBaseline = beadBaselineVertices[beadIdx].baseline[trackIdx];
-            const nextBaseline = beadBaselineVertices[beadIdx + 1].baseline[trackIdx];
-            const currentActual = beadBaselineVertices[beadIdx].actual[trackIdx];
-            const nextActual = beadBaselineVertices[beadIdx + 1].actual[trackIdx];
-
-            // Create smooth curve points for baseline and actual signal
-            // Use Catmull-Rom spline for smooth interpolation
-            let prevBaseline = currentBaseline;
-            let prevActual = currentActual;
-
-            if (beadIdx > 0) {
-                prevBaseline = beadBaselineVertices[beadIdx - 1].baseline[trackIdx];
-                prevActual = beadBaselineVertices[beadIdx - 1].actual[trackIdx];
-            }
-
-            let nextNextBaseline = nextBaseline;
-            let nextNextActual = nextActual;
-
-            if (beadIdx < beads.length - 2) {
-                nextNextBaseline = beadBaselineVertices[beadIdx + 2].baseline[trackIdx];
-                nextNextActual = beadBaselineVertices[beadIdx + 2].actual[trackIdx];
-            }
-
-            // Create Catmull-Rom curves
-            const baselineCurve = new THREE.CatmullRomCurve3(
-                [prevBaseline, currentBaseline, nextBaseline, nextNextBaseline],
-                false,
-                'catmullrom',
-                0.3
-            );
-
-            const actualCurve = new THREE.CatmullRomCurve3(
-                [prevActual, currentActual, nextActual, nextNextActual],
-                false,
-                'catmullrom',
-                0.3
-            );
-
-            // Sample points along the curves (only the segment between current and next bead)
-            const startT = beadIdx > 0 ? 0.33 : 0;
-            const endT = beadIdx < beads.length - 2 ? 0.67 : 1.0;
-
-            const totalPoints = subdivisionsPerSegment * 3;
-            const baselinePoints = baselineCurve.getPoints(totalPoints);
-            const actualPoints = actualCurve.getPoints(totalPoints);
-
-            const startIdx = Math.floor(startT * baselinePoints.length);
-            const endIdx = Math.floor(endT * baselinePoints.length);
-
-            const segmentBaselinePoints = baselinePoints.slice(startIdx, endIdx);
-            const segmentActualPoints = actualPoints.slice(startIdx, endIdx);
-
-            // Add track-specific color based on original track index
-            const originalTrackIdx = activeTrackIndices[trackIdx];
-            const trackName = trackNames?.[originalTrackIdx];
-            const trackColor = new THREE.Color(getTrackColor(trackName, originalTrackIdx));
-
-            // Create triangles between interpolated points
-            for (let i = 0; i < segmentBaselinePoints.length - 1; i++) {
-                const bl1 = segmentBaselinePoints[i];
-                const bl2 = segmentBaselinePoints[i + 1];
-                const ac1 = segmentActualPoints[i];
-                const ac2 = segmentActualPoints[i + 1];
-
-                // Add vertices for this segment
-                triangleVertices.push(
-                    bl1.x, bl1.y, bl1.z,
-                    bl2.x, bl2.y, bl2.z,
-                    ac1.x, ac1.y, ac1.z,
-                    ac2.x, ac2.y, ac2.z
-                );
-
-                // Add colors for all vertices
-                for (let j = 0; j < 4; j++) {
-                    triangleColors.push(trackColor.r, trackColor.g, trackColor.b);
-                }
-
-                // Create triangles
-                triangleIndices.push(vertexIndex, vertexIndex + 1, vertexIndex + 2);
-                triangleIndices.push(vertexIndex + 1, vertexIndex + 3, vertexIndex + 2);
-
-                vertexIndex += 4;
-            }
+            const nextTrackIdx = (trackIdx + 1) % numTracks;
+            const cv = beadBaseline[trackIdx];
+            const nv = beadBaseline[nextTrackIdx];
+            radarPolygonVertices.push(cv.x, cv.y, cv.z, nv.x, nv.y, nv.z);
+            const w = new THREE.Color("#ffffff");
+            radarPolygonColors.push(w.r, w.g, w.b, w.r, w.g, w.b);
         }
     }
 
     // Set geometry attributes
     radarPolygonGeometry.setAttribute('position', new THREE.Float32BufferAttribute(radarPolygonVertices, 3));
-    radarPolygonGeometry.setAttribute('color', new THREE.Float32BufferAttribute(radarPolygonColors, 3));
+    radarPolygonGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(radarPolygonColors,   3));
 
     triangleFillGeometry.setAttribute('position', new THREE.Float32BufferAttribute(triangleVertices, 3));
-    triangleFillGeometry.setAttribute('color', new THREE.Float32BufferAttribute(triangleColors, 3));
+    triangleFillGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(triangleColors,   3));
     triangleFillGeometry.setIndex(triangleIndices);
     triangleFillGeometry.computeVertexNormals();
 
+    beadHighlightGeometry.setAttribute('position', new THREE.Float32BufferAttribute(highlightVertices, 3));
+    beadHighlightGeometry.setAttribute('color',    new THREE.Float32BufferAttribute(highlightColors,   3));
+    beadHighlightGeometry.setIndex(highlightIndices);
+    beadHighlightGeometry.computeVertexNormals();
+
     return (
         <group>
-            {/* Triangular fill areas - colored triangles between baseline and actual signal */}
+            {/* Full ribbon – normal track color */}
             <mesh geometry={triangleFillGeometry}>
-                <meshBasicMaterial
-                    vertexColors
-                    transparent
-                    opacity={0.8 * opacity}
-                    side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial vertexColors transparent opacity={0.8 * opacity} side={THREE.DoubleSide} />
+            </mesh>
+
+            {/* Per-bead highlight – same ribbon surface, darker color */}
+            <mesh geometry={beadHighlightGeometry}>
+                <meshBasicMaterial vertexColors transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide} depthWrite={false} />
             </mesh>
 
             {/* Baseline skeleton connections - white tube between beads */}
@@ -491,19 +486,14 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 
             {/* Radar plot polygon outlines - white polygons at each bead */}
             <lineSegments geometry={radarPolygonGeometry}>
-                <lineBasicMaterial
-                    vertexColors
-                    linewidth={3}
-                    transparent
-                    opacity={0.9 * opacity}
-                />
+                <lineBasicMaterial vertexColors linewidth={3} transparent opacity={0.9 * opacity} />
             </lineSegments>
         </group>
     );
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -513,11 +503,13 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     scaleInBox?: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
+    isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#42A5F5"; // Light blue for start
     if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
+    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
+    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -573,7 +565,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isInHighlightedTAD = false, isGeneHighlighted = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -582,11 +574,13 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     scaleInBox?: number;
     isHovered?: boolean;
     isInHighlightedTAD?: boolean;
+    isGeneHighlighted?: boolean;
 }) {
     const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
     let markerColor = "#AB47BC"; // Purple/magenta for end
     if (isInHighlightedTAD) markerColor = "#FF7043"; // Coral orange for TAD highlight
-    else if (isHovered) markerColor = "#FFEB3B"; // Yellow on hover
+    else if (isGeneHighlighted) markerColor = "#FFEB3B"; // Gene/TSS (same as former hover accent)
+    else if (isHovered) markerColor = "#00d9ff"; // Same as selected bead
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
@@ -651,35 +645,32 @@ function BeadSphere({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
 }) {
-    // Determine bead radius - enlarge on hover, in heatmap box, or for enhancer/gene
+    // Determine bead radius — TAD / hover / gene / ChromHMM share the same scale as TAD (1.5×); enhancer stays 3×
     const baseBeadRadius = 3.5;
     const enlargedRadius = baseBeadRadius * 3;
-    const hoverEnlargedRadius = baseBeadRadius * 1.3;
+    const tadEnlargedRadius = baseBeadRadius * 2.5;
     const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
     const shouldEnlargeGene = isGeneHighlighted;
-    const tadEnlargedRadius = baseBeadRadius * 1.5;
-    const beadRadius = (shouldEnlargeEnhancer || shouldEnlargeGene)
+    const beadRadius = shouldEnlargeEnhancer
         ? enlargedRadius
-        : isInHighlightedTAD
+        : isInHighlightedTAD || isHovered || shouldEnlargeGene || isChromHMMHighlighted
             ? tadEnlargedRadius
-            : isHovered
-                ? hoverEnlargedRadius
-                : baseBeadRadius;
+            : baseBeadRadius;
 
-    // Determine bead color based on selection, highlighting, hover, TAD
+    // Determine bead color based on selection, highlighting, hover, TAD (gene uses former hover yellow; hover matches selected cyan)
     let beadColor = "#FFFFFF"; // Default white
     if (isSelected) {
         beadColor = "#00d9ff"; // Bright cyan for selected
     } else if (isInHighlightedTAD) {
         beadColor = "#FF7043"; // Coral orange for TAD highlight
-    } else if (isHovered) {
-        beadColor = "#FFEB3B"; // Yellow on hover
     } else if (isGeneHighlighted) {
-        beadColor = "#26C6DA"; // Teal for gene/TSS highlight (theme-matching)
+        beadColor = "#FFEB3B"; // Gene / TSS (promoter) — former hover accent
+    } else if (isHovered) {
+        beadColor = "#00d9ff"; // Same as selected bead
     } else if (isEnhancerHighlighted) {
         beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
     } else if (isChromHMMHighlighted) {
-        beadColor = "#9C27B0"; // Purple for ChromHMM state highlight
+        beadColor = "#bf812d"; // Brown for ChromHMM state highlight
     }
 
     return (
@@ -901,6 +892,9 @@ function BeadsDisplay({
 
                     const isHovered = hoveredBeadIndex === index;
                     const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
+                    const isGene = genePositions.includes(index);
+                    const isChrom = chromHMMBeadIndices.includes(index);
+                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
                     return (
                         <StartMarker
                             key={index}
@@ -910,9 +904,10 @@ function BeadsDisplay({
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
-                            scaleInBox={isInTAD ? 1.5 : isHovered ? 1.3 : 1}
+                            scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
+                            isGeneHighlighted={isGene}
                         />
                     );
                 }
@@ -921,6 +916,9 @@ function BeadsDisplay({
                 if (index === lastIndex) {
                     const isHovered = hoveredBeadIndex === index;
                     const isInTAD = highlightedTADRange && index >= highlightedTADRange.start && index < highlightedTADRange.end;
+                    const isGene = genePositions.includes(index);
+                    const isChrom = chromHMMBeadIndices.includes(index);
+                    const scaleLikeTad = !!(isInTAD || isHovered || isGene || isChrom);
                     return (
                         <EndMarker
                             key={index}
@@ -929,9 +927,10 @@ function BeadsDisplay({
                             onClick={onBeadClick}
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
-                            scaleInBox={isInTAD ? 1.5 : isHovered ? 1.3 : 1}
+                            scaleInBox={scaleLikeTad ? 1.5 : 1}
                             isHovered={isHovered}
                             isInHighlightedTAD={!!isInTAD}
+                            isGeneHighlighted={isGene}
                         />
                     );
                 }
@@ -1095,6 +1094,7 @@ function ChromosomeScene({
     enabledTrackIndices,
     pipelineBeads: pipelineBeadsProp,
     pipelineEnabledTrackIndices: pipelineEnabledTrackIndicesProp,
+    pipelineTrackColorOverride,
     trackNames,
     pipelineOpacity,
     pendingEnhancerBeadIndex,
@@ -1123,6 +1123,7 @@ function ChromosomeScene({
     enabledTrackIndices: number[];
     pipelineBeads?: BeadData[] | null;
     pipelineEnabledTrackIndices?: number[];
+    pipelineTrackColorOverride?: string;
     trackNames?: string[];
     pipelineOpacity: number;
     pendingEnhancerBeadIndex: number | null;
@@ -1161,6 +1162,7 @@ function ChromosomeScene({
                 beads={pipelineBeadsProp ?? beads}
                 enabledTrackIndices={pipelineEnabledTrackIndicesProp ?? enabledTrackIndices}
                 trackNames={trackNames}
+                trackColorOverride={pipelineTrackColorOverride}
                 opacity={pipelineOpacity}
             />
 
@@ -1310,7 +1312,7 @@ function heatmapColorScale(t: number): string {
 // Component for Bead Distance Heatmap (bottom-right of 3D views)
 function BeadDistanceHeatmap({
     beads,
-    size = 140,
+    size = BEAD_DISTANCE_HEATMAP_SIZE_PX,
     insetRight,
     hoveredBeadIndex,
     viewKey,
@@ -1460,8 +1462,8 @@ function BeadDistanceHeatmap({
 
         // Draw crosshair when bead is hovered
         if (hoveredBeadIndex != null && hoveredBeadIndex >= 0 && hoveredBeadIndex < n) {
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = "#000000";
+            ctx.lineWidth = 3;
             ctx.setLineDash([2, 2]);
             const cx = (hoveredBeadIndex + 0.5) * cellW;
             const cy = (n - 1 - hoveredBeadIndex + 0.5) * cellH;
@@ -1764,8 +1766,8 @@ function ChromosomeViewerPanel({
     const [pipelineOpacity, setPipelineOpacity] = useState<number>(1);
 
     // Gamma for track display enhancement (original tracks or formula score)
-    // When external gamma props are provided (shared mode), use them; otherwise use internal state
-    const [internalGammaValue, setInternalGammaValue] = useState<number>(1);
+    // When external gamma props are provided (e.g. parent split layout), use them; otherwise use internal state
+    const [internalGammaValue, setInternalGammaValue] = useState<number>(5);
     const gammaValue = externalGammaValue !== undefined ? externalGammaValue : internalGammaValue;
     const setGammaValue = externalOnGammaChange ?? setInternalGammaValue;
 
@@ -3346,6 +3348,7 @@ function ChromosomeViewerPanel({
                         enabledTrackIndices={enabledTrackIndices}
                         pipelineBeads={pipelineBeads}
                         pipelineEnabledTrackIndices={pipelineEnabledTrackIndices}
+                        pipelineTrackColorOverride={isFormulaMode ? FORMULA_PIPELINE_TRACK_COLOR : undefined}
                         trackNames={allTrackNames}
                         pipelineOpacity={pipelineOpacity}
                         pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
@@ -3573,7 +3576,7 @@ function ChromosomeViewerPanel({
                         position: "absolute",
                         top: "10px",
                         right: "10px",
-                        width: "250px",
+                        width: `${VIEWER_RIGHT_PANEL_WIDTH_PX}px`,
                         display: "flex",
                         flexDirection: "column",
                         gap: "10px",
@@ -4694,20 +4697,20 @@ function ChromosomeViewerPanel({
                         </div>
                         <div style={{ borderTop: "1px solid rgba(100, 116, 139, 0.4)", paddingTop: "10px", marginBottom: "10px", fontWeight: "bold", textAlign: "left" }}>Bead Colors:</div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFFFFF", marginRight: "6px", borderRadius: "2px", border: "1px solid #666" }} />
-                            Default
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
+                            Hovered / Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#00d9ff", marginRight: "6px", borderRadius: "2px" }} />
-                            Selected
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#FFEB3B", marginRight: "6px", borderRadius: "2px" }} />
+                            Gene / Promoter
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4444", marginRight: "6px", borderRadius: "2px" }} />
-                            Gene Region
+                            TAD Boundary
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#9B59B6", marginRight: "6px", borderRadius: "2px" }} />
-                            Enhancer Bins
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#bf812d", marginRight: "6px", borderRadius: "2px" }} />
+                            ChromHMM Beads
                         </div>
                     </div>
                     {/* Hovered bead info - below Legend */}
@@ -4868,7 +4871,8 @@ export default function ChromosomeViewer3D({
         cellLine: string; chrId: string; startValue: number; endValue: number; sampleId: number;
         sessionId?: string;
     } | null>(null);
-    const [sharedGamma, setSharedGamma] = useState<number>(1);
+    const [mainGamma, setMainGamma] = useState<number>(5);
+    const [comparisonGamma, setComparisonGamma] = useState<number>(5);
     const [isClosing, setIsClosing] = useState(false);
     const [rightPanelReady, setRightPanelReady] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -5232,8 +5236,8 @@ export default function ChromosomeViewer3D({
                         trackNames={trackNames ?? []}
                         normalize={normalize}
                         viewKey="main"
-                        gammaValue={sharedGamma}
-                        onGammaChange={setSharedGamma}
+                        gammaValue={mainGamma}
+                        onGammaChange={setMainGamma}
                     />
                 </div>
                 {/* Right panel - side by side, no overlay */}
@@ -5267,8 +5271,8 @@ export default function ChromosomeViewer3D({
                                 viewKey="comparison"
                                 showCloseButton
                                 onClose={handleCloseComparison}
-                                gammaValue={sharedGamma}
-                                onGammaChange={setSharedGamma}
+                                gammaValue={comparisonGamma}
+                                onGammaChange={setComparisonGamma}
                             />
                         </div>
                     )}

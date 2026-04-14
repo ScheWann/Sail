@@ -64,7 +64,7 @@ const GlobalLoadingOverlay = ({ progress, loadingText }: GlobalLoadingOverlayPro
             '0%': '#64748b',
             '100%': '#94a3b8',
           }}
-          trailColor="rgba(100, 116, 139, 0.3)"
+          railColor="rgba(100, 116, 139, 0.3)"
           showInfo={true}
           format={(percent) => <span style={{ color: '#fff' }}>{percent}%</span>}
           style={{ marginBottom: '8px' }}

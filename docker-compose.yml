@@ -1,0 +1,44 @@
+# ── Development mode ─────────────────────────────────────────────────────────
+# Start: docker compose up --build
+#
+# - Backend  → http://localhost:8000  (hot-reload, source mounted)
+# - Frontend → http://localhost:5173  (Vite HMR, source mounted)
+# - Data/    → mounted read-only from the host into the backend container
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+      target: dev
+    volumes:
+      # Hot-reload: changes to Backend/app are reflected without rebuilding
+      - ./Backend/app:/chromvis/Backend/app
+      # Data directory: mount from host (not baked into the image)
+      - ./Data:/chromvis/Data:ro
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+      target: dev
+    # If /app/node_modules volume is empty on first run, install once; then start Vite.
+    command: sh -c "test -d node_modules/react || npm ci; exec npm run dev -- --host 0.0.0.0"
+    volumes:
+      # Mount the whole Frontend tree so *any* file change on the host is visible immediately
+      # (src-only mounts miss nothing in theory, but Windows+Docker often fails to sync or
+      # invalidate Vite; full mount matches https://vitejs.dev/guide/server.html#docker).
+      - ./Frontend:/app
+      # Keep Linux node_modules from the image; do not use host Windows node_modules here.
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+    environment:
+      # Vite dev server reads VITE_* env vars at startup
+      - VITE_API_URL=http://localhost:8000
+      # Helps file watchers on Windows + Docker bind mounts (see vite.config server.watch)
+      - CHOKIDAR_USEPOLLING=true
+    depends_on:
+      - backend
