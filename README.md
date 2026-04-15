@@ -1,16 +1,11 @@
-# ChromVIS
+## Local Development
 
-## Backend
-```
-python3 -m venv venv
-source venv/bin/activate
-pip install -q --upgrade pip
-pip install -q -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```bash
+docker compose up --build
 ```
 
-## Frontend
-```
-npm install
-npm run dev
+## Deployment Build 
+
+```bash
+docker compose -f docker-compose.prod.yml up --build
 ```
