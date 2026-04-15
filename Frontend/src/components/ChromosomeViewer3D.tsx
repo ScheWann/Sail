@@ -24,10 +24,6 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
 
-/** Skip raycasting so R3F does not emit pointer/over events (avoids hover React updates while orbiting). */
-const noopMeshRaycast: THREE.Mesh["raycast"] = () => {};
-/** Must restore explicitly: passing `raycast={undefined}` after noop often leaves the no-op in place on the Three object. */
-const meshDefaultRaycast = THREE.Mesh.prototype.raycast;
 
 interface ChromosomeViewerProps {
     sessionId?: string;
@@ -549,13 +545,12 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
                 rotation={rotation}
-                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
-                onPointerOver={() => onHover(beadIndex)}
-                onPointerOut={() => onHover(null)}
+                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
+                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
             >
                 <coneGeometry args={[markerSize * 0.5, markerSize * 1.2, 6]} />
                 <meshStandardMaterial
@@ -592,13 +587,12 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <mesh
-                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
-                onPointerOver={() => onHover(beadIndex)}
-                onPointerOut={() => onHover(null)}
+                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
+                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
             >
                 <octahedronGeometry args={[markerSize * 0.9]} />
                 <meshStandardMaterial
@@ -660,7 +654,7 @@ function BeadSphere({
     const shouldEnlargeGene = isGeneHighlighted;
     const beadRadius = shouldEnlargeEnhancer
         ? enlargedRadius
-        : isHovered || shouldEnlargeGene || isChromHMMHighlighted
+        : isHovered || isSelected || shouldEnlargeGene || isChromHMMHighlighted
             ? tadEnlargedRadius
             : baseBeadRadius;
 
@@ -680,13 +674,12 @@ function BeadSphere({
     return (
         <group position={position}>
             <mesh
-                raycast={disablePointerEvents ? noopMeshRaycast : meshDefaultRaycast}
                 onClick={(e) => {
                     e.stopPropagation();
                     onClick(beadData, beadIndex);
                 }}
-                onPointerOver={() => onHover(beadIndex)}
-                onPointerOut={() => onHover(null)}
+                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
+                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
             >
                 <sphereGeometry args={[beadRadius, 16, 16]} />
                 <meshStandardMaterial
@@ -1321,9 +1314,8 @@ function ChromosomeScene({
                         <group key={`significant-combination-ring-${originalIdx}`}>
                             <mesh
                                 geometry={tubeGeometry}
-                                raycast={orbitInteracting ? noopMeshRaycast : meshDefaultRaycast}
-                                onPointerOver={() => setHoveredRing({ type: 'combination', index: originalIdx })}
-                                onPointerOut={() => setHoveredRing(null)}
+                                onPointerOver={() => { if (!orbitInteracting) setHoveredRing({ type: 'combination', index: originalIdx }); }}
+                                onPointerOut={() => { if (!orbitInteracting) setHoveredRing(null); }}
                             >
                                 <meshStandardMaterial
                                     color={color}
