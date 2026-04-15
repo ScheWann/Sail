@@ -715,6 +715,8 @@ function BeadSphere({
                             fontSize: '14px',
                             whiteSpace: 'nowrap',
                         }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div style={{ marginBottom: '14px', fontWeight: 600, fontSize: '15px' }}>
@@ -2716,7 +2718,6 @@ function ChromosomeViewerPanel({
                 selectBinDirectly(idx);
             }
         } else {
-            // Create a new enhancer bin
             const newEnhancerBin: EnhancerBin = {
                 start: binStart,
                 end: binEnd,
@@ -2724,15 +2725,29 @@ function ChromosomeViewerPanel({
                 length: effectiveResolution
             };
 
+            const oldBins = computeAllEnhancerBins(customEnhancerBins);
+            const newBins = computeAllEnhancerBins([...customEnhancerBins, newEnhancerBin]);
+
+            // Remap existing selected indices so they still point to the same
+            // bins after the sorted array shifts, then append the new bin.
+            setSelectedEnhancerBins(prev => {
+                const remapped = prev
+                    .map(oldIdx => {
+                        const bin = oldBins[oldIdx];
+                        if (!bin) return -1;
+                        return newBins.findIndex(b => b.start === bin.start && b.end === bin.end);
+                    })
+                    .filter(idx => idx >= 0);
+
+                const newIdx = newBins.findIndex(b => b.start === binStart && b.end === binEnd);
+                if (newIdx >= 0 && !remapped.includes(newIdx)) {
+                    remapped.push(newIdx);
+                }
+                return remapped;
+            });
+
             setCustomEnhancerBins(prev => [...prev, newEnhancerBin]);
             message.success(`Enhancer bin added: ${binStart.toLocaleString()} - ${binEnd.toLocaleString()}, selected`);
-
-            // Compute index in the updated list (with new bin added)
-            const bins = computeAllEnhancerBins([...customEnhancerBins, newEnhancerBin]);
-            const idx = bins.findIndex(b => b.start === binStart && b.end === binEnd);
-            if (idx >= 0) {
-                selectBinDirectly(idx);
-            }
         }
 
         setPendingEnhancerBeadIndex(null);
