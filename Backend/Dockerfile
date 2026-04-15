@@ -8,7 +8,12 @@ FROM python:3.11-slim AS base
 
 # pyBigWig links against libcurl at runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        gcc \
+        g++ \
+        make \
         libcurl4 \
+        libcurl4-openssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /chromvis
