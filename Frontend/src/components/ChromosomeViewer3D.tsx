@@ -4727,7 +4727,7 @@ function ChromosomeViewerPanel({
 
                 {/* 2D Radar Plot - separate panel below operation controls */}
                 {/* Use beads[selectedBeadIndex] so ENCODE track values appear after async load */}
-                {selectedBeadIndex != null && selectedBeadIndex < beads.length && (
+                {/* {selectedBeadIndex != null && selectedBeadIndex < beads.length && (
                     <div
                         style={{
                             width: "100%",
@@ -4755,13 +4755,13 @@ function ChromosomeViewerPanel({
                         >
                             <CloseOutlined />
                         </span>
-                        {/* <RadarPlot2D
+                        <RadarPlot2D
                             beadData={isFormulaMode && pipelineBeads ? pipelineBeads[selectedBeadIndex] : beads[selectedBeadIndex]}
                             trackNames={isFormulaMode ? ["Formula Score"] : allTrackNames}
                             enabledTrackIndices={pipelineEnabledTrackIndices}
-                        /> */}
+                        />
                     </div>
-                )}
+                )} */}
                 </div>
 
                 {/* Legend + Hovered bead info */}
