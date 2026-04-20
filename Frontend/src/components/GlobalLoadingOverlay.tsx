@@ -1,6 +1,6 @@
 import { Typography, Progress } from 'antd';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface GlobalLoadingOverlayProps {
   progress: number;
@@ -25,17 +25,29 @@ const GlobalLoadingOverlay = ({ progress, loadingText }: GlobalLoadingOverlayPro
         zIndex: 9999,
       }}
     >
-      <Title
-        level={2}
+      <img
+        src="/Images/Sail_with_text_without_background_cropped.png"
+        alt="Sail logo"
         style={{
-          fontSize: '28px',
-          fontWeight: 600,
-          color: '#fff',
-          marginBottom: '40px',
+          width: '220px',
+          height: '220px',
+          objectFit: 'contain',
+          marginBottom: '16px',
+        }}
+      />
+      <Text
+        style={{
+          fontSize: '15px',
+          color: 'rgba(255, 255, 255, 0.65)',
+          display: 'block',
+          maxWidth: '400px',
+          lineHeight: 1.6,
+          textAlign: 'center',
+          marginBottom: '50px',
         }}
       >
-        ChromVIS
-      </Title>
+        Interactive Visual Analytics for Multi-Omics 3D Chromatin
+      </Text>
 
       <div
         style={{

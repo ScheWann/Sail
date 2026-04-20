@@ -259,6 +259,45 @@ class ApiClient {
     return this.request<EnhancerBinsDensityResponse>(`/api/data/enhancer-bins-density?${queryParams}`);
   }
 
+  async getSampleCorrelationRanking(params: {
+    cell_line: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    sample_ids?: number[];
+    distanceMatrixBlob?: Blob | null;
+  }) {
+    const queryParams = new URLSearchParams({
+      cell_line: params.cell_line,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+    });
+
+    const endpoint = `/api/data/sample-correlation-ranking?${queryParams}`;
+    const url = `${this.baseUrl}${endpoint}`;
+
+    if (params.distanceMatrixBlob) {
+      const formData = new FormData();
+      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
+      if (params.sample_ids && params.sample_ids.length > 0) {
+        formData.append("body", JSON.stringify({ sample_ids: params.sample_ids }));
+      }
+      const response = await fetch(url, {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return response.json() as Promise<SampleCorrelationRankingResponse>;
+    }
+
+    const body = params.sample_ids ? { sample_ids: params.sample_ids } : undefined;
+    return this.request<SampleCorrelationRankingResponse>(endpoint, {
+      method: "POST",
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
   async enhancerPromoterAnalysis(params: {
     cell_line: string;
     chrId: string;
@@ -411,6 +450,22 @@ export interface SampleDataResponse {
   sampleId: number;
   count: number;
   data: SampleData[];
+}
+
+export interface RankedSampleItem {
+  rank: number;
+  sample_id: number;
+  pearson: number;
+}
+
+export interface SampleCorrelationRankingResponse {
+  success: boolean;
+  cell_line: string;
+  chrId: string;
+  start_value: number;
+  end_value: number;
+  sample_count: number;
+  ranked_samples: RankedSampleItem[];
 }
 
 export interface Gene {

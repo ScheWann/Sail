@@ -1,7 +1,7 @@
 /**
  * IndexedDB utilities for caching ENCODE track files (bigWig)
  */
-export const DB_NAME = 'ChromVIS-Tracks';
+export const DB_NAME = 'Sail-Tracks';
 const DB_VERSION = 2;
 export const STORE_NAME = 'track-files';
 export const UPLOAD_STORE = 'upload-sessions';
