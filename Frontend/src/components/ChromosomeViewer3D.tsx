@@ -53,6 +53,11 @@ interface ChromHMMBin {
     length: number;
 }
 
+interface RankedSampleEntry {
+    sampleId: number;
+    pearson: number;
+}
+
 // Color palette for different track regions
 
 // Preset formulas for MUST/NOT boxes
@@ -115,6 +120,12 @@ const TRACK_COLORS = [
 
 /** Ribbon color on the 3D chromosome when showing formula score (tracks in must/not boxes). */
 const FORMULA_PIPELINE_TRACK_COLOR = "#ff6b6b";
+
+const EXAMPLE_RANKED_SAMPLE_FILES: Record<string, string> = {
+    calu3: "Calu3_pearson_ranked_samples.csv",
+    gm12878: "GM12878_pearson_ranked_samples.csv",
+    monocytes: "Monocytes_pearson_ranked_samples.csv",
+};
 
 function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
@@ -1749,6 +1760,8 @@ function ChromosomeViewerPanel({
     const [showSampleComparison, setShowSampleComparison] = useState(false);
     const [selectedSamplesData, setSelectedSamplesData] = useState<{ [key: string]: BeadData[] }>({});
     const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
+    const [rankedSamples, setRankedSamples] = useState<RankedSampleEntry[]>([]);
+    const [rankedSamplesLoading, setRankedSamplesLoading] = useState(false);
 
     // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
     const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
@@ -1838,6 +1851,60 @@ function ChromosomeViewerPanel({
         setShowSampleComparison(false);
         setHicData(null);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
+
+    useEffect(() => {
+        const loadRankedSamples = async () => {
+            if (sessionId) {
+                setRankedSamples([]);
+                setRankedSamplesLoading(false);
+                return;
+            }
+            const rankedFile = EXAMPLE_RANKED_SAMPLE_FILES[cellLine.toLowerCase()];
+            if (!rankedFile) {
+                setRankedSamples([]);
+                setRankedSamplesLoading(false);
+                return;
+            }
+            try {
+                setRankedSamplesLoading(true);
+                const rankedPath = `/Data/Example/${rankedFile}`;
+                const response = await fetch(rankedPath);
+                if (!response.ok) {
+                    throw new Error(`Failed to load ranked samples: ${response.status}`);
+                }
+                const csvText = await response.text();
+                const lines = csvText.trim().split("\n");
+                if (lines.length <= 1) {
+                    setRankedSamples([]);
+                    return;
+                }
+                const header = lines[0].split(",").map((h) => h.trim().toLowerCase());
+                const sampleIdx = header.findIndex((h) => h === "sample_id" || h === "sampleid");
+                const pearsonIdx = header.findIndex((h) => h === "pearson");
+                if (sampleIdx < 0 || pearsonIdx < 0) {
+                    throw new Error("CSV header must include sample_id and pearson");
+                }
+
+                const parsed: RankedSampleEntry[] = [];
+                for (let i = 1; i < lines.length; i++) {
+                    const cols = lines[i].split(",").map((c) => c.trim());
+                    if (cols.length <= Math.max(sampleIdx, pearsonIdx)) continue;
+                    const sid = parseInt(cols[sampleIdx], 10);
+                    const p = parseFloat(cols[pearsonIdx]);
+                    if (!Number.isNaN(sid) && Number.isFinite(p)) {
+                        parsed.push({ sampleId: sid, pearson: p });
+                    }
+                }
+                setRankedSamples(parsed);
+            } catch (err) {
+                console.error("Failed to load ranked sample list:", err);
+                setRankedSamples([]);
+            } finally {
+                setRankedSamplesLoading(false);
+            }
+        };
+        loadRankedSamples();
+    }, [sessionId, cellLine]);
 
     // Create stable tracks configuration key to avoid dependency array size changes
     useEffect(() => {
@@ -3609,6 +3676,69 @@ function ChromosomeViewerPanel({
                         overflowY: "auto",
                     }}
                 >
+                    {!sessionId && (
+                        <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
+                            <ConfigProvider
+                                theme={{
+                                    components: {
+                                        Select: {
+                                            colorBgContainer: "rgba(55, 65, 81, 0.9)",
+                                            colorBorder: "rgba(100, 116, 139, 0.6)",
+                                            colorText: "rgba(255, 255, 255, 0.85)",
+                                            colorTextPlaceholder: "rgba(255, 255, 255, 0.45)",
+                                            colorIcon: "rgba(255, 255, 255, 0.45)",
+                                            optionSelectedBg: "rgba(59, 130, 246, 0.25)",
+                                            optionActiveBg: "rgba(148, 163, 184, 0.2)",
+                                            colorBgElevated: "rgba(30, 41, 59, 0.98)",
+                                        },
+                                    },
+                                }}
+                            >
+                                <Select<number>
+                                    size="small"
+                                    value={sampleId}
+                                    loading={rankedSamplesLoading}
+                                    style={{ width: "100%" }}
+                                    suffixIcon={<DownOutlined style={{ color: "rgba(255, 255, 255, 0.45)" }} />}
+                                    placeholder="Select sample"
+                                    showSearch
+                                    optionFilterProp="title"
+                                    onChange={(nextSampleId) => {
+                                        const next = new URLSearchParams(searchParams);
+                                        next.set("sampleId", String(nextSampleId));
+                                        setSearchParams(next, { replace: true });
+                                    }}
+                                    notFoundContent={rankedSamplesLoading ? <Spin size="small" /> : "No ranked samples"}
+                                >
+                                    {rankedSamples.map((entry) => (
+                                        <Select.Option
+                                            key={entry.sampleId}
+                                            value={entry.sampleId}
+                                            title={`Sample ${entry.sampleId} ${(entry.pearson * 100).toFixed(2)}%`}
+                                        >
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    justifyContent: "space-between",
+                                                    alignItems: "center",
+                                                    gap: "8px",
+                                                    width: "100%",
+                                                }}
+                                            >
+                                                <span style={{ color: "rgba(255,255,255,0.9)" }}>
+                                                    Sample {entry.sampleId}
+                                                </span>
+                                                <span style={{ color: "rgba(148, 163, 184, 0.95)", fontVariantNumeric: "tabular-nums" }}>
+                                                    {(entry.pearson * 100).toFixed(2)}%
+                                                </span>
+                                            </div>
+                                        </Select.Option>
+                                    ))}
+                                </Select>
+                            </ConfigProvider>
+                        </div>
+                    )}
+
                     {/* Tracks Button - ENCODE always visible; track tags hidden in upload mode when no tracks were uploaded */}
                     <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
                         <ConfigProvider
@@ -3938,7 +4068,7 @@ function ChromosomeViewerPanel({
                                                     setAddFormulaName('');
                                                     setShowAddFormulaModal(true);
                                                 }}
-                                                style={{ width: "100%", fontSize: "11px" }}
+                                                style={{ width: "100%" }}
                                             >
                                                 Add
                                             </Button>
