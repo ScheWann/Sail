@@ -13,7 +13,7 @@
 **Sail** is an interactive visual analytics system for chromatin structure exploration.  
 It combines 3D chromosome visualization, genomic annotation tracks, formula-driven scoring, and sample-level comparison in a coordinated workflow.
 
-**Sail:** Multi-Omics Resolution-Aware Integration with 3D Chromatin Structures
+**Sail:** Multi-Omics Resolution-Aware Integration with 3D Chromatin Structures  
 Siyuan Zhao, Nafiul Nipu, Hossein Fathollahian, Lin Du, Min Chen, Saeed Boorboor, G. Elisabeta Marai
 
 **Paper:** *Under review*
@@ -32,15 +32,11 @@ Siyuan Zhao, Nafiul Nipu, Hossein Fathollahian, Lin Du, Min Chen, Saeed Boorboor
 
 ### Development
 
-Run frontend + backend with hot reload:
-
 ```bash
 docker compose up --build
 ```
 
 ### Production-like Build
-
-Run with Nginx serving frontend and proxying API:
 
 ```bash
 docker compose -f docker-compose.prod.yml up --build
