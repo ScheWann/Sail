@@ -30,6 +30,10 @@ class CombinationStructureRequest(BaseModel):
     enhancer_indices: List[int]
     enhancer_bins: Optional[List[EnhancerBinData]] = None  # Optional, for example data mode
 
+
+class SampleCorrelationRequest(BaseModel):
+    sample_ids: Optional[List[int]] = None
+
 # Get the base directory
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DATA_DIR = BASE_DIR / "Data" / "Example"
@@ -525,6 +529,115 @@ def _load_distance_matrix(distance_data: np.lib.npyio.NpzFile) -> pd.DataFrame:
     matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
                           shape=distance_data["shape"])
     return pd.DataFrame(matrix.toarray())
+
+
+def _rank_samples_by_pearson(distance_df: pd.DataFrame, sample_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
+    """Compute Pearson(sample_vector, avg_vector) and return sorted ranking."""
+    matrix = distance_df.to_numpy(dtype=np.float64, copy=False)
+    if matrix.ndim != 2:
+        raise HTTPException(status_code=400, detail=f"Distance matrix must be 2D, got shape={matrix.shape}")
+    n_samples, n_features = matrix.shape
+    if n_samples < 2 or n_features < 2:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Distance matrix too small for correlation: shape={matrix.shape}"
+        )
+
+    avg_vector = matrix.mean(axis=0)
+    avg_centered = avg_vector - avg_vector.mean()
+    avg_std = avg_centered.std()
+    if avg_std == 0:
+        raise HTTPException(status_code=400, detail="Average distance vector has zero variance.")
+
+    centered = matrix - matrix.mean(axis=1, keepdims=True)
+    row_std = centered.std(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pearson_scores = (centered * avg_centered).mean(axis=1) / (row_std * avg_std)
+    pearson_scores = np.nan_to_num(pearson_scores, nan=0.0, posinf=0.0, neginf=0.0)
+
+    if sample_ids and len(sample_ids) == n_samples:
+        ids = np.asarray(sample_ids, dtype=np.int64)
+    else:
+        ids = np.arange(n_samples, dtype=np.int64)
+
+    order = np.argsort(-pearson_scores)
+    ranked: List[Dict[str, Any]] = []
+    for rank, idx in enumerate(order, start=1):
+        ranked.append({
+            "rank": int(rank),
+            "sample_id": int(ids[idx]),
+            "pearson": float(pearson_scores[idx]),
+        })
+    return ranked
+
+
+@router.post("/sample-correlation-ranking")
+async def sample_correlation_ranking(
+    request: Request,
+    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
+    end_value: int = Query(..., description="End position (e.g., 127750000)"),
+):
+    """
+    Compute sample ranking by Pearson(sample distance vector, average distance vector).
+
+    Upload mode:
+    - Send multipart/form-data with distance_matrix (.npz sparse matrix) and optional body JSON: {"sample_ids":[...]}
+
+    Example mode:
+    - If distance_matrix is not provided, load {cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz from Data/Example.
+    """
+    try:
+        request_body: Optional[SampleCorrelationRequest] = None
+        content_type = request.headers.get("content-type", "")
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            distance_file = form.get("distance_matrix")
+            if distance_file and hasattr(distance_file, "read"):
+                content = await distance_file.read()
+                distance_data = np.load(io.BytesIO(content))
+                distance_df = _load_distance_matrix(distance_data)
+            else:
+                distance_df = None
+            body_str = form.get("body")
+            if body_str:
+                request_body = SampleCorrelationRequest(**json.loads(body_str))
+        else:
+            body_bytes = await request.body()
+            if body_bytes:
+                request_body = SampleCorrelationRequest(**json.loads(body_bytes))
+            distance_df = None
+
+        if distance_df is None:
+            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+            distance_file_path = DATA_DIR / distance_filename
+            if not distance_file_path.exists():
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
+                )
+            distance_data = np.load(distance_file_path)
+            distance_df = _load_distance_matrix(distance_data)
+
+        ranked = _rank_samples_by_pearson(
+            distance_df=distance_df,
+            sample_ids=request_body.sample_ids if request_body else None,
+        )
+        return {
+            "success": True,
+            "cell_line": cell_line,
+            "chrId": chrId,
+            "start_value": start_value,
+            "end_value": end_value,
+            "sample_count": len(ranked),
+            "ranked_samples": ranked,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/enhancer-promoter-analysis")

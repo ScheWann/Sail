@@ -55,7 +55,7 @@ interface ChromHMMBin {
 
 interface RankedSampleEntry {
     sampleId: number;
-    pearson: number;
+    pearson: number | null;
 }
 
 // Color palette for different track regions
@@ -1854,19 +1854,41 @@ function ChromosomeViewerPanel({
 
     useEffect(() => {
         const loadRankedSamples = async () => {
-            if (sessionId) {
-                setRankedSamples([]);
-                setRankedSamplesLoading(false);
-                return;
-            }
-            const rankedFile = EXAMPLE_RANKED_SAMPLE_FILES[cellLine.toLowerCase()];
-            if (!rankedFile) {
-                setRankedSamples([]);
-                setRankedSamplesLoading(false);
-                return;
-            }
             try {
                 setRankedSamplesLoading(true);
+                if (sessionId) {
+                    const session = await getUploadSession(sessionId);
+                    if (!session) {
+                        setRankedSamples([]);
+                        return;
+                    }
+                    if (!session.distanceMatrixBlob) {
+                        const sortedIds = [...(session.sampleIds ?? [])].sort((a, b) => a - b);
+                        setRankedSamples(sortedIds.map((sid) => ({ sampleId: sid, pearson: null })));
+                        return;
+                    }
+                    updateProgress(80, 'Computing sample ranking...');
+                    const ranking = await apiClient.getSampleCorrelationRanking({
+                        cell_line: cellLine,
+                        chrId,
+                        start_value: startValue,
+                        end_value: endValue,
+                        sample_ids: session.sampleIds,
+                        distanceMatrixBlob: session.distanceMatrixBlob,
+                    });
+                    const parsed = ranking.ranked_samples.map((item) => ({
+                        sampleId: item.sample_id,
+                        pearson: item.pearson,
+                    }));
+                    setRankedSamples(parsed);
+                    return;
+                }
+
+                const rankedFile = EXAMPLE_RANKED_SAMPLE_FILES[cellLine.toLowerCase()];
+                if (!rankedFile) {
+                    setRankedSamples([]);
+                    return;
+                }
                 const rankedPath = `/Data/Example/${rankedFile}`;
                 const response = await fetch(rankedPath);
                 if (!response.ok) {
@@ -1904,7 +1926,7 @@ function ChromosomeViewerPanel({
             }
         };
         loadRankedSamples();
-    }, [sessionId, cellLine]);
+    }, [sessionId, cellLine, chrId, startValue, endValue, updateProgress]);
 
     // Create stable tracks configuration key to avoid dependency array size changes
     useEffect(() => {
@@ -2259,9 +2281,9 @@ function ChromosomeViewerPanel({
         encodeInBox.forEach(t => processRaw(t));
     }, [addedTracks, trackIdsInMustBox, trackIdsInNotBox, chrId, startValue, endValue]);
 
-    // Finish global loading after 3D rendering is complete
+    // Finish global loading after 3D rendering is complete AND ranking is ready
     useEffect(() => {
-        if (beads.length > 0 && globalLoading) {
+        if (beads.length > 0 && globalLoading && !rankedSamplesLoading) {
             updateProgress(92, 'Rendering 3D visualization...');
             // Wait for Three.js to complete rendering (use requestAnimationFrame for next frame)
             requestAnimationFrame(() => {
@@ -2270,7 +2292,7 @@ function ChromosomeViewerPanel({
                 });
             });
         }
-    }, [beads, globalLoading, updateProgress, finishLoading]);
+    }, [beads, globalLoading, rankedSamplesLoading, updateProgress, finishLoading]);
 
     // Fetch genes list from local CSV
     useEffect(() => {
@@ -3676,7 +3698,7 @@ function ChromosomeViewerPanel({
                         overflowY: "auto",
                     }}
                 >
-                    {!sessionId && (
+                    {(rankedSamplesLoading || rankedSamples.length > 0) && (
                         <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
                             <ConfigProvider
                                 theme={{
@@ -3714,7 +3736,7 @@ function ChromosomeViewerPanel({
                                         <Select.Option
                                             key={entry.sampleId}
                                             value={entry.sampleId}
-                                            title={`Sample ${entry.sampleId} ${(entry.pearson * 100).toFixed(2)}%`}
+                                            title={`Sample ${entry.sampleId} ${entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}`}
                                         >
                                             <div
                                                 style={{
@@ -3729,7 +3751,7 @@ function ChromosomeViewerPanel({
                                                     Sample {entry.sampleId}
                                                 </span>
                                                 <span style={{ color: "rgba(148, 163, 184, 0.95)", fontVariantNumeric: "tabular-nums" }}>
-                                                    {(entry.pearson * 100).toFixed(2)}%
+                                                    {entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}
                                                 </span>
                                             </div>
                                         </Select.Option>
@@ -5334,7 +5356,7 @@ export default function ChromosomeViewer3D({
                 </div>
             </header>
 
-            <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} navigateOnSuccess={false} />
+            <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} />
 
             <div
                 style={{

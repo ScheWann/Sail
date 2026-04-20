@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, Progress, ConfigProvider } from 'antd';
+import { Modal, Upload, Input, Button, Form, message, Space, Typography, Select, ConfigProvider } from 'antd';
 import { UploadOutlined, DeleteOutlined, PlusOutlined, LoadingOutlined, CheckCircleOutlined, ClockCircleOutlined, DownOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useLoading } from '../contexts/LoadingContext';
 import apiClient from '../api/client';
 import {
   storeUploadSession,
@@ -103,6 +104,7 @@ function parseAndValidatePositionCsv(text: string): {
   resolution: number;
   error?: string;
 } {
+  const cleanCsvValue = (v: string): string => v.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').trim();
   const lines = text.trim().split('\n');
   if (lines.length < 2) {
     return { rows: [], cellLine: '', chrId: '', startValue: 0, endValue: 0, sampleIds: [], resolution: 0, error: 'CSV must have header and at least one data row' };
@@ -148,7 +150,7 @@ function parseAndValidatePositionCsv(text: string): {
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    const values = line.split(',').map((v) => v.trim());
+    const values = line.split(',').map((v) => cleanCsvValue(v));
     if (values.length < headers.length) continue;
     const id = parseInt(values[colIdx(idCol)], 10);
     const sampleid = parseInt(values[colIdx('sampleid')], 10);
@@ -157,14 +159,14 @@ function parseAndValidatePositionCsv(text: string): {
     if (isNaN(id) || isNaN(sampleid) || isNaN(sv) || isNaN(ev)) continue;
     sampleIdSet.add(sampleid);
     beadsPerSample.set(sampleid, (beadsPerSample.get(sampleid) || 0) + 1);
-    if (!cellLine) cellLine = values[colIdx('cell_line')];
-    if (!chrId) chrId = values[colIdx('chrid')];
+    if (!cellLine) cellLine = cleanCsvValue(values[colIdx('cell_line')]);
+    if (!chrId) chrId = cleanCsvValue(values[colIdx('chrid')]);
     if (sv < regionStart) regionStart = sv;
     if (ev > regionEnd) regionEnd = ev;
     rows.push({
       id,
-      cell_line: values[colIdx('cell_line')],
-      chrid: values[colIdx('chrid')],
+      cell_line: cleanCsvValue(values[colIdx('cell_line')]),
+      chrid: cleanCsvValue(values[colIdx('chrid')]),
       sampleid,
       start_value: sv,
       end_value: ev,
@@ -236,6 +238,7 @@ function parseAndValidatePositionCsv(text: string): {
 
 function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalProps) {
   const navigate = useNavigate();
+  const { startLoading, updateProgress, finishLoading } = useLoading();
   const [form] = Form.useForm();
   const [positionFile, setPositionFile] = useState<File | null>(null);
   const [positionCsvText, setPositionCsvText] = useState<string>('');
@@ -262,8 +265,6 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
   const [hicParsedData, setHicParsedData] = useState<ParsedHicRow[] | null>(null);
   const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadStatus, setUploadStatus] = useState('');
   const [csvLoading, setCsvLoading] = useState(false);
   const [chromHMMLoading, setChromHMMLoading] = useState(false);
   const [npzLoading, setNpzLoading] = useState(false);
@@ -340,8 +341,8 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
     const { cellLine, chrId, startValue, endValue, sampleIds } = parsedMeta;
 
     setSubmitting(true);
-    setUploadProgress(0);
-    setUploadStatus('Processing tracks...');
+    startLoading();
+    updateProgress(0, 'Processing tracks...');
     let storedSessionId: string | null = null;
     try {
       const tracks: UploadedTrack[] = [];
@@ -352,8 +353,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
         const t = validBigwigs[i];
         const name = (t.name?.trim() || t.file?.name || `Track ${i + 1}`).trim();
         const pct = trackProgressBase + (trackProgressSpan * (i + 1)) / Math.max(validBigwigs.length, 1);
-        setUploadProgress(pct);
-        setUploadStatus(`Processing track: ${name}`);
+        updateProgress(Math.round(pct), `Processing track: ${name}`);
         if (t.data && t.file) {
           tracks.push({ name, blob: t.file, data: t.data, raw: t.raw ?? t.data });
         } else {
@@ -373,8 +373,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
         }
       }
 
-      setUploadProgress(40);
-      setUploadStatus('Processing ChromHMM...');
+      updateProgress(40, 'Processing ChromHMM...');
       let chromHMMProcessedCsv: string | null = null;
       if (chromHMMFile) {
         try {
@@ -391,8 +390,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
         }
       }
 
-      setUploadProgress(70);
-      setUploadStatus('Storing in IndexedDB...');
+      updateProgress(55, 'Storing data...');
       const sessionId = generateSessionId();
       const session: UploadSession = {
         sessionId,
@@ -413,8 +411,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
       await storeUploadSession(session);
       storedSessionId = sessionId;
 
-      setUploadProgress(95);
-      setUploadStatus(navigateOnSuccess ? 'Opening viewer...' : 'Done');
+      updateProgress(62, navigateOnSuccess ? 'Opening viewer...' : 'Done');
       onClose();
       if (navigateOnSuccess) {
         const searchParams = new URLSearchParams({
@@ -431,6 +428,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
     } catch (err) {
       console.error('Upload error:', err);
       message.error(`Upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      finishLoading();
       if (storedSessionId) {
         try {
           await deleteUploadSession(storedSessionId);
@@ -440,8 +438,6 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
       }
     } finally {
       setSubmitting(false);
-      setUploadProgress(0);
-      setUploadStatus('');
     }
   };
 
@@ -896,15 +892,6 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
             </div>
           )}
         </Form.Item>
-
-        {submitting && (
-          <Form.Item>
-            <Progress percent={Math.round(uploadProgress)} status="active" />
-            <Text style={{ fontSize: 12, display: 'block', marginTop: 4, color: 'rgba(255, 255, 255, 0.5)' }}>
-              {uploadStatus}
-            </Text>
-          </Form.Item>
-        )}
 
         <Form.Item className="upload-submit-form-item" style={{ marginBottom: 0 }}>
           <Button
