@@ -5289,6 +5289,9 @@ export default function ChromosomeViewer3D({
                     onClick={() => navigate("/")}
                     onKeyDown={(e) => e.key === "Enter" && navigate("/")}
                     style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
                         fontSize: "20px",
                         fontWeight: 600,
                         color: "#fff",
@@ -5297,6 +5300,15 @@ export default function ChromosomeViewer3D({
                         userSelect: "none",
                     }}
                 >
+                    <img
+                        src="/Images/Sail_without_text_background_cropped.png"
+                        alt="Sail logo"
+                        style={{
+                            width: "20px",
+                            height: "20px",
+                            objectFit: "contain",
+                        }}
+                    />
                     Sail
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>

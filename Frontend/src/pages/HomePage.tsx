@@ -84,10 +84,14 @@ const HomePage = () => {
       }}
     >
       {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: '60px' }}>
+      <div style={{ textAlign: 'center', marginBottom: '50px' }}>
         <Title
           level={1}
           style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '10px',
             fontSize: '42px',
             fontWeight: 600,
             color: '#fff',
@@ -95,18 +99,26 @@ const HomePage = () => {
             letterSpacing: '-0.5px',
           }}
         >
-          Sail
+          <img
+            src="/Images/Sail_with_text_without_background_cropped.png"
+            alt="Sail logo"
+            style={{
+              width: '250px',
+              height: '250px',
+              objectFit: 'contain',
+            }}
+          />
         </Title>
         <Text
           style={{
-            fontSize: '17px',
+            fontSize: '15px',
             color: 'rgba(255, 255, 255, 0.65)',
             display: 'block',
             maxWidth: '400px',
             lineHeight: 1.6,
           }}
         >
-          3D Chromosome Structure Visualization
+           Interactive Visual Analytics for Multi-Omics 3D Chromatin
         </Text>
       </div>
 
@@ -212,7 +224,7 @@ const HomePage = () => {
         style={{
           fontSize: '13px',
           color: 'rgba(255, 255, 255, 0.4)',
-          marginTop: '40px',
+          marginTop: '15px',
         }}
       >
         Hover over "Example Data" to explore sample datasets
