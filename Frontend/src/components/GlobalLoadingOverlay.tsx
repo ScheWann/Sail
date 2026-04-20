@@ -34,7 +34,7 @@ const GlobalLoadingOverlay = ({ progress, loadingText }: GlobalLoadingOverlayPro
           marginBottom: '40px',
         }}
       >
-        ChromVIS
+        Sail
       </Title>
 
       <div

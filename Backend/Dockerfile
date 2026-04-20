@@ -1,4 +1,4 @@
-# Build context: repository root (ChromVIS/)
+# Build context: repository root (Sail/)
 # Usage:
 #   Development : docker compose up
 #   Production  : docker compose -f docker-compose.prod.yml up

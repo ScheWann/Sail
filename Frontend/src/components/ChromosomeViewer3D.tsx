@@ -5297,7 +5297,7 @@ export default function ChromosomeViewer3D({
                         userSelect: "none",
                     }}
                 >
-                    ChromVIS
+                    Sail
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <Button

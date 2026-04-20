@@ -4,8 +4,8 @@ from app.routers import tracks, data
 import os
 
 app = FastAPI(
-    title="ChromVIS API",
-    description="API for ChromVIS - Chromatin Visualization Tool",
+    title="Sail API",
+    description="API for Sail - Chromatin Visualization Tool",
     version="1.0.0"
 )
 
@@ -34,7 +34,7 @@ app.include_router(data.router, prefix="/api/data", tags=["data"])
 @app.get("/")
 async def root():
     return {
-        "message": "ChromVIS API",
+        "message": "Sail API",
         "version": "1.0.0",
         "status": "active"
     }

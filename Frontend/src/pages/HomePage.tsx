@@ -95,7 +95,7 @@ const HomePage = () => {
             letterSpacing: '-0.5px',
           }}
         >
-          ChromVIS
+          Sail
         </Title>
         <Text
           style={{
