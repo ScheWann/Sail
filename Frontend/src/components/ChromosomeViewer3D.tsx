@@ -2535,7 +2535,7 @@ function ChromosomeViewerPanel({
             setBeadEnrichmentData(mappedEnrichmentData);
 
             // Transform significant combinations to enhancer groups
-            const combos = response.significant_combinations || [];
+            const combos: SignificantCombination[] = response.significant_combinations || [];
             const groups = combos.map((combo: SignificantCombination) => ({
                 beadIndices: combo.bead_ids
             }));
