@@ -1016,89 +1016,6 @@ function BeadsDisplay({
     );
 }
 
-// Component to draw connection lines between enhancers and TSS when they are within proximity threshold
-const PROXIMITY_THRESHOLD = 114.292; // 80 + 34.292
-const PROXIMITY_LINE_COLOR = "#CE93D8"; // Material Purple 200 - complements theme
-
-function EnhancerTSSConnections({
-    beads,
-    tssPosition,
-    enhancerBeadIndices,
-}: {
-    beads: BeadData[];
-    tssPosition: number | null;
-    enhancerBeadIndices: number[];
-}) {
-    if (tssPosition === null || enhancerBeadIndices.length === 0 || !beads.length) {
-        return null;
-    }
-
-    // Get TSS bead position
-    const tssBead = beads[tssPosition];
-    if (!tssBead) return null;
-
-    const tssPos = new THREE.Vector3(
-        tssBead.position[0],
-        tssBead.position[1],
-        tssBead.position[2]
-    );
-
-    // Find enhancer beads within proximity threshold
-    const connections: { enhancerIdx: number; distance: number }[] = [];
-
-    for (const enhancerIdx of enhancerBeadIndices) {
-        if (enhancerIdx === tssPosition) continue; // Skip if enhancer is at TSS position
-
-        const enhancerBead = beads[enhancerIdx];
-        if (!enhancerBead) continue;
-
-        const enhancerPos = new THREE.Vector3(
-            enhancerBead.position[0],
-            enhancerBead.position[1],
-            enhancerBead.position[2]
-        );
-
-        const distance = tssPos.distanceTo(enhancerPos);
-
-        if (distance < PROXIMITY_THRESHOLD) {
-            connections.push({ enhancerIdx, distance });
-        }
-    }
-
-    if (connections.length === 0) return null;
-
-    return (
-        <group>
-            {connections.map(({ enhancerIdx }) => {
-                const enhancerBead = beads[enhancerIdx];
-                const enhancerPos = new THREE.Vector3(
-                    enhancerBead.position[0],
-                    enhancerBead.position[1],
-                    enhancerBead.position[2]
-                );
-
-                // Create a straight line using LineCurve3
-                const lineCurve = new THREE.LineCurve3(tssPos.clone(), enhancerPos.clone());
-                const tubeGeometry = new THREE.TubeGeometry(lineCurve, 1, 1.2, 8, false);
-
-                return (
-                    <mesh key={`tss-enhancer-line-${tssPosition}-${enhancerIdx}`} geometry={tubeGeometry}>
-                        <meshStandardMaterial
-                            color={PROXIMITY_LINE_COLOR}
-                            emissive={PROXIMITY_LINE_COLOR}
-                            emissiveIntensity={0.6}
-                            metalness={0.2}
-                            roughness={0.5}
-                            transparent
-                            opacity={0.85}
-                        />
-                    </mesh>
-                );
-            })}
-        </group>
-    );
-}
-
 // Invisible component: calls onFirstPaint once after first frame with content (used to hide loading overlay only after 3D has painted)
 function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => void; hasContent: boolean }) {
     const fired = useRef(false);
@@ -1246,13 +1163,6 @@ function ChromosomeScene({
                 trackNames={trackNames}
                 trackColorOverride={pipelineTrackColorOverride}
                 opacity={pipelineOpacity}
-            />
-
-            {/* Connection lines between enhancers and TSS within proximity threshold */}
-            <EnhancerTSSConnections
-                beads={beads}
-                tssPosition={tssPosition}
-                enhancerBeadIndices={enhancerBeadIndices}
             />
 
             {/* Rings for significant combinations from API (filtered by selected combinations) */}
