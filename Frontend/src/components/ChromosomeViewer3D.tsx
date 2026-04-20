@@ -2550,12 +2550,16 @@ function ChromosomeViewerPanel({
             const kValues = Array.from(new Set<number>(combos.map((c: SignificantCombination) => c.k)))
                 .sort((a, b) => a - b);
             setAvailableKValues(kValues);
-            setExpandedKKeys(kValues.map((k: number) => `k-${k}`)); // Default expand all k groups
-            setSelectedKValues(kValues); // Default select all k values
+            const maxK = kValues.length > 0 ? kValues[kValues.length - 1] : null;
+            setExpandedKKeys(maxK !== null ? [`k-${maxK}`] : []); // Default expand only highest k group
+            setSelectedKValues(maxK !== null ? [maxK] : []); // Default select only highest k value
 
-            // Default select all combination keys
-            const allCombinationKeys = combos.map((_: SignificantCombination, idx: number) => `combo-${idx}`);
-            setSelectedCombinationKeys(allCombinationKeys);
+            // Default select combinations from highest k only (other k values remain available to manually select)
+            const defaultCombinationKeys = combos
+                .map((combo: SignificantCombination, idx: number) => ({ combo, idx }))
+                .filter(({ combo }) => maxK !== null && combo.k === maxK)
+                .map(({ idx }) => `combo-${idx}`);
+            setSelectedCombinationKeys(defaultCombinationKeys);
             setIsPromoterAnalysisActive(true);
             setShowAnalysisResult(true);
             message.success('Enhancer analysis completed');
