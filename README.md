@@ -2,7 +2,7 @@
 
 <div align="center">
   <br/>
-  <img src="Images/Sail_with_text_white_background.png" height="200"/><br/><br/>
+  <img src="Images/Sail_with_text_white_background.png" height="350"/><br/><br/>
   [<text href="http://localhost:5173">Website</text>] •
   [<text href="#citation">Paper</text>]
 </div>
