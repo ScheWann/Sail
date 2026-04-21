@@ -3542,6 +3542,17 @@ function ChromosomeViewerPanel({
                         const sampleBeads = selectedSamplesDataWithGamma[key];
                         const isLoading = loadingSamples.has(key);
 
+                        // Get the specific combination for this sample
+                        const combo = significantCombinations[comboIdx];
+
+                        // Filter enhancer indices to only those belonging to this combination's beads
+                        const comboEnhancerBeadIndices = combo
+                            ? enhancerBeadIndices.filter(idx => combo.bead_ids.includes(idx))
+                            : [];
+
+                        // Only show this combination's orbit ring
+                        const comboOnlyKeys = [comboKey];
+
                         return (
                             <div
                                 key={key}
@@ -3554,7 +3565,7 @@ function ChromosomeViewerPanel({
                                     width: "100%",
                                 }}
                             >
-                                {/* Sample label */}
+                                {/* Sample label with combination info */}
                                 <div style={{
                                     position: "absolute",
                                     top: "5px",
@@ -3567,8 +3578,18 @@ function ChromosomeViewerPanel({
                                     fontSize: "10px",
                                     color: "#fff",
                                     pointerEvents: "none",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "2px",
                                 }}>
-                                    Sample {subtype.medoid_sample_index}
+                                    <span>Sample {subtype.medoid_sample_index}</span>
+                                    {combo && (
+                                        <>
+                                            <span style={{ color: "rgba(255,255,255,0.65)" }}>
+                                                k={combo.k} · Beads: [{combo.bead_ids.join(', ')}]
+                                            </span>
+                                        </>
+                                    )}
                                 </div>
 
                                 {/* Canvas pre-mounted so WebGL is ready when data arrives; beads update triggers instant re-render */}
@@ -3584,9 +3605,9 @@ function ChromosomeViewerPanel({
                                             onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
                                             genePositions={genePositions}
-                                            enhancerBeadIndices={enhancerBeadIndices}
+                                            enhancerBeadIndices={comboEnhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
-                                            showAnalysisResult={false}
+                                            showAnalysisResult={true}
                                             beadEnrichmentData={beadEnrichmentData}
                                             isPromoterAnalysisActive={false}
                                             trackNames={allTrackNames}
@@ -3594,7 +3615,7 @@ function ChromosomeViewerPanel({
                                                 significantCombinations={significantCombinations}
                                                 hoveredRing={hoveredRing}
                                                 setHoveredRing={setHoveredRing}
-                                                selectedCombinationKeys={selectedCombinationKeys}
+                                                selectedCombinationKeys={comboOnlyKeys}
                                                 enabledTrackIndices={enabledTrackIndices}
                                                 pipelineOpacity={pipelineOpacity}
                                                 pendingEnhancerBeadIndex={null}
