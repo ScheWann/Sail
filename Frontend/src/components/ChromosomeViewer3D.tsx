@@ -508,7 +508,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, isHovered = false, isGeneHighlighted = false, disablePointerEvents = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -516,14 +516,11 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     beadIndex: number;
     nextPosition?: [number, number, number];
     scaleInBox?: number;
-    isHovered?: boolean;
-    isGeneHighlighted?: boolean;
     disablePointerEvents?: boolean;
 }) {
-    const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
-    let markerColor = "#42A5F5"; // Light blue for start
-    if (isGeneHighlighted) markerColor = "#ffafcc";
-    else if (isHovered) markerColor = "#D8A865";
+    const markerSize = 25; // Larger cone marker for start/end beads
+    const markerHeight = markerSize * 1.2;
+    const markerColor = "#999"; // Both start/end markers are black
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -554,68 +551,97 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
-            <mesh
-                rotation={rotation}
-                onClick={(e) => {
-                    e.stopPropagation();
-                    onClick(beadData, beadIndex);
-                }}
-                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
-                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
-            >
-                <coneGeometry args={[markerSize * 0.5, markerSize * 1.2, 6]} />
-                <meshStandardMaterial
-                    color={markerColor}
-                    transparent={false}
-                    opacity={1}
-                    metalness={0.4}
-                    roughness={0.2}
-                    emissive={markerColor}
-                    emissiveIntensity={0.3}
-                />
-            </mesh>
+            <group rotation={rotation}>
+                <mesh
+                    position={[0, -markerHeight / 2, 0]}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onClick(beadData, beadIndex);
+                    }}
+                    onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
+                    onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
+                >
+                    <coneGeometry args={[markerSize * 0.5, markerHeight, 6]} />
+                    <meshStandardMaterial
+                        color={markerColor}
+                        transparent={false}
+                        opacity={1}
+                        metalness={0.4}
+                        roughness={0.2}
+                        emissive={markerColor}
+                        emissiveIntensity={0.3}
+                    />
+                </mesh>
+            </group>
         </group>
     );
 }
 
-// Component for End Marker (Octahedron shape)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, scaleInBox = 1, isHovered = false, isGeneHighlighted = false, disablePointerEvents = false }: {
+// Component for End Marker (Cone shape, apex pointing toward previous bead)
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
     onHover: (beadIndex: number | null) => void;
     beadIndex: number;
+    prevPosition?: [number, number, number];
     scaleInBox?: number;
-    isHovered?: boolean;
-    isGeneHighlighted?: boolean;
     disablePointerEvents?: boolean;
 }) {
-    const markerSize = 10.5; // Same size as Enhancer beads (3.5 * 3)
-    let markerColor = "#AB47BC"; // Purple/magenta for end
-    if (isGeneHighlighted) markerColor = "#ffafcc";
-    else if (isHovered) markerColor = "#D8A865";
+    const markerSize = 25; // Larger cone marker for start/end beads
+    const markerHeight = markerSize * 1.2;
+    const markerColor = "#999"; // Both start/end markers are black
+
+    // Calculate rotation to point cone apex toward the previous bead
+    const rotation = useMemo(() => {
+        if (!prevPosition) {
+            return new THREE.Euler(-Math.PI / 2, 0, 0); // Default downward
+        }
+
+        // Direction from current position to previous position (apex points back)
+        const direction = new THREE.Vector3(
+            prevPosition[0] - position[0],
+            prevPosition[1] - position[1],
+            prevPosition[2] - position[2]
+        ).normalize();
+
+        // Cone default apex direction is +Y (0, 1, 0)
+        const defaultDir = new THREE.Vector3(0, 1, 0);
+
+        // Calculate quaternion to rotate from default to target direction
+        const quaternion = new THREE.Quaternion();
+        quaternion.setFromUnitVectors(defaultDir, direction);
+
+        const euler = new THREE.Euler();
+        euler.setFromQuaternion(quaternion);
+
+        return euler;
+    }, [position, prevPosition]);
 
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
-            <mesh
-                onClick={(e) => {
-                    e.stopPropagation();
-                    onClick(beadData, beadIndex);
-                }}
-                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
-                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
-            >
-                <octahedronGeometry args={[markerSize * 0.9]} />
-                <meshStandardMaterial
-                    color={markerColor}
-                    transparent={false}
-                    opacity={1}
-                    metalness={0.4}
-                    roughness={0.2}
-                    emissive={markerColor}
-                    emissiveIntensity={0.3}
-                />
-            </mesh>
+            <group rotation={rotation}>
+                <mesh
+                    position={[0, -markerHeight / 2, 0]}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onClick(beadData, beadIndex);
+                    }}
+                    onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
+                    onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
+                >
+                    <coneGeometry args={[markerSize * 0.5, markerHeight, 6]} />
+                    <meshStandardMaterial
+                        color={markerColor}
+                        transparent={false}
+                        opacity={1}
+                        metalness={0.4}
+                        roughness={0.2}
+                        emissive={markerColor}
+                        emissiveIntensity={0.3}
+                    />
+                </mesh>
+            </group>
         </group>
     );
 }
@@ -961,8 +987,6 @@ function BeadsDisplay({
                         ? [nextBead.position[0] * scale, nextBead.position[1] * scale, nextBead.position[2] * scale]
                         : undefined;
 
-                    const isHovered = hoveredBeadIndex === index;
-                    const isGene = genePositions.includes(index);
                     return (
                         <StartMarker
                             key={index}
@@ -972,8 +996,6 @@ function BeadsDisplay({
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
-                            isHovered={isHovered}
-                            isGeneHighlighted={isGene}
                             disablePointerEvents={disableBeadPointerEvents}
                         />
                     );
@@ -981,8 +1003,11 @@ function BeadsDisplay({
 
                 // Render special marker for end bead (last index)
                 if (index === lastIndex) {
-                    const isHovered = hoveredBeadIndex === index;
-                    const isGene = genePositions.includes(index);
+                    const prevBead = beads[index - 1];
+                    const prevScaledPosition: [number, number, number] | undefined = prevBead
+                        ? [prevBead.position[0] * scale, prevBead.position[1] * scale, prevBead.position[2] * scale]
+                        : undefined;
+
                     return (
                         <EndMarker
                             key={index}
@@ -991,8 +1016,7 @@ function BeadsDisplay({
                             onClick={onBeadClick}
                             onHover={onBeadHover ?? (() => {})}
                             beadIndex={index}
-                            isHovered={isHovered}
-                            isGeneHighlighted={isGene}
+                            prevPosition={prevScaledPosition}
                             disablePointerEvents={disableBeadPointerEvents}
                         />
                     );
