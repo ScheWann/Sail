@@ -1,5 +1,4 @@
 import { useCallback, useState, useEffect } from "react";
-import "./NBV.css";
 
 const EPS = 1e-12;
 const STEP_DEG = 5;
@@ -344,8 +343,9 @@ export default function NBV({ beads, tracks, activeTrackIndices, onApplyView, on
       <div
           className={`nbv__bar ${minimized ? "nbv__bar--minimized" : ""}`}
           onPointerDown={onBarPointerDown}
+          role="toolbar"
+          aria-label="NBV view controls"
         >
-        <span className="nbv__title">NBV</span>
         {onToggleSelectMode && (
           <button
             type="button"
@@ -386,9 +386,13 @@ export default function NBV({ beads, tracks, activeTrackIndices, onApplyView, on
         </button>
         {topViews.length > 0 && (
           <div className="nbv__nav">
-            <button type="button" className="nbv__btn" onClick={goPrev} disabled={currentIndex <= 0}>‹</button>
+            <button type="button" className="nbv__btn" onClick={goPrev} disabled={currentIndex <= 0} title="Previous view">
+              ‹
+            </button>
             <span className="nbv__nav-label">{currentIndex + 1}/{topViews.length}</span>
-            <button type="button" className="nbv__btn" onClick={goNext} disabled={currentIndex >= topViews.length - 1}>›</button>
+            <button type="button" className="nbv__btn" onClick={goNext} disabled={currentIndex >= topViews.length - 1} title="Next view">
+              ›
+            </button>
           </div>
         )}
         {onToggle2D && (

@@ -23,7 +23,7 @@ import { getUploadSession, getAllUploadSessions, deleteUploadSession } from "../
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
-import NBV from "../NBV";
+import NBV from "./NBV";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
 
@@ -3580,33 +3580,6 @@ function ChromosomeViewerPanel({
                     />
                 </Canvas>
 
-                {!showCloseButton && !loading && beads.length >= 2 && (
-                    <div
-                        style={{
-                            position: "absolute",
-                            bottom: 0,
-                            left: 0,
-                            right: VIEWER_RIGHT_PANEL_WIDTH_PX,
-                            zIndex: 25,
-                            pointerEvents: "auto",
-                        }}
-                    >
-                        <NBV
-                            beads={nbvBeadsData}
-                            tracks={nbvTracksForPanel}
-                            activeTrackIndices={enabledTrackIndices}
-                            onApplyView={handleNbvApplyView}
-                            onBeadRangeApply={(start, end) => setNbvSceneSelectedRange([start, end])}
-                            onToggleSelectMode={() => {
-                                setNbvSelectMode((v) => !v);
-                                setNbvSelectFirstIndex(null);
-                            }}
-                            isSelectMode={nbvSelectMode}
-                            selectedRange={nbvSceneSelectedRange}
-                        />
-                    </div>
-                )}
-
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
                 <BeadDistanceHeatmap
                     beads={beads}
@@ -4663,6 +4636,24 @@ function ChromosomeViewerPanel({
                                     />
                                 </ConfigProvider>
                             </div>
+
+                            {!showCloseButton && !loading && beads.length >= 2 && (
+                                <div className="nbv-side-panel-host">
+                                    <NBV
+                                        beads={nbvBeadsData}
+                                        tracks={nbvTracksForPanel}
+                                        activeTrackIndices={enabledTrackIndices}
+                                        onApplyView={handleNbvApplyView}
+                                        onBeadRangeApply={(start, end) => setNbvSceneSelectedRange([start, end])}
+                                        onToggleSelectMode={() => {
+                                            setNbvSelectMode((v) => !v);
+                                            setNbvSelectFirstIndex(null);
+                                        }}
+                                        isSelectMode={nbvSelectMode}
+                                        selectedRange={nbvSceneSelectedRange}
+                                    />
+                                </div>
+                            )}
 
                             {/* K Values Filter - Always shown, disabled until analysis completes */}
                             <div style={{ marginTop: "8px" }}>
