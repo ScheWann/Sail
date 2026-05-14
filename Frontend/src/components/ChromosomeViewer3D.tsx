@@ -23,6 +23,8 @@ import { getUploadSession, getAllUploadSessions, deleteUploadSession } from "../
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
+import NBV from "../NBV";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
 
 interface ChromosomeViewerProps {
@@ -1064,20 +1066,53 @@ function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => 
 }
 
 // OrbitControls with target set to structure centroid (rotation center at chromosome center)
-function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[]; onOrbitingChange?: (active: boolean) => void }) {
+function CenteredOrbitControls({
+    beads,
+    onOrbitingChange,
+    orbitTargetOverride,
+    nbvCameraRequest,
+}: {
+    beads: BeadData[];
+    onOrbitingChange?: (active: boolean) => void;
+    /** When set (e.g. after NBV), orbit rotates around this point instead of full-structure centroid. */
+    orbitTargetOverride?: [number, number, number] | null;
+    /** Apply camera position when `key` changes (NBV next/prev/best view). */
+    nbvCameraRequest?: { position: [number, number, number]; target: [number, number, number]; key: number } | null;
+}) {
     const target = useMemo(() => {
+        if (orbitTargetOverride) {
+            return new THREE.Vector3(orbitTargetOverride[0], orbitTargetOverride[1], orbitTargetOverride[2]);
+        }
         if (!beads || beads.length === 0) return new THREE.Vector3(0, 0, 0);
         const n = beads.length;
         const cx = beads.reduce((s, b) => s + b.position[0], 0) / n;
         const cy = beads.reduce((s, b) => s + b.position[1], 0) / n;
         const cz = beads.reduce((s, b) => s + b.position[2], 0) / n;
         return new THREE.Vector3(cx, cy, cz);
-    }, [beads]);
+    }, [beads, orbitTargetOverride]);
     const orbitingChangeRef = useRef(onOrbitingChange);
     orbitingChangeRef.current = onOrbitingChange;
+    const controlsRef = useRef<OrbitControlsImpl | null>(null);
+
+    useEffect(() => {
+        if (!nbvCameraRequest || !controlsRef.current) return;
+        const c = controlsRef.current;
+        c.object.position.set(
+            nbvCameraRequest.position[0],
+            nbvCameraRequest.position[1],
+            nbvCameraRequest.position[2],
+        );
+        c.target.set(
+            nbvCameraRequest.target[0],
+            nbvCameraRequest.target[1],
+            nbvCameraRequest.target[2],
+        );
+        c.update();
+    }, [nbvCameraRequest?.key]);
 
     return (
         <OrbitControls
+            ref={controlsRef}
             enableZoom={true}
             enablePan={true}
             enableRotate={true}
@@ -1115,9 +1150,11 @@ function ChromosomeScene({
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
-    tssPosition,
+    tssPosition: _tssPosition,
     highlightedTADRange,
     onFirstPaint,
+    orbitTargetOverride,
+    nbvCameraRequest,
 }: {
     beads: BeadData[];
     selectedBeadIndex: number | null;
@@ -1147,6 +1184,8 @@ function ChromosomeScene({
     tssPosition: number | null;
     highlightedTADRange?: { start: number; end: number } | null;
     onFirstPaint?: () => void;
+    orbitTargetOverride?: [number, number, number] | null;
+    nbvCameraRequest?: { position: [number, number, number]; target: [number, number, number]; key: number } | null;
 }) {
     const [orbitInteracting, setOrbitInteracting] = useState(false);
     const hoverClearRef = useRef({ onBeadHover, setHoveredRing });
@@ -1281,7 +1320,12 @@ function ChromosomeScene({
             <pointLight position={[-10, 10, 10]} intensity={0.8} />
             <pointLight position={[0, 0, 15]} intensity={1.0} />
         </group>
-        <CenteredOrbitControls beads={beads} onOrbitingChange={handleOrbitingChange} />
+        <CenteredOrbitControls
+            beads={beads}
+            onOrbitingChange={handleOrbitingChange}
+            orbitTargetOverride={orbitTargetOverride}
+            nbvCameraRequest={nbvCameraRequest}
+        />
         </>
     );
 }
@@ -1563,8 +1607,8 @@ function BeadDistanceHeatmap({
 }
 
 // Main component
-// Component for 2D Radar Plot
-function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: BeadData; trackNames: string[]; enabledTrackIndices?: number[] }) {
+// Component for 2D Radar Plot (kept for the commented radar panel in the right column)
+export function RadarPlot2D({ beadData, trackNames, enabledTrackIndices }: { beadData: BeadData; trackNames: string[]; enabledTrackIndices?: number[] }) {
     const size = 230;
     const centerX = size / 2;
     const centerY = size / 2;
@@ -1790,6 +1834,17 @@ function ChromosomeViewerPanel({
     // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
     const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
 
+    // NBV (next-best view): uses main viewer enabled tracks; optional two-bead range pick
+    const [nbvOrbitTarget, setNbvOrbitTarget] = useState<[number, number, number] | null>(null);
+    const [nbvCameraRequest, setNbvCameraRequest] = useState<{
+        position: [number, number, number];
+        target: [number, number, number];
+        key: number;
+    } | null>(null);
+    const [nbvSelectMode, setNbvSelectMode] = useState(false);
+    const [nbvSelectFirstIndex, setNbvSelectFirstIndex] = useState<number | null>(null);
+    const [nbvSceneSelectedRange, setNbvSceneSelectedRange] = useState<[number, number] | null>(null);
+
     // Highlighted TAD per view (each sample can have its own, independent)
     const [highlightedTADByView, setHighlightedTADByView] = useState<Record<string, { start: number; end: number }>>({});
 
@@ -1874,6 +1929,10 @@ function ChromosomeViewerPanel({
         setSelectedSamplesData({});
         setShowSampleComparison(false);
         setHicData(null);
+        setNbvOrbitTarget(null);
+        setNbvCameraRequest(null);
+        setNbvSelectMode(false);
+        setNbvSelectFirstIndex(null);
     }, [cellLine, chrId, startValue, endValue, sampleId]);
 
     useEffect(() => {
@@ -2687,16 +2746,31 @@ function ChromosomeViewerPanel({
     // Handle bead click with toggle functionality and enhancer popup
     // Use selectedBeadIndex (not bead ref) so RadarPlot2D always gets fresh trackValues
     // when ENCODE tracks finish loading asynchronously
-    const handleBeadClick = useCallback((_bead: BeadData, beadIndex: number) => {
-        if (selectedBeadIndex === beadIndex) {
-            setSelectedBeadIndex(null); // Deselect if clicking the same bead
-            setPendingEnhancerBeadIndex(null);
-        } else {
-            setSelectedBeadIndex(beadIndex); // Select the new bead by index
-            // Show popup to add to enhancer
-            setPendingEnhancerBeadIndex(beadIndex);
-        }
-    }, [selectedBeadIndex]);
+    const handleBeadClick = useCallback(
+        (_bead: BeadData, beadIndex: number) => {
+            if (nbvSelectMode) {
+                if (nbvSelectFirstIndex === null) {
+                    setNbvSelectFirstIndex(beadIndex);
+                    return;
+                }
+                const lo = Math.min(nbvSelectFirstIndex, beadIndex);
+                const hi = Math.max(nbvSelectFirstIndex, beadIndex);
+                setNbvSceneSelectedRange([lo + 1, hi + 1]);
+                setNbvSelectFirstIndex(null);
+                setNbvSelectMode(false);
+                return;
+            }
+            if (selectedBeadIndex === beadIndex) {
+                setSelectedBeadIndex(null); // Deselect if clicking the same bead
+                setPendingEnhancerBeadIndex(null);
+            } else {
+                setSelectedBeadIndex(beadIndex); // Select the new bead by index
+                // Show popup to add to enhancer
+                setPendingEnhancerBeadIndex(beadIndex);
+            }
+        },
+        [nbvSelectMode, nbvSelectFirstIndex, selectedBeadIndex],
+    );
 
     // Helper to compute allEnhancerBins (same logic as useMemo) for finding bin index
     const computeAllEnhancerBins = useCallback((customBins: EnhancerBin[]) => {
@@ -3357,6 +3431,27 @@ function ChromosomeViewerPanel({
     const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
     const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
 
+    const nbvBeadsData = useMemo(
+        () => (pipelineBeads ?? []).map((b) => ({ position: b.position, trackValues: b.trackValues })),
+        [pipelineBeads],
+    );
+
+    const nbvTracksForPanel = useMemo(
+        () =>
+            addedTracks.map((t) => ({
+                id: t.id as string,
+                name: (t.Target || t.name || t.id) as string,
+                color: (t.color || "#888") as string,
+                active: false,
+            })),
+        [addedTracks],
+    );
+
+    const handleNbvApplyView = useCallback((position: [number, number, number], target: [number, number, number]) => {
+        setNbvOrbitTarget(target);
+        setNbvCameraRequest({ position, target, key: Date.now() });
+    }, []);
+
     if (error) {
         return (
             <div
@@ -3480,8 +3575,37 @@ function ChromosomeViewerPanel({
                         onAddEnhancerCancel={handleAddEnhancerCancel}
                         tssPosition={tssPosition}
                         highlightedTADRange={highlightedTADByView[panelViewKey] || null}
+                        orbitTargetOverride={showCloseButton ? null : nbvOrbitTarget}
+                        nbvCameraRequest={showCloseButton ? null : nbvCameraRequest}
                     />
                 </Canvas>
+
+                {!showCloseButton && !loading && beads.length >= 2 && (
+                    <div
+                        style={{
+                            position: "absolute",
+                            bottom: 0,
+                            left: 0,
+                            right: VIEWER_RIGHT_PANEL_WIDTH_PX,
+                            zIndex: 25,
+                            pointerEvents: "auto",
+                        }}
+                    >
+                        <NBV
+                            beads={nbvBeadsData}
+                            tracks={nbvTracksForPanel}
+                            activeTrackIndices={enabledTrackIndices}
+                            onApplyView={handleNbvApplyView}
+                            onBeadRangeApply={(start, end) => setNbvSceneSelectedRange([start, end])}
+                            onToggleSelectMode={() => {
+                                setNbvSelectMode((v) => !v);
+                                setNbvSelectFirstIndex(null);
+                            }}
+                            isSelectMode={nbvSelectMode}
+                            selectedRange={nbvSceneSelectedRange}
+                        />
+                    </div>
+                )}
 
                 {/* Bead distance heatmap - bottom right corner (below control panel) */}
                 <BeadDistanceHeatmap
