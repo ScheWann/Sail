@@ -579,7 +579,7 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
                         textTransform: "uppercase",
                         whiteSpace: "nowrap",
                     }}>
-                        start
+                        s
                     </div>
                 </Html>
                 <mesh
@@ -678,7 +678,7 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPositi
                         textTransform: "uppercase",
                         whiteSpace: "nowrap",
                     }}>
-                        end
+                        e
                     </div>
                 </Html>
                 <mesh
