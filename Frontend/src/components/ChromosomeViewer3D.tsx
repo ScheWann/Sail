@@ -521,6 +521,9 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     const markerSize = 25; // Larger cone marker for start/end beads
     const markerHeight = markerSize * 1.2;
     const markerColor = "#999"; // Both start/end markers are black
+    // apex = Y:0, base = Y:-markerHeight in rotation-group local space
+    // label sits beyond the base along the cone axis
+    const labelY = -(markerHeight + markerSize * 0.6);
 
     // Calculate rotation to point cone tip towards the next bead
     const rotation = useMemo(() => {
@@ -552,6 +555,33 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <group rotation={rotation}>
+                <Html
+                    position={[0, labelY, 0]}
+                    center
+                    sprite
+                    zIndexRange={[220, 120]}
+                    style={{ pointerEvents: "none" }}
+                >
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "rgba(0, 0, 0, 0.55)",
+                        color: "#ffffff",
+                        border: "1px solid rgba(255, 255, 255, 0.2)",
+                        borderRadius: "6px",
+                        padding: "2px 6px 1px 7px",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        lineHeight: 1,
+                        letterSpacing: "0.3px",
+                        textIndent: "0.3px",
+                        textTransform: "uppercase",
+                        whiteSpace: "nowrap",
+                    }}>
+                        start
+                    </div>
+                </Html>
                 <mesh
                     position={[0, -markerHeight / 2, 0]}
                     onClick={(e) => {
@@ -591,6 +621,9 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPositi
     const markerSize = 25; // Larger cone marker for start/end beads
     const markerHeight = markerSize * 1.2;
     const markerColor = "#999"; // Both start/end markers are black
+    // apex = Y:0, base = Y:-markerHeight in rotation-group local space
+    // label sits beyond the base along the cone axis
+    const labelY = -(markerHeight + markerSize * 0.6);
 
     // Calculate rotation to point cone apex toward the previous bead
     const rotation = useMemo(() => {
@@ -621,6 +654,33 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPositi
     return (
         <group position={position} scale={[scaleInBox, scaleInBox, scaleInBox]}>
             <group rotation={rotation}>
+                <Html
+                    position={[0, labelY, 0]}
+                    center
+                    sprite
+                    zIndexRange={[220, 120]}
+                    style={{ pointerEvents: "none" }}
+                >
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "rgba(0, 0, 0, 0.55)",
+                        color: "#ffffff",
+                        border: "1px solid rgba(255, 255, 255, 0.2)",
+                        borderRadius: "6px",
+                        padding: "2px 5px 1px 7px",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        lineHeight: 1,
+                        letterSpacing: "0.3px",
+                        textIndent: "0.3px",
+                        textTransform: "uppercase",
+                        whiteSpace: "nowrap",
+                    }}>
+                        end
+                    </div>
+                </Html>
                 <mesh
                     position={[0, -markerHeight / 2, 0]}
                     onClick={(e) => {
