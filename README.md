@@ -3,6 +3,7 @@
 <div align="center">
   <br/>
   <img src="Images/Sail_with_text_white_background.png" height="450"/><br/><br/>
+  [<a href="https://github.com/ScheWann/Sail_General">General Glyph Repo</a>] •
   [<text href="http://localhost:5173">Website</text>] •
   [<text href="#citation">Paper</text>]
 </div>
