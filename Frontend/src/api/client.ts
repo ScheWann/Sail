@@ -583,11 +583,19 @@ export interface EnhancerPromoterAnalysisResponse {
   total_samples: number;
 }
 
+export type SubtypeStabilityLabel = "stable" | "borderline" | "unstable" | "not_estimated";
+
 export interface CombinationStructureSubtype {
   subtype_id: number;
   sample_count: number;
   sample_indices: number[];
+  /** Safe to render, but not a stable identifier: see medoid_tied_candidates. */
   medoid_sample_index: number;
+  /** How many members tie for medoid. Above 1 the pick among them is arbitrary. */
+  medoid_tied_candidates?: number;
+  /** Mean Jaccard overlap with the matching subtype under 80% subsampling. */
+  stability?: number | null;
+  stability_label?: SubtypeStabilityLabel;
 }
 
 export interface CombinationStructureClusterCandidate {
@@ -598,9 +606,16 @@ export interface CombinationStructureClusterCandidate {
 export interface CombinationStructureClusterSelection {
   has_substructure: boolean;
   silhouette: number | null;
+  /** Calibrated per combination against a structure-free null, not a fixed constant. */
   silhouette_threshold: number;
+  threshold_calibrated?: boolean;
+  threshold_source?: "null_quantile" | "fixed_fallback";
+  null_quantile?: number;
+  null_draws?: number;
+  null_cuts_found?: number;
   min_subtype_size: number;
   candidates: CombinationStructureClusterCandidate[];
+  stability_thresholds?: { stable: number; borderline: number };
 }
 
 export interface CombinationStructureAnalysisResponse {

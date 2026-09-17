@@ -1,5 +1,5 @@
-import { useEffect, useState, useRef, useMemo, useCallback, memo } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
@@ -95,13 +95,33 @@ const COMPARISON_MAX_WIDTH_PCT = 50;
  * the debounce off so the canvas tracks the drawer live.
  */
 const COMPARISON_CANVAS_RESIZE = { scroll: true, debounce: { scroll: 0, resize: 0 } };
-/** Shared no-op / empty values, so read-only views hand the scene stable props. */
+/** Stable stand-in for an omitted optional callback. */
 const NOOP = () => { };
-const NO_BEADS: BeadData[] = [];
-const NO_BEAD_INDICES: number[] = [];
-const NO_COMBO_KEYS: string[] = [];
-/** Formula mode collapses the pipeline to a single synthetic track. */
-const FORMULA_PIPELINE_TRACK_INDICES = [0];
+/**
+ * r3f raycasts every object carrying an event handler on each pointer event, and a bead keeps
+ * its onClick even when hover is suppressed - so rotating was intersecting every mesh on every
+ * mousemove. SKIP_RAYCAST takes a mesh out of the test without detaching its handlers.
+ */
+const SKIP_RAYCAST = () => { };
+const MESH_RAYCAST = THREE.Mesh.prototype.raycast;
+const INSTANCED_MESH_RAYCAST = THREE.InstancedMesh.prototype.raycast;
+
+// Bead appearance. Radius and colour vary per bead and ride along as instance attributes; the
+// only material-level difference is the dimming applied in promoter-analysis mode, which is why
+// all beads fit into exactly two instanced draw calls.
+const BEAD_BASE_RADIUS = 3.5;
+const BEAD_ENLARGED_RADIUS = BEAD_BASE_RADIUS * 3;
+const BEAD_COLOR_DEFAULT = "#FFFFFF";
+const BEAD_COLOR_HIGHLIGHT = "#D8A865"; // selected, hovered, or enhancer
+const BEAD_COLOR_GENE = "#ffafcc";      // gene / TSS (promoter)
+const BEAD_COLOR_CHROMHMM = "#0077b6";
+/**
+ * How long to keep requesting frames after the last OrbitControls change, in ms. Covers the gap
+ * between input events and the damped tail; see CenteredOrbitControls.
+ */
+const ORBIT_FRAME_GRACE_MS = 500;
+const BEAD_OPAQUE_OPACITY = 0.9;
+const BEAD_DIMMED_OPACITY = 0.15;
 /** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 
@@ -268,7 +288,7 @@ function matchBeadsToTracks(
     });
 }
 
-/** The four buffers that make up one pipeline. Each one owns GPU memory and must be disposed. */
+/** The four buffers that make up one pipeline. Each owns GPU memory and must be disposed. */
 type PipelineGeometries = {
     triangleFill: THREE.BufferGeometry;
     beadHighlight: THREE.BufferGeometry;
@@ -278,8 +298,8 @@ type PipelineGeometries = {
 
 /**
  * Builds the pipeline geometry. Pure and deliberately outside the component: it samples a
- * Catmull-Rom curve per track across every bead and computes vertex normals over the result,
- * so it must run only when its inputs change - not on every render.
+ * Catmull-Rom curve per track across every bead and computes vertex normals over the result, so
+ * it must run only when its inputs change - not on every render.
  */
 function buildPipelineGeometries(
     beads: BeadData[],
@@ -551,8 +571,7 @@ function buildPipelineGeometries(
 }
 
 // Component to create connected pipeline from all beads
-const ChromosomePipeline = memo(ChromosomePipelineImpl);
-function ChromosomePipelineImpl({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
+function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
     const totalTracks = beads[0]?.trackValues.length || 5;
     // Use all tracks if enabledTrackIndices is not provided
     const activeTrackIndices = useMemo(
@@ -565,8 +584,8 @@ function ChromosomePipelineImpl({ beads, enabledTrackIndices, trackNames, opacit
         [beads, activeTrackIndices, trackNames, trackColorOverride]
     );
 
-    // Free the superseded buffers; without this every rebuild leaked one pipeline's worth of
-    // GPU memory, and the upload of the fresh buffers landed on the next frame.
+    // Each geometry holds a GPU buffer, so the superseded set has to be released explicitly -
+    // otherwise every rebuild leaks one pipeline's worth of vertex data.
     useEffect(() => () => {
         if (!geometries) return;
         geometries.triangleFill.dispose();
@@ -609,9 +628,7 @@ function ChromosomePipelineImpl({ beads, enabledTrackIndices, trackNames, opacit
 }
 
 // Component for Start Marker (Cone shape)
-// Memoized (see BeadSphere) - the declaration below is hoisted, so wrapping it here is fine.
-const StartMarker = memo(StartMarkerImpl);
-function StartMarkerImpl({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, disablePointerEvents = false }: {
+function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -687,6 +704,7 @@ function StartMarkerImpl({ position, beadData, onClick, onHover, beadIndex, next
                 </Html>
                 <mesh
                     position={[0, -markerHeight / 2, 0]}
+                    raycast={disablePointerEvents ? SKIP_RAYCAST : MESH_RAYCAST}
                     onClick={(e) => {
                         e.stopPropagation();
                         onClick(beadData, beadIndex);
@@ -711,8 +729,7 @@ function StartMarkerImpl({ position, beadData, onClick, onHover, beadIndex, next
 }
 
 // Component for End Marker (Cone shape, apex pointing toward previous bead)
-const EndMarker = memo(EndMarkerImpl);
-function EndMarkerImpl({ position, beadData, onClick, onHover, beadIndex, prevPosition, scaleInBox = 1, disablePointerEvents = false }: {
+function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -787,6 +804,7 @@ function EndMarkerImpl({ position, beadData, onClick, onHover, beadIndex, prevPo
                 </Html>
                 <mesh
                     position={[0, -markerHeight / 2, 0]}
+                    raycast={disablePointerEvents ? SKIP_RAYCAST : MESH_RAYCAST}
                     onClick={(e) => {
                         e.stopPropagation();
                         onClick(beadData, beadIndex);
@@ -810,233 +828,232 @@ function EndMarkerImpl({ position, beadData, onClick, onHover, beadIndex, prevPo
     );
 }
 
-// Component for individual bead spheres with analysis results rendering
-// Memoized: a scene re-render (hovering one bead, a sibling view updating) would otherwise
-// rebuild every bead mesh in every canvas. Only beads whose own props changed re-render now.
-const BeadSphere = memo(BeadSphereImpl);
-function BeadSphereImpl({
-    position,
-    beadData,
-    isSelected,
-    isGeneHighlighted,
-    isEnhancerHighlighted,
-    isChromHMMHighlighted,
-    beadIndex,
-    showAnalysisResult,
-    beadEnrichmentData,
-    isPromoterAnalysisActive,
-    onClick,
-    onHover,
-    isHovered = false,
-    showAddEnhancerPopup,
-    onAddEnhancerConfirm,
-    onAddEnhancerCancel,
-    disablePointerEvents = false,
-}: {
-    position: [number, number, number];
-    beadData: BeadData;
-    isSelected: boolean;
-    isGeneHighlighted: boolean;
-    isEnhancerHighlighted: boolean;
-    isChromHMMHighlighted: boolean;
-    beadIndex: number;
-    isHovered?: boolean;
-    showAnalysisResult: boolean;
-    beadEnrichmentData: { [key: number]: number };
-    isPromoterAnalysisActive: boolean;
-    onClick: (bead: BeadData, beadIndex: number) => void;
-    onHover: (beadIndex: number | null) => void;
-    showAddEnhancerPopup: boolean;
-    onAddEnhancerConfirm: () => void;
-    onAddEnhancerCancel: () => void;
-    disablePointerEvents?: boolean;
-}) {
-    const baseBeadRadius = 3.5;
-    const enlargedRadius = baseBeadRadius * 3;
-    const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
-    const beadRadius =
-        shouldEnlargeEnhancer ||
-        isHovered ||
-        isSelected ||
-        isGeneHighlighted ||
-        isChromHMMHighlighted
-            ? enlargedRadius
-            : baseBeadRadius;
+/** One bead's contribution to an instanced group. */
+type BeadInstance = { beadIndex: number; radius: number; color: string };
 
-    let beadColor = "#FFFFFF"; // Default white
-    if (isSelected) {
-        beadColor = "#D8A865"; // Selected bead
-    } else if (isGeneHighlighted) {
-        beadColor = "#ffafcc"; // Gene / TSS (promoter)
-    } else if (isHovered) {
-        beadColor = "#D8A865"; // Hovered bead (same as selected)
-    } else if (isEnhancerHighlighted) {
-        beadColor = "#D8A865"; // Gold/bronze for enhancer highlight
-    } else if (isChromHMMHighlighted) {
-        beadColor = "#0077b6"; // ChromHMM state highlight
+/**
+ * Draws a whole group of beads in one call.
+ *
+ * Each bead used to be its own <mesh> with its own geometry and material, so a few hundred beads
+ * meant that many draw calls per canvas - and, because r3f raycasts every object that carries an
+ * event handler, that many intersection tests on every pointer event. Here the geometry is a unit
+ * sphere, the radius rides in the instance matrix and the colour in instanceColor.
+ *
+ * The old per-bead material varied emissiveIntensity but never set emissive, which leaves the
+ * emissive term black - it had no visible effect, so it is not reproduced.
+ */
+function BeadInstancedGroup({
+    instances,
+    beads,
+    dimmed,
+    onBeadClick,
+    onBeadHover,
+    disablePointerEvents,
+}: {
+    instances: BeadInstance[];
+    beads: BeadData[];
+    dimmed: boolean;
+    onBeadClick: (bead: BeadData, beadIndex: number) => void;
+    onBeadHover: (beadIndex: number | null) => void;
+    disablePointerEvents: boolean;
+}) {
+    const meshRef = useRef<THREE.InstancedMesh>(null);
+
+    useLayoutEffect(() => {
+        const mesh = meshRef.current;
+        if (!mesh) return;
+        const transform = new THREE.Object3D();
+        const color = new THREE.Color();
+        instances.forEach((instance, i) => {
+            const position = beads[instance.beadIndex].position;
+            transform.position.set(position[0], position[1], position[2]);
+            transform.scale.setScalar(instance.radius);
+            transform.updateMatrix();
+            mesh.setMatrixAt(i, transform.matrix);
+            mesh.setColorAt(i, color.set(instance.color));
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        // Frustum culling and the raycaster's early-out both read this
+        mesh.computeBoundingSphere();
+    }, [instances, beads]);
+
+    if (instances.length === 0) return null;
+
+    return (
+        <instancedMesh
+            ref={meshRef}
+            // r3f compares args element by element, so this only reconstructs on a count change
+            args={[undefined, undefined, instances.length]}
+            raycast={disablePointerEvents ? SKIP_RAYCAST : INSTANCED_MESH_RAYCAST}
+            onClick={(e) => {
+                if (e.instanceId == null) return;
+                e.stopPropagation();
+                const beadIndex = instances[e.instanceId].beadIndex;
+                onBeadClick(beads[beadIndex], beadIndex);
+            }}
+            onPointerOver={(e) => {
+                if (disablePointerEvents || e.instanceId == null) return;
+                onBeadHover(instances[e.instanceId].beadIndex);
+            }}
+            onPointerOut={() => { if (!disablePointerEvents) onBeadHover(null); }}
+        >
+            <sphereGeometry args={[1, 16, 16]} />
+            <meshStandardMaterial
+                transparent={dimmed}
+                opacity={dimmed ? BEAD_DIMMED_OPACITY : BEAD_OPAQUE_OPACITY}
+                metalness={0.3}
+                roughness={0.1}
+            />
+        </instancedMesh>
+    );
+}
+
+/** Parallel white stripes wrapped around an enhancer bead; the count is the bead's k value. */
+function BeadStripes({ position, beadRadius, kValue }: {
+    position: [number, number, number];
+    beadRadius: number;
+    kValue: number;
+}) {
+    const totalStripes = Math.min(kValue, 5); // Use k value directly to determine stripe count
+
+    // Calculate symmetric positions around center (y=0)
+    const yPositions: number[] = [];
+    const maxRange = 1.8;
+
+    if (totalStripes % 2 === 1) {
+        // Odd number: include center stripe at y=0
+        const halfStripes = Math.floor(totalStripes / 2);
+        const spacing = maxRange / totalStripes;
+        for (let i = -halfStripes; i <= halfStripes; i++) {
+            yPositions.push(i * spacing);
+        }
+    } else {
+        // Even number: symmetric around center, no center stripe
+        const halfStripes = totalStripes / 2;
+        const spacing = maxRange / (totalStripes + 1);
+        for (let i = 1; i <= halfStripes; i++) {
+            yPositions.push(-i * spacing);
+            yPositions.push(i * spacing);
+        }
+        yPositions.sort((a, b) => a - b);
     }
 
     return (
         <group position={position}>
-            <mesh
-                onClick={(e) => {
-                    e.stopPropagation();
-                    onClick(beadData, beadIndex);
-                }}
-                onPointerOver={() => { if (!disablePointerEvents) onHover(beadIndex); }}
-                onPointerOut={() => { if (!disablePointerEvents) onHover(null); }}
-            >
-                <sphereGeometry args={[beadRadius, 16, 16]} />
-                <meshStandardMaterial
-                    color={beadColor}
-                    transparent={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted}
-                    opacity={isPromoterAnalysisActive && showAnalysisResult && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted ? 0.15 : 0.9}
-                    metalness={0.3}
-                    roughness={0.1}
-                    emissiveIntensity={isGeneHighlighted || isEnhancerHighlighted || isChromHMMHighlighted || isHovered ? 0.5 : 0.3}
-                />
-            </mesh>
-
-            {/* Add to Enhancer Popup */}
-            {showAddEnhancerPopup && (
-                <Html
-                    position={[beadRadius + 5, beadRadius + 5, 0]}
-                    style={{
-                        transform: 'translate3d(0, 0, 0)',
-                        pointerEvents: 'auto',
-                    }}
-                    center={false}
-                    zIndexRange={[100, 0]}
-                >
-                    <div
-                        style={{
-                            background: 'rgba(30, 41, 59, 0.98)',
-                            border: '2px solid rgba(100, 116, 139, 0.6)',
-                            borderRadius: '12px',
-                            padding: '10px 12px',
-                            minWidth: '150px',
-                            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
-                            color: '#fff',
-                            fontSize: '14px',
-                            whiteSpace: 'nowrap',
-                        }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onPointerUp={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div style={{ marginBottom: '14px', fontWeight: 600, fontSize: '15px' }}>
-                            Add to Enhancer Bins?
-                        </div>
-                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between' }}>
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAddEnhancerCancel();
-                                }}
-                                style={{
-                                    padding: '2px 10px',
-                                    border: '1px solid rgba(100, 116, 139, 0.6)',
-                                    borderRadius: '6px',
-                                    background: 'rgba(55, 65, 81, 0.9)',
-                                    color: 'rgba(255, 255, 255, 0.85)',
-                                    cursor: 'pointer',
-                                    fontSize: '14px',
-                                    fontWeight: 500,
-                                }}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAddEnhancerConfirm();
-                                }}
-                                style={{
-                                    padding: '8px 18px',
-                                    border: '1px solid #D8A865',
-                                    borderRadius: '6px',
-                                    background: 'rgba(216, 168, 101, 0.9)',
-                                    color: '#fff',
-                                    cursor: 'pointer',
-                                    fontSize: '14px',
-                                    fontWeight: 600,
-                                }}
-                            >
-                                Confirm
-                            </button>
-                        </div>
-                    </div>
-                </Html>
-            )}
-
-            {/* Enhancer Stripes - display parallel horizontal stripes ONLY on selected enhancer beads */}
-            {showAnalysisResult && isEnhancerHighlighted && (() => {
-                const kValue = beadEnrichmentData[beadIndex];
-
-                if (!kValue || kValue <= 0) return null;
-
-                const totalStripes = Math.min(kValue, 5); // Use k value directly to determine stripe count
-
-                // Calculate symmetric positions around center (y=0)
-                let yPositions: number[] = [];
-                const maxRange = 1.8;
-
-                if (totalStripes % 2 === 1) {
-                    // Odd number: include center stripe at y=0
-                    const halfStripes = Math.floor(totalStripes / 2);
-                    const spacing = maxRange / totalStripes;
-                    for (let i = -halfStripes; i <= halfStripes; i++) {
-                        yPositions.push(i * spacing);
-                    }
-                } else {
-                    // Even number: symmetric around center, no center stripe
-                    const halfStripes = totalStripes / 2;
-                    const spacing = maxRange / (totalStripes + 1);
-                    for (let i = 1; i <= halfStripes; i++) {
-                        yPositions.push(-i * spacing);
-                        yPositions.push(i * spacing);
-                    }
-                    yPositions.sort((a, b) => a - b);
-                }
+            {yPositions.map((yOffset, idx) => {
+                const stripeY = yOffset * beadRadius;
+                const stripeHeight = beadRadius * 0.15; // tape width
+                const thetaStart = Math.acos((stripeY + stripeHeight / 2) / beadRadius);
+                const thetaLength = Math.acos((stripeY - stripeHeight / 2) / beadRadius) - thetaStart;
 
                 return (
-                    <>
-                        {yPositions.map((yOffset, idx) => {
-                            const stripeY = yOffset * beadRadius;
-                            const stripeHeight = beadRadius * 0.15; // tape width
-                            const thetaStart = Math.acos((stripeY + stripeHeight / 2) / beadRadius);
-                            const thetaLength = Math.acos((stripeY - stripeHeight / 2) / beadRadius) - thetaStart;
-
-                            return (
-                                <mesh key={`stripe-${idx}`}>
-                                    <sphereGeometry
-                                        args={[
-                                            beadRadius * 1.001,
-                                            64,
-                                            32,
-                                            0,
-                                            Math.PI * 2,
-                                            thetaStart,
-                                            thetaLength
-                                        ]}
-                                    />
-                                    <meshStandardMaterial
-                                        color="#FFFFFF"
-                                        emissive="#FFFFFF"
-                                        emissiveIntensity={0.5}
-                                        metalness={0.0}
-                                        roughness={0.7}
-                                        transparent
-                                        opacity={0.9}
-                                        side={THREE.DoubleSide}
-                                    />
-                                </mesh>
-                            );
-                        })}
-                    </>
+                    <mesh key={`stripe-${idx}`} raycast={SKIP_RAYCAST}>
+                        <sphereGeometry
+                            args={[
+                                beadRadius * 1.001,
+                                64,
+                                32,
+                                0,
+                                Math.PI * 2,
+                                thetaStart,
+                                thetaLength
+                            ]}
+                        />
+                        <meshStandardMaterial
+                            color="#FFFFFF"
+                            emissive="#FFFFFF"
+                            emissiveIntensity={0.5}
+                            metalness={0.0}
+                            roughness={0.7}
+                            transparent
+                            opacity={0.9}
+                            side={THREE.DoubleSide}
+                        />
+                    </mesh>
                 );
-            })()}
+            })}
+        </group>
+    );
+}
 
+/** Confirmation bubble anchored to the bead the user just clicked. */
+function AddEnhancerPopup({ position, beadRadius, onConfirm, onCancel }: {
+    position: [number, number, number];
+    beadRadius: number;
+    onConfirm: () => void;
+    onCancel: () => void;
+}) {
+    return (
+        <group position={position}>
+            <Html
+                position={[beadRadius + 5, beadRadius + 5, 0]}
+                style={{
+                    transform: 'translate3d(0, 0, 0)',
+                    pointerEvents: 'auto',
+                }}
+                center={false}
+                zIndexRange={[100, 0]}
+            >
+                <div
+                    style={{
+                        background: 'rgba(30, 41, 59, 0.98)',
+                        border: '2px solid rgba(100, 116, 139, 0.6)',
+                        borderRadius: '12px',
+                        padding: '10px 12px',
+                        minWidth: '150px',
+                        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+                        color: '#fff',
+                        fontSize: '14px',
+                        whiteSpace: 'nowrap',
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <div style={{ marginBottom: '14px', fontWeight: 600, fontSize: '15px' }}>
+                        Add to Enhancer Bins?
+                    </div>
+                    <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between' }}>
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onCancel();
+                            }}
+                            style={{
+                                padding: '2px 10px',
+                                border: '1px solid rgba(100, 116, 139, 0.6)',
+                                borderRadius: '6px',
+                                background: 'rgba(55, 65, 81, 0.9)',
+                                color: 'rgba(255, 255, 255, 0.85)',
+                                cursor: 'pointer',
+                                fontSize: '14px',
+                                fontWeight: 500,
+                            }}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onConfirm();
+                            }}
+                            style={{
+                                padding: '8px 18px',
+                                border: '1px solid #D8A865',
+                                borderRadius: '6px',
+                                background: 'rgba(216, 168, 101, 0.9)',
+                                color: '#fff',
+                                cursor: 'pointer',
+                                fontSize: '14px',
+                                fontWeight: 600,
+                            }}
+                        >
+                            Confirm
+                        </button>
+                    </div>
+                </div>
+            </Html>
         </group>
     );
 }
@@ -1100,7 +1117,7 @@ function TADMembrane({ beads, tadRange, scale = 1 }: {
     );
 }
 
-// Component to render all beads with analysis results 
+// Component to render all beads with analysis results
 function BeadsDisplay({
     beads,
     selectedBeadIndex,
@@ -1134,88 +1151,150 @@ function BeadsDisplay({
     onAddEnhancerCancel: () => void;
     disableBeadPointerEvents?: boolean;
 }) {
-    const scale = 1; // Fixed scale multiplier as requested
     const lastIndex = beads.length - 1;
+    const handleBeadHover = onBeadHover ?? NOOP;
 
-    // These were array .includes() run once per bead, i.e. O(beads x highlights) every render.
+    // Membership is tested once per bead, so as arrays these lookups were O(beads x highlights)
     const geneIndexSet = useMemo(() => new Set(genePositions), [genePositions]);
     const enhancerIndexSet = useMemo(() => new Set(enhancerBeadIndices), [enhancerBeadIndices]);
     const chromHMMIndexSet = useMemo(() => new Set(chromHMMBeadIndices), [chromHMMBeadIndices]);
 
-    // Stable position tuples, so the memoized bead components can actually skip re-rendering
-    const scaledPositions = useMemo(
-        () => beads.map((b) => [b.position[0] * scale, b.position[1] * scale, b.position[2] * scale] as [number, number, number]),
-        [beads, scale]
-    );
-    const handleBeadHover = onBeadHover ?? NOOP;
+    // First and last bead are drawn as cones, everything between them is instanced. The split is
+    // by material variant, since opacity cannot vary per instance.
+    const { opaqueInstances, dimmedInstances, radiiByBeadIndex } = useMemo(() => {
+        const opaque: BeadInstance[] = [];
+        const dimmed: BeadInstance[] = [];
+        const radii = new Map<number, number>();
+
+        for (let index = 1; index < lastIndex; index++) {
+            const isSelected = selectedBeadIndex === index;
+            const isGeneHighlighted = geneIndexSet.has(index);
+            const isEnhancerHighlighted = enhancerIndexSet.has(index);
+            const isChromHMMHighlighted = chromHMMIndexSet.has(index);
+            const isHovered = hoveredBeadIndex === index;
+            const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
+
+            const radius =
+                shouldEnlargeEnhancer ||
+                isHovered ||
+                isSelected ||
+                isGeneHighlighted ||
+                isChromHMMHighlighted
+                    ? BEAD_ENLARGED_RADIUS
+                    : BEAD_BASE_RADIUS;
+
+            let color = BEAD_COLOR_DEFAULT;
+            if (isSelected) {
+                color = BEAD_COLOR_HIGHLIGHT;
+            } else if (isGeneHighlighted) {
+                color = BEAD_COLOR_GENE;
+            } else if (isHovered) {
+                color = BEAD_COLOR_HIGHLIGHT;
+            } else if (isEnhancerHighlighted) {
+                color = BEAD_COLOR_HIGHLIGHT;
+            } else if (isChromHMMHighlighted) {
+                color = BEAD_COLOR_CHROMHMM;
+            }
+
+            radii.set(index, radius);
+
+            const isDimmed = isPromoterAnalysisActive && showAnalysisResult
+                && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted;
+            (isDimmed ? dimmed : opaque).push({ beadIndex: index, radius, color });
+        }
+
+        return { opaqueInstances: opaque, dimmedInstances: dimmed, radiiByBeadIndex: radii };
+    }, [
+        lastIndex,
+        selectedBeadIndex,
+        hoveredBeadIndex,
+        geneIndexSet,
+        enhancerIndexSet,
+        chromHMMIndexSet,
+        showAnalysisResult,
+        isPromoterAnalysisActive,
+    ]);
+
+    // Stripes stay individual meshes - only enhancer beads carrying a k value get them
+    const stripedBeads = useMemo(() => {
+        if (!showAnalysisResult) return [];
+        const striped: Array<{ beadIndex: number; radius: number; kValue: number }> = [];
+        for (let index = 1; index < lastIndex; index++) {
+            if (!enhancerIndexSet.has(index)) continue;
+            const kValue = beadEnrichmentData[index];
+            if (!kValue || kValue <= 0) continue;
+            striped.push({ beadIndex: index, radius: radiiByBeadIndex.get(index) ?? BEAD_BASE_RADIUS, kValue });
+        }
+        return striped;
+    }, [showAnalysisResult, lastIndex, enhancerIndexSet, beadEnrichmentData, radiiByBeadIndex]);
+
+    const popupBeadIndex =
+        pendingEnhancerBeadIndex != null && pendingEnhancerBeadIndex > 0 && pendingEnhancerBeadIndex < lastIndex
+            ? pendingEnhancerBeadIndex
+            : null;
 
     return (
         <group>
-            {beads.map((bead, index) => {
-                const scaledPosition = scaledPositions[index];
+            {beads.length > 0 && (
+                <StartMarker
+                    position={beads[0].position}
+                    beadData={beads[0]}
+                    onClick={onBeadClick}
+                    onHover={handleBeadHover}
+                    beadIndex={0}
+                    nextPosition={beads[1]?.position}
+                    disablePointerEvents={disableBeadPointerEvents}
+                />
+            )}
 
-                // Render special marker for start bead (index 0)
-                if (index === 0) {
-                    // Get next bead position for cone direction
-                    const nextScaledPosition = scaledPositions[1];
+            {lastIndex > 0 && (
+                <EndMarker
+                    position={beads[lastIndex].position}
+                    beadData={beads[lastIndex]}
+                    onClick={onBeadClick}
+                    onHover={handleBeadHover}
+                    beadIndex={lastIndex}
+                    prevPosition={beads[lastIndex - 1]?.position}
+                    disablePointerEvents={disableBeadPointerEvents}
+                />
+            )}
 
-                    return (
-                        <StartMarker
-                            key={index}
-                            position={scaledPosition}
-                            beadData={bead}
-                            onClick={onBeadClick}
-                            onHover={handleBeadHover}
-                            beadIndex={index}
-                            nextPosition={nextScaledPosition}
-                            disablePointerEvents={disableBeadPointerEvents}
-                        />
-                    );
-                }
+            <BeadInstancedGroup
+                instances={opaqueInstances}
+                beads={beads}
+                dimmed={false}
+                onBeadClick={onBeadClick}
+                onBeadHover={handleBeadHover}
+                disablePointerEvents={disableBeadPointerEvents}
+            />
+            <BeadInstancedGroup
+                instances={dimmedInstances}
+                beads={beads}
+                dimmed={true}
+                onBeadClick={onBeadClick}
+                onBeadHover={handleBeadHover}
+                disablePointerEvents={disableBeadPointerEvents}
+            />
 
-                // Render special marker for end bead (last index)
-                if (index === lastIndex) {
-                    const prevScaledPosition = scaledPositions[index - 1];
+            {/* Enhancer Stripes - display parallel horizontal stripes ONLY on selected enhancer beads */}
+            {stripedBeads.map(({ beadIndex, radius, kValue }) => (
+                <BeadStripes
+                    key={`stripes-${beadIndex}`}
+                    position={beads[beadIndex].position}
+                    beadRadius={radius}
+                    kValue={kValue}
+                />
+            ))}
 
-                    return (
-                        <EndMarker
-                            key={index}
-                            position={scaledPosition}
-                            beadData={bead}
-                            onClick={onBeadClick}
-                            onHover={handleBeadHover}
-                            beadIndex={index}
-                            prevPosition={prevScaledPosition}
-                            disablePointerEvents={disableBeadPointerEvents}
-                        />
-                    );
-                }
-
-                // Render regular bead sphere for all other beads
-                const isHovered = hoveredBeadIndex === index;
-                return (
-                    <BeadSphere
-                        key={index}
-                        position={scaledPosition}
-                        beadData={bead}
-                        isSelected={selectedBeadIndex === index}
-                        isGeneHighlighted={geneIndexSet.has(index)}
-                        isEnhancerHighlighted={enhancerIndexSet.has(index)}
-                        isChromHMMHighlighted={chromHMMIndexSet.has(index)}
-                        beadIndex={index}
-                        isHovered={isHovered}
-                        showAnalysisResult={showAnalysisResult}
-                        beadEnrichmentData={beadEnrichmentData}
-                        isPromoterAnalysisActive={isPromoterAnalysisActive}
-                        onClick={onBeadClick}
-                        onHover={handleBeadHover}
-                        showAddEnhancerPopup={pendingEnhancerBeadIndex === index}
-                        onAddEnhancerConfirm={onAddEnhancerConfirm}
-                        onAddEnhancerCancel={onAddEnhancerCancel}
-                        disablePointerEvents={disableBeadPointerEvents}
-                    />
-                );
-            })}
+            {/* Add to Enhancer Popup */}
+            {popupBeadIndex != null && (
+                <AddEnhancerPopup
+                    position={beads[popupBeadIndex].position}
+                    beadRadius={radiiByBeadIndex.get(popupBeadIndex) ?? BEAD_BASE_RADIUS}
+                    onConfirm={onAddEnhancerConfirm}
+                    onCancel={onAddEnhancerCancel}
+                />
+            )}
         </group>
     );
 }
@@ -1245,23 +1324,39 @@ function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[];
     const orbitingChangeRef = useRef(onOrbitingChange);
     orbitingChangeRef.current = onOrbitingChange;
 
+    const invalidate = useThree((state) => state.invalidate);
+    const lastChangeRef = useRef(0);
+
+    // Under frameloop="demand" drei requests the next frame only from OrbitControls' "change"
+    // event, and update() goes quiet as soon as damping settles to within its epsilon. A frame
+    // landing in a gap between input events therefore ends the chain, which reads as a single
+    // dropped frame in an otherwise smooth interaction. Gating on start/end is not enough:
+    // three fires both synchronously around its wheel handler, so the whole damped zoom runs
+    // outside any gesture. Requesting frames for a short window after the last change covers
+    // rotate, pan and zoom alike, and lapses on its own once the camera comes to rest.
+    useFrame(() => {
+        if (performance.now() - lastChangeRef.current < ORBIT_FRAME_GRACE_MS) invalidate();
+    });
+
     return (
         <OrbitControls
             enableZoom={true}
             enablePan={true}
             enableRotate={true}
             target={target}
-            onStart={() => orbitingChangeRef.current?.(true)}
+            onChange={() => { lastChangeRef.current = performance.now(); }}
+            onStart={() => {
+                lastChangeRef.current = performance.now();
+                invalidate(); // bootstrap the chain before the first "change"
+                orbitingChangeRef.current?.(true);
+            }}
             onEnd={() => orbitingChangeRef.current?.(false)}
         />
     );
 }
 
 // Main 3D scene component
-// Memoized so that a re-render of the viewer panel (a hover in one comparison view, a loading
-// flag, the gamma slider) does not rebuild the scenes of every other canvas on screen.
-const ChromosomeScene = memo(ChromosomeSceneImpl);
-function ChromosomeSceneImpl({
+function ChromosomeScene({
     beads,
     selectedBeadIndex,
     onBeadClick,
@@ -1333,9 +1428,9 @@ function ChromosomeSceneImpl({
         }
     }, []);
 
-    // Ring tubes are high-segment-count geometry. Built inline in the JSX below they were
-    // re-allocated and re-uploaded on every render - including the one that orbit start/end
-    // triggers - which is what made rotating the structure hitch.
+    // Ring tubes are high-segment-count geometry and carry the same GPU buffers as the pipeline.
+    // Built inline in the JSX they were re-allocated, re-uploaded and leaked on every render -
+    // including the renders that hovering a ring or starting an orbit trigger.
     const combinationRings = useMemo(() => {
         const rings: Array<{ originalIdx: number; geometry: THREE.TubeGeometry }> = [];
         if (!showAnalysisResult) return rings;
@@ -1445,6 +1540,7 @@ function ChromosomeSceneImpl({
                         <group key={`significant-combination-ring-${originalIdx}`}>
                             <mesh
                                 geometry={tubeGeometry}
+                                raycast={orbitInteracting ? SKIP_RAYCAST : MESH_RAYCAST}
                                 onPointerOver={() => { if (!orbitInteracting) setHoveredRing({ type: 'combination', index: originalIdx }); }}
                                 onPointerOut={() => { if (!orbitInteracting) setHoveredRing(null); }}
                             >
@@ -1612,14 +1708,20 @@ function BeadDistanceHeatmap({
         return detectTADs(matrix, 5);
     }, [matrix]);
 
-    useEffect(() => {
-        const canvas = canvasRef.current;
-        if (!canvas || matrix.length === 0) return;
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
+    // The matrix underneath is one fillRect per cell - n^2 of them, plus a colour string each.
+    // It used to be repainted by the same effect that draws the crosshair, so every bead the
+    // cursor crossed in the 3D view cost a full repaint, synchronously inside the pointer event.
+    // Painting it once into an offscreen canvas keeps hover on the cheap overlay path.
+    const baseLayer = useMemo(() => {
         const n = matrix.length;
+        if (n === 0 || size <= 0) return null;
+
+        const offscreen = document.createElement("canvas");
+        offscreen.width = size;
+        offscreen.height = size;
+        const ctx = offscreen.getContext("2d");
+        if (!ctx) return null;
+
         const cellW = size / n;
         const cellH = size / n;
         const colorMax = maxVal * 0.25;
@@ -1656,6 +1758,24 @@ function BeadDistanceHeatmap({
                 ctx.fillRect(j * cellW, (n - 1 - i) * cellH, cellW + 0.5, cellH + 0.5);
             }
         }
+
+        return offscreen;
+    }, [matrix, minVal, maxVal, size, hicMap]);
+
+    // Overlay pass: blit the cached matrix, then the TAD boxes and the hover crosshair.
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || !baseLayer) return;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        const n = matrix.length;
+        const cellW = size / n;
+        const cellH = size / n;
+
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(baseLayer, 0, 0);
 
         // Draw TAD boundaries only in upper triangle (i<j); in canvas y-flipped, that's top-left
         ctx.save();
@@ -1694,7 +1814,7 @@ function BeadDistanceHeatmap({
             ctx.setLineDash([]);
         }
 
-    }, [matrix, minVal, maxVal, size, hoveredBeadIndex, tadIntervals, highlightedTAD, viewKey, hicMap]);
+    }, [baseLayer, matrix, size, hoveredBeadIndex, tadIntervals, highlightedTAD, viewKey]);
 
     const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
         if (!viewKey || !onTADClick) return;
@@ -1918,7 +2038,9 @@ function ChromosomeViewerPanel({
     const [isPromoterAnalysisActive, setIsPromoterAnalysisActive] = useState(false);
     const [enhancerGroups, setEnhancerGroups] = useState<Array<{ beadIndices: number[] }>>([]);
     const [significantCombinations, setSignificantCombinations] = useState<SignificantCombination[]>([]);
-    const [hoveredRing, setHoveredRing] = useState<{ type: string, index: number } | null>(null);
+    // Scoped by viewKey like hoveredBead: without it, hovering a ring in one comparison view
+    // dimmed the rings in every other view, since they all read the same value.
+    const [hoveredRing, setHoveredRing] = useState<{ viewKey: string; type: string; index: number } | null>(null);
 
     // Combination filtering states
     const [availableKValues, setAvailableKValues] = useState<number[]>([]);
@@ -3159,41 +3281,11 @@ function ChromosomeViewerPanel({
         loadSamples();
     }, [sessionId, showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, encodeTracksDataState, allTrackNames]);
 
-    // Per-combination and per-sample scene inputs, hoisted out of the render loop below. Built
-    // inline they were fresh arrays/closures on every render, which defeated the memo on
-    // ChromosomeScene and made each sample view rebuild whenever anything in the panel changed.
-    const comboSceneInputs = useMemo(() => {
-        const enhancerIndices: Record<number, number[]> = {};
-        const comboKeys: Record<number, string[]> = {};
-        significantCombinations.forEach((combo, idx) => {
-            const beadIds = new Set(combo.bead_ids);
-            enhancerIndices[idx] = enhancerBeadIndices.filter((i) => beadIds.has(i));
-            comboKeys[idx] = [`combo-${idx}`];
-        });
-        return { enhancerIndices, comboKeys };
-    }, [significantCombinations, enhancerBeadIndices]);
-
-    const sampleViewHandlers = useMemo(() => {
-        const handlers: Record<string, { onHover: (beadIndex: number | null) => void; onFirstPaint: () => void }> = {};
-        selectedSubtypeKeys.forEach((key) => {
-            handlers[key] = {
-                onHover: (beadIndex) => setHoveredBead(beadIndex != null ? { viewKey: key, beadIndex } : null),
-                onFirstPaint: () => setLoadingSamples((prev) => {
-                    const next = new Set(prev);
-                    next.delete(key);
-                    return next;
-                }),
-            };
-        });
-        return handlers;
-    }, [selectedSubtypeKeys]);
-
     // Drag to resize the sample comparison drawer.
     //
     // The width is driven by the --comparison-width CSS variable and written straight to the DOM
-    // rather than held in state: a setState per pointermove re-renders this whole panel, which
-    // rebuilds the ChromosomeScene props (comboEnhancerBeadIndices et al. are fresh arrays each
-    // render) and makes the drag visibly stutter. Writes are coalesced into one per frame.
+    // rather than held in state: a setState per pointer event re-renders this whole panel and
+    // every ChromosomeScene with it. Writes are coalesced into one per frame.
     const applyComparisonWidth = useCallback(() => {
         comparisonResizeRafRef.current = null;
         comparisonDrawerRef.current?.style.setProperty("--comparison-width", `${comparisonWidthPctRef.current}%`);
@@ -3205,10 +3297,9 @@ function ChromosomeViewerPanel({
         node?.style.setProperty("--comparison-width", `${comparisonWidthPctRef.current}%`);
     }, []);
 
-    // Nothing here touches state either: a setState on pointerdown re-renders the panel and
-    // rebuilds every ChromosomeScene, which is what made the first drag of a gesture stutter.
-    // The active styling is a class toggle, and the drag cursor goes on <body> so it survives
-    // the pointer travelling over the canvases. Pointer capture keeps the moves on the handle.
+    // The active styling is a class toggle and the drag cursor goes on <body>, so that starting
+    // a drag costs no render. Pointer capture keeps the moves on the handle even as the cursor
+    // travels over the canvases.
     const handleComparisonResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
         e.stopPropagation();
@@ -3637,7 +3728,7 @@ function ChromosomeViewerPanel({
 
     // Pipeline display: use formula score beads when must/not have tracks, else gamma-enhanced original beads
     const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
-    const pipelineEnabledTrackIndices = isFormulaMode ? FORMULA_PIPELINE_TRACK_INDICES : enabledTrackIndices;
+    const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
 
     if (error) {
         return (
@@ -3732,7 +3823,11 @@ function ChromosomeViewerPanel({
                 )}
                 <Canvas
                     camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
+                    // isolation keeps drei's <Html> labels (z-index up to 220, portalled into this
+                    // wrapper) from painting over the comparison drawer.
                     style={{ background: "#0a1929", width: "100%", height: "100%", isolation: "isolate" }}
+                    // The heaviest scene on screen; it was redrawing at 60fps even while idle.
+                    frameloop="demand"
                 >
                     <ChromosomeScene
                         beads={beads}
@@ -3748,8 +3843,8 @@ function ChromosomeViewerPanel({
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
                         enhancerGroups={enhancerGroups}
                         significantCombinations={significantCombinations}
-                        hoveredRing={hoveredRing}
-                        setHoveredRing={setHoveredRing}
+                        hoveredRing={hoveredRing?.viewKey === panelViewKey ? hoveredRing : null}
+                        setHoveredRing={(ring) => setHoveredRing(ring ? { viewKey: panelViewKey, ...ring } : null)}
                         selectedCombinationKeys={selectedCombinationKeys}
                         enabledTrackIndices={enabledTrackIndices}
                         pipelineBeads={pipelineBeads}
@@ -3838,6 +3933,7 @@ function ChromosomeViewerPanel({
                         if (!resolved) return null;
 
                         const { comboIdx, sampleId, isOutlier } = resolved;
+                        const comboKey = `combo-${comboIdx}`;
 
                         const sampleBeads = selectedSamplesDataWithGamma[key];
                         const isLoading = loadingSamples.has(key);
@@ -3846,12 +3942,12 @@ function ChromosomeViewerPanel({
                         const combo = significantCombinations[comboIdx];
 
                         // Filter enhancer indices to only those belonging to this combination's beads
-                        const comboEnhancerBeadIndices = comboSceneInputs.enhancerIndices[comboIdx] ?? NO_BEAD_INDICES;
+                        const comboEnhancerBeadIndices = combo
+                            ? enhancerBeadIndices.filter(idx => combo.bead_ids.includes(idx))
+                            : [];
 
                         // Only show this combination's orbit ring
-                        const comboOnlyKeys = comboSceneInputs.comboKeys[comboIdx] ?? NO_COMBO_KEYS;
-
-                        const viewHandlers = sampleViewHandlers[key];
+                        const comboOnlyKeys = [comboKey];
 
                         return (
                             <div
@@ -3908,12 +4004,14 @@ function ChromosomeViewerPanel({
                                         camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
                                         style={{ width: "100%", height: "100%", background: "#0a1929", isolation: "isolate" }}
                                         resize={COMPARISON_CANVAS_RESIZE}
+                                        // Without this each comparison canvas redraws at 60fps forever, even idle.
+                                        frameloop="demand"
                                     >
                                         <ChromosomeScene
-                                            beads={sampleBeads ?? NO_BEADS}
+                                            beads={sampleBeads ?? []}
                                             selectedBeadIndex={null}
-                                            onBeadClick={NOOP}
-                                            onBeadHover={viewHandlers?.onHover}
+                                            onBeadClick={() => { }}
+                                            onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
                                             genePositions={genePositions}
                                             enhancerBeadIndices={comboEnhancerBeadIndices}
@@ -3924,17 +4022,17 @@ function ChromosomeViewerPanel({
                                             trackNames={allTrackNames}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
-                                                hoveredRing={hoveredRing}
-                                                setHoveredRing={setHoveredRing}
+                                                hoveredRing={hoveredRing?.viewKey === key ? hoveredRing : null}
+                                                setHoveredRing={(ring) => setHoveredRing(ring ? { viewKey: key, ...ring } : null)}
                                                 selectedCombinationKeys={comboOnlyKeys}
                                                 enabledTrackIndices={enabledTrackIndices}
                                                 pipelineOpacity={pipelineOpacity}
                                                 pendingEnhancerBeadIndex={null}
-                                                onAddEnhancerConfirm={NOOP}
-                                                onAddEnhancerCancel={NOOP}
+                                                onAddEnhancerConfirm={() => { }}
+                                                onAddEnhancerCancel={() => { }}
                                                 tssPosition={tssPosition}
                                                 highlightedTADRange={highlightedTADByView[key] || null}
-                                                onFirstPaint={viewHandlers?.onFirstPaint}
+                                                onFirstPaint={() => setLoadingSamples(prev => { const n = new Set(prev); n.delete(key); return n; })}
                                             />
                                     </Canvas>
                                     {sampleBeads && sampleBeads.length > 0 && (

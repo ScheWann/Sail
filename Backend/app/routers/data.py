@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
 import io
 import json
+import time
 
 router = APIRouter()
 class EnhancerBinData(BaseModel):
@@ -946,17 +947,46 @@ async def enhancer_promoter_analysis(
 # Subtype selection for combination structure analysis
 MIN_SAMPLES_FOR_CLUSTERING = 10
 MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the samples
-# Kaufman & Rousseeuw (1990) read an average silhouette <= 0.25 as no substantial structure;
-# used here as a conservative cut-off, not a statistical test
+# Fallback only, used when the null below cannot be estimated. A fixed cut-off does not
+# separate signal from noise here: under this same search, structure-free data reaches an
+# average silhouette of 0.39 to 0.61 depending on the combination, so 0.25 admits noise in
+# most of them. Kaufman & Rousseeuw (1990) proposed it to describe a silhouette being read,
+# not to test one that has already been maximised over k.
 SILHOUETTE_THRESHOLD = 0.25
+
+NULL_QUANTILE = 95.0  # a cut must beat this percentile of what the null reaches
+NULL_MIN_DRAWS, NULL_MAX_DRAWS = 40, 200
+STABILITY_MIN_RESAMPLES, STABILITY_MAX_RESAMPLES = 40, 200
+STABILITY_FRACTION = 0.8
+STABILITY_STABLE, STABILITY_BORDERLINE = 0.75, 0.60  # Hennig (2007) reading of the Jaccard
+# Draws are budgeted by measured cost rather than fixed: they are expensive exactly where
+# the null is tight enough to need few of them.
+CALIBRATION_BUDGET_SECONDS = 4.0
+CALIBRATION_SEED = 20260917
+_CALIBRATION_CACHE: Dict[Any, Dict[str, Any]] = {}
+_CALIBRATION_CACHE_LIMIT = 256
+
+
+def _standardize(features: np.ndarray) -> np.ndarray:
+    spread = features.std(axis=0)
+    return (features - features.mean(axis=0)) / np.where(spread < 1e-10, 1.0, spread)
+
+
+def _structure_distance(features: np.ndarray) -> np.ndarray:
+    """Euclidean distance on standardized features, scaled so the largest distance is 1."""
+    dist = squareform(pdist(_standardize(features), "euclidean"))
+    largest = dist.max()
+    return dist / (largest if largest > 1e-10 else 1.0)
 
 
 def _silhouette_samples(dist: np.ndarray, labels: np.ndarray) -> np.ndarray:
     """Per-sample silhouette width from a precomputed distance matrix (singletons score 0)."""
     n = len(labels)
     unique_labels, own, sizes = np.unique(labels, return_inverse=True, return_counts=True)
-    cluster_sums = np.stack([dist[:, labels == lbl].sum(axis=1) for lbl in unique_labels], axis=1)
     rows = np.arange(n)
+    membership = np.zeros((n, len(unique_labels)))
+    membership[rows, own] = 1.0
+    cluster_sums = dist @ membership
     own_sizes = sizes[own]
     a = cluster_sums[rows, own] / np.maximum(own_sizes - 1, 1)
     other_means = cluster_sums / sizes
@@ -968,17 +998,54 @@ def _silhouette_samples(dist: np.ndarray, labels: np.ndarray) -> np.ndarray:
     return s
 
 
-def _select_subtypes(dist: np.ndarray, min_cluster_size: int) -> Dict[str, Any]:
+def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
+    """Samples whose m-th nearest neighbour lies beyond Tukey's far-out fence (Q3 + 3*IQR)."""
+    neighbour_rank = min(min_subtype_size, dist.shape[0] - 1)
+    knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
+    q1, q3 = np.percentile(knn_dist, [25, 75])
+    return knn_dist > q3 + 3 * (q3 - q1)
+
+
+def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:
+    """
+    Highest-silhouette cut keeping every group at min_subtype_size or above.
+
+    Cuts from one tree are nested, so once a group is too small every finer cut is too and
+    the search stops there. Returns (labels, silhouette, candidates), or None if no cut is
+    admissible.
+    """
+    n = dist.shape[0]
+    if n < 2 * min_subtype_size or dist.max() <= 0:
+        return None
+    linkage_matrix = linkage(squareform(dist, checks=False), method="average")
+    candidates = []
+    for k in range(2, n // min_subtype_size + 1):
+        cut = fcluster(linkage_matrix, t=k, criterion="maxclust")
+        cut_labels, cut_sizes = np.unique(cut, return_counts=True)
+        if len(cut_labels) != k:
+            continue  # tied merge heights: same partition as a smaller k
+        if cut_sizes.min() < min_subtype_size:
+            break
+        candidates.append((k, float(_silhouette_samples(dist, cut).mean()), cut))
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda c: c[1])
+    return best[2], best[1], [{"k": k, "silhouette": s} for k, s, _ in candidates]
+
+
+def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
+                     silhouette_threshold: float = SILHOUETTE_THRESHOLD) -> Dict[str, Any]:
     """
     Split one combination's samples into outliers and subtypes, in that order.
 
     1. Outliers: with m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), a sample is an
-       outlier if its distance to its m-th nearest neighbour is above Tukey's far-out fence
-       (Q3 + 3*IQR), i.e. too few samples resemble it to form a recurring configuration.
-    2. Subtypes: the remaining samples are clustered with average linkage. The tree is cut
-       into k = 2, 3, ... groups until some group has fewer than m samples, and the cut with
-       the highest average silhouette is kept if it exceeds SILHOUETTE_THRESHOLD. Otherwise
-       all remaining samples form one subtype.
+       outlier if its distance to its m-th nearest neighbour is above Tukey's far-out fence,
+       i.e. too few samples resemble it to form a recurring configuration. This runs first
+       because one remote sample otherwise absorbs a whole branch and the first cut splits
+       it off instead of the real structure.
+    2. Subtypes: the remaining samples are clustered with average linkage and the cut with
+       the highest average silhouette is kept if it exceeds silhouette_threshold. Callers
+       should pass a threshold calibrated for this combination; see _null_threshold.
     """
     n = dist.shape[0]
     min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
@@ -993,43 +1060,134 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int) -> Dict[str, Any]:
     if n < MIN_SAMPLES_FOR_CLUSTERING:
         return result
 
-    # Step 1: outliers from the m-th nearest-neighbour distance (column 0 is the sample itself)
-    neighbour_rank = min(min_subtype_size, n - 1)
-    knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
-    q1, q3 = np.percentile(knn_dist, [25, 75])
-    outlier_mask = knn_dist > q3 + 3 * (q3 - q1)
+    outlier_mask = _flag_outliers(dist, min_subtype_size)
     inliers = np.where(~outlier_mask)[0]
     labels = np.zeros(n, dtype=int)
     labels[inliers] = 1
     result.update(labels=labels, outlier_mask=outlier_mask)
 
-    inlier_dist = dist[np.ix_(inliers, inliers)]
-    if len(inliers) < 2 * min_subtype_size or inlier_dist.max() <= 0:
-        return result
-
-    # Step 2: cut the inlier tree while every group keeps at least m samples.
-    # Cuts are nested, so once a group is too small every finer cut is too.
-    linkage_matrix = linkage(squareform(inlier_dist, checks=False), method="average")
-    candidates = []
-    for k in range(2, len(inliers) // min_subtype_size + 1):
-        cut = fcluster(linkage_matrix, t=k, criterion="maxclust")
-        cut_labels, cut_sizes = np.unique(cut, return_counts=True)
-        if len(cut_labels) != k:
-            continue  # tied merge heights: same partition as a smaller k
-        if cut_sizes.min() < min_subtype_size:
-            break
-        silhouette = float(_silhouette_samples(inlier_dist, cut).mean())
-        candidates.append({"k": k, "silhouette": silhouette, "labels": cut})
-
-    best = max(candidates, key=lambda c: c["silhouette"], default=None)
-    result["candidates"] = [{"k": c["k"], "silhouette": c["silhouette"]} for c in candidates]
+    best = _best_cut(dist[np.ix_(inliers, inliers)], min_subtype_size)
     if best is None:
         return result
-    result["silhouette"] = best["silhouette"]
-    if best["silhouette"] > SILHOUETTE_THRESHOLD:
-        labels[inliers] = best["labels"]
+
+    cut, silhouette, candidates = best
+    result["silhouette"] = silhouette
+    result["candidates"] = candidates
+    if silhouette > silhouette_threshold:
+        labels[inliers] = cut
         result["has_substructure"] = True
     return result
+
+
+def _null_threshold(features: np.ndarray, min_cluster_size: int) -> Dict[str, Any]:
+    """
+    The silhouette a structure-free cloud of the same shape reaches, at NULL_QUANTILE.
+
+    The reference is a Gaussian matched to the mean and covariance of the standardized
+    features, so it is unimodal by construction and every cut of it is a cut through one
+    cloud. Each draw goes through the whole selection - outlier removal, linkage, the
+    size-constrained k search, the maximum over k - so the quantile absorbs the optimism of
+    maximising over k, which is most of what makes 0.25 too low.
+
+    Returns SILHOUETTE_THRESHOLD with calibrated=False when the null almost never yields an
+    admissible cut, since the quantile is then estimated from too little.
+    """
+    n = features.shape[0]
+    min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
+    standardized = _standardize(features)
+    eigenvalues, eigenvectors = np.linalg.eigh(np.cov(standardized, rowvar=False))
+    factor = eigenvectors @ np.diag(np.sqrt(np.clip(eigenvalues, 0.0, None)))
+
+    rng = np.random.default_rng(CALIBRATION_SEED)
+    reached = []
+    drawn, budget = 0, NULL_MAX_DRAWS
+    started = time.perf_counter()
+    while drawn < budget:
+        dist = _structure_distance(rng.standard_normal(features.shape) @ factor.T)
+        inliers = np.where(~_flag_outliers(dist, min_subtype_size))[0]
+        best = _best_cut(dist[np.ix_(inliers, inliers)], min_subtype_size)
+        if best is not None:
+            reached.append(best[1])
+        drawn += 1
+        if drawn == 1:
+            per_draw = max(time.perf_counter() - started, 1e-6)
+            budget = int(np.clip(CALIBRATION_BUDGET_SECONDS / per_draw,
+                                 NULL_MIN_DRAWS, NULL_MAX_DRAWS))
+
+    if len(reached) < NULL_MIN_DRAWS // 2:
+        return {"silhouette_threshold": SILHOUETTE_THRESHOLD, "calibrated": False,
+                "null_draws": drawn, "null_cuts_found": len(reached)}
+    return {"silhouette_threshold": float(np.percentile(reached, NULL_QUANTILE)),
+            "calibrated": True, "null_draws": drawn, "null_cuts_found": len(reached)}
+
+
+def _subtype_stability(features: np.ndarray, groups: List[np.ndarray], min_cluster_size: int,
+                       silhouette_threshold: float) -> List[Optional[float]]:
+    """
+    Cluster-wise Jaccard stability (Hennig 2007): would this subtype survive a different draw?
+
+    Each resample reruns the whole pipeline and every reported subtype is scored against its
+    best match in the resampled partition. Samples are subsampled without replacement rather
+    than bootstrapped, because duplicated samples sit at distance exactly zero and inflate
+    the silhouette of the cut being tested. The calibrated threshold is held fixed across
+    resamples, so what is measured is the stability of the partition, not of the calibration.
+    """
+    if not groups:
+        return []
+    n = features.shape[0]
+    size = int(round(STABILITY_FRACTION * n))
+    if size < MIN_SAMPLES_FOR_CLUSTERING:
+        return [None] * len(groups)
+
+    reference = [set(group.tolist()) for group in groups]
+    rng = np.random.default_rng(CALIBRATION_SEED + 1)
+    scores = [[] for _ in reference]
+    done, budget = 0, STABILITY_MAX_RESAMPLES
+    started = time.perf_counter()
+    while done < budget:
+        picked = rng.choice(n, size, replace=False)
+        selection = _select_subtypes(_structure_distance(features[picked]), min_cluster_size,
+                                     silhouette_threshold)
+        labels = selection["labels"]
+        labels[selection["outlier_mask"]] = 0
+        resampled = [set(picked[np.where(labels == lbl)[0]].tolist())
+                     for lbl in np.unique(labels[labels > 0])]
+        kept = set(picked.tolist())
+        for index, members in enumerate(reference):
+            shared = members & kept
+            if not shared:
+                continue
+            scores[index].append(
+                max((len(shared & other) / len(shared | other) for other in resampled),
+                    default=0.0))
+        done += 1
+        if done == 1:
+            per_resample = max(time.perf_counter() - started, 1e-6)
+            budget = int(np.clip(CALIBRATION_BUDGET_SECONDS / per_resample,
+                                 STABILITY_MIN_RESAMPLES, STABILITY_MAX_RESAMPLES))
+
+    return [float(np.mean(s)) if s else 0.0 for s in scores]
+
+
+def _stability_label(score: Optional[float]) -> str:
+    """How a subtype's Jaccard should be read; the front-end can key its styling off this."""
+    if score is None:
+        return "not_estimated"
+    if score >= STABILITY_STABLE:
+        return "stable"
+    if score >= STABILITY_BORDERLINE:
+        return "borderline"
+    return "unstable"
+
+
+def _cached_calibration(cache_key: Any) -> Dict[str, Any]:
+    entry = _CALIBRATION_CACHE.get(cache_key)
+    if entry is None:
+        if len(_CALIBRATION_CACHE) >= _CALIBRATION_CACHE_LIMIT:
+            _CALIBRATION_CACHE.clear()
+        entry = {}
+        _CALIBRATION_CACHE[cache_key] = entry
+    return entry
 
 
 @router.post("/combination-structure-analysis")
@@ -1042,6 +1200,7 @@ async def combination_structure_analysis(
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
     min_cluster_size: int = Query(3, ge=2, description="Minimum subtype size; the effective minimum is max(this, 5% of samples) (default: 3)"),
+    validate: bool = Query(True, description="Calibrate the silhouette threshold against this combination's null and score each subtype's resampling stability. Results are cached per combination; the first call on a large combination costs a few seconds."),
 ):
     """
     Perform structure analysis for a specific enhancer combination.
@@ -1244,6 +1403,9 @@ async def combination_structure_analysis(
                     "sample_count": 1,
                     "sample_indices": sample_indices_in_combo,
                     "medoid_sample_index": sample_indices_in_combo[0],
+                    "medoid_tied_candidates": 1,
+                    "stability": None,
+                    "stability_label": "not_estimated",
                 }],
                 "medoids": [sample_indices_in_combo[0]],
                 "outlier_sample_indices": [],
@@ -1255,38 +1417,70 @@ async def combination_structure_analysis(
         geo_mean = np.mean(geo_matrix, axis=0)
         geo_std = np.std(geo_matrix, axis=0)
         geo_std[geo_std < 1e-10] = 1.0
-        geo_normalized = (geo_matrix - geo_mean) / geo_std
         
         # Step 2: Structure distances (Euclidean on standardized features, scaled to [0, 1]).
         # All samples here share the same enhancer set, so no set-distance term is needed.
-        geo_dists = squareform(pdist(geo_normalized, "euclidean"))
-        geo_max = np.max(geo_dists) if np.max(geo_dists) > 1e-10 else 1.0
-        geo_dists_norm = geo_dists / geo_max
+        geo_dists_norm = _structure_distance(geo_matrix)
         
         # Step 3: Heterogeneity H(G)
         triu_indices = np.triu_indices(n_samples, k=1)
         pair_dists = geo_dists_norm[triu_indices]
         H_G = float(2 * np.sum(pair_dists) / (n_samples * (n_samples - 1))) if n_samples > 1 else 0.0
         
-        # Step 4: Outliers first, then subtypes by average linkage with a silhouette-chosen cut
-        selection = _select_subtypes(geo_dists_norm, min_cluster_size)
+        # Step 4: Outliers first, then subtypes by average linkage. The cut is accepted
+        # against a threshold calibrated on this combination's own null, not a constant.
+        cache_key = (cell_line, chrId, start_value, end_value, resolution, regulation_threshold,
+                     tuple(sorted(bead_ids)), min_cluster_size, n_samples)
+        cached = _cached_calibration(cache_key) if validate else {}
+        if validate and "threshold" not in cached:
+            cached["threshold"] = _null_threshold(geo_matrix, min_cluster_size)
+        calibration = cached.get("threshold") or {
+            "silhouette_threshold": SILHOUETTE_THRESHOLD, "calibrated": False,
+            "null_draws": 0, "null_cuts_found": 0,
+        }
+
+        selection = _select_subtypes(geo_dists_norm, min_cluster_size,
+                                     calibration["silhouette_threshold"])
         labels = selection["labels"]
         outlier_mask = selection["outlier_mask"]
-        
+
         subtype_groups = sorted(
             (np.where(labels == lbl)[0] for lbl in np.unique(labels[~outlier_mask])),
             key=len,
             reverse=True,
         )
+
+        # Step 5: how reproducible each subtype is. Silhouette says the groups are separated
+        # in this sample; stability says they would still be there in another one, which is
+        # the claim the view actually makes by calling them recurring configurations.
+        if validate:
+            if "stability" not in cached:
+                cached["stability"] = _subtype_stability(
+                    geo_matrix, subtype_groups, min_cluster_size,
+                    calibration["silhouette_threshold"])
+            stability = cached["stability"]
+        else:
+            stability = [None] * len(subtype_groups)
+        if len(stability) != len(subtype_groups):  # cache filled under a different threshold
+            stability = [None] * len(subtype_groups)
+
         subtype_info = []
         for subtype_id, local_indices in enumerate(subtype_groups, start=1):
             sub_dists = geo_dists_norm[np.ix_(local_indices, local_indices)]
             medoid_local_idx = int(np.argmin(np.sum(sub_dists, axis=1)))
+            # Distances are heavily quantised, so many samples tie for medoid and the pick
+            # among them is arbitrary. Safe to render, unsafe to treat as a stable id.
+            medoid_ties = int(np.sum(np.isclose(sub_dists.sum(axis=1),
+                                                sub_dists.sum(axis=1)[medoid_local_idx])))
+            score = stability[subtype_id - 1]
             subtype_info.append({
                 "subtype_id": subtype_id,
                 "sample_count": int(len(local_indices)),
                 "sample_indices": [int(sample_indices_in_combo[i]) for i in local_indices],
                 "medoid_sample_index": int(sample_indices_in_combo[local_indices[medoid_local_idx]]),
+                "medoid_tied_candidates": medoid_ties,
+                "stability": None if score is None else round(float(score), 4),
+                "stability_label": _stability_label(score),
             })
         
         return {
@@ -1305,9 +1499,17 @@ async def combination_structure_analysis(
             "cluster_selection": {
                 "has_substructure": selection["has_substructure"],
                 "silhouette": selection["silhouette"],
-                "silhouette_threshold": SILHOUETTE_THRESHOLD,
+                "silhouette_threshold": calibration["silhouette_threshold"],
+                "threshold_calibrated": calibration["calibrated"],
+                "threshold_source": ("null_quantile" if calibration["calibrated"]
+                                     else "fixed_fallback"),
+                "null_quantile": NULL_QUANTILE,
+                "null_draws": calibration["null_draws"],
+                "null_cuts_found": calibration["null_cuts_found"],
                 "min_subtype_size": selection["min_subtype_size"],
                 "candidates": selection["candidates"],
+                "stability_thresholds": {"stable": STABILITY_STABLE,
+                                         "borderline": STABILITY_BORDERLINE},
             },
             "total_samples_in_dataset": distance_df.shape[0],
         }
