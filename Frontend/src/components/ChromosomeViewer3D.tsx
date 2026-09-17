@@ -127,6 +127,41 @@ const EXAMPLE_RANKED_SAMPLE_FILES: Record<string, string> = {
     monocytes: "Monocytes_pearson_ranked_samples.csv",
 };
 
+// Sample rows under a combination use keys "combo-{idx}-subtype-{stIdx}" (the subtype's medoid)
+// or "combo-{idx}-outlier-{sampleId}" (an outlier sample).
+function resolveCombinationSampleKey(
+    key: string,
+    structures: Record<string, CombinationStructureAnalysisResponse | null>
+): { comboIdx: number; sampleId: number; isOutlier: boolean } | null {
+    const match = key.match(/^combo-(\d+)-(subtype|outlier)-(\d+)$/);
+    if (!match) return null;
+    const comboIdx = parseInt(match[1]);
+    const structure = structures[`combo-${comboIdx}`];
+    if (!structure?.success) return null;
+    const value = parseInt(match[3]);
+    if (match[2] === "outlier") {
+        return structure.outlier_sample_indices?.includes(value) ? { comboIdx, sampleId: value, isOutlier: true } : null;
+    }
+    const subtype = structure.subtypes?.[value];
+    return subtype ? { comboIdx, sampleId: subtype.medoid_sample_index, isOutlier: false } : null;
+}
+
+function OutlierTag() {
+    return (
+        <span style={{
+            fontSize: "9px",
+            lineHeight: "14px",
+            padding: "0 4px",
+            borderRadius: "3px",
+            color: "#fbbf24",
+            border: "1px solid rgba(251, 191, 36, 0.6)",
+            flexShrink: 0,
+        }}>
+            Outlier
+        </span>
+    );
+}
+
 function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
 }
@@ -2846,25 +2881,8 @@ function ChromosomeViewerPanel({
 
         const loadSamples = async () => {
             const samplesInfo = Array.from(selectedSubtypeKeys).map(key => {
-                // Parse key format: "combo-{idx}-subtype-{stIdx}"
-                const match = key.match(/combo-(\d+)-subtype-(\d+)/);
-                if (!match) return null;
-
-                const comboIdx = parseInt(match[1]);
-                const subtypeIdx = parseInt(match[2]);
-                const comboKey = `combo-${comboIdx}`;
-                const structure = combinationStructureData[comboKey];
-
-                if (!structure?.success || !structure.subtypes) return null;
-                const subtype = structure.subtypes[subtypeIdx];
-                if (!subtype) return null;
-
-                return {
-                    key,
-                    sampleId: subtype.medoid_sample_index,
-                    comboIdx,
-                    subtypeIdx
-                };
+                const resolved = resolveCombinationSampleKey(key, combinationStructureData);
+                return resolved ? { key, ...resolved } : null;
             }).filter(info => info !== null);
 
             // Show loading state immediately for all samples we're about to load
@@ -3611,17 +3629,11 @@ function ChromosomeViewerPanel({
 
                     {/* Sample views grid */}
                     {Array.from(selectedSubtypeKeys).map((key, index) => {
-                        const match = key.match(/combo-(\d+)-subtype-(\d+)/);
-                        if (!match) return null;
+                        const resolved = resolveCombinationSampleKey(key, combinationStructureData);
+                        if (!resolved) return null;
 
-                        const comboIdx = parseInt(match[1]);
-                        const subtypeIdx = parseInt(match[2]);
+                        const { comboIdx, sampleId, isOutlier } = resolved;
                         const comboKey = `combo-${comboIdx}`;
-                        const structure = combinationStructureData[comboKey];
-
-                        if (!structure?.success || !structure.subtypes) return null;
-                        const subtype = structure.subtypes[subtypeIdx];
-                        if (!subtype) return null;
 
                         const sampleBeads = selectedSamplesDataWithGamma[key];
                         const isLoading = loadingSamples.has(key);
@@ -3666,7 +3678,10 @@ function ChromosomeViewerPanel({
                                     flexDirection: "column",
                                     gap: "2px",
                                 }}>
-                                    <span>Sample {subtype.medoid_sample_index}</span>
+                                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                        Sample {sampleId}
+                                        {isOutlier && <OutlierTag />}
+                                    </span>
                                     {combo && (
                                         <>
                                             <span style={{ color: "rgba(255,255,255,0.65)" }}>
@@ -4771,9 +4786,21 @@ function ChromosomeViewerPanel({
                                                                                     title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
                                                                                     checkable: false,
                                                                                 };
-                                                                                const subtypeNodes: TreeDataNode[] = structure.subtypes.map((st, stIdx) => {
-                                                                                    const pct = totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0";
-                                                                                    const subtypeKey = `${comboKey}-subtype-${stIdx}`;
+                                                                                const sampleRows = [
+                                                                                    ...structure.subtypes.map((st, stIdx) => ({
+                                                                                        key: `${comboKey}-subtype-${stIdx}`,
+                                                                                        sampleId: st.medoid_sample_index,
+                                                                                        detail: `(${st.sample_count} samples, ${totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0"}%)`,
+                                                                                        isOutlier: false,
+                                                                                    })),
+                                                                                    ...(structure.outlier_sample_indices ?? []).map(sampleId => ({
+                                                                                        key: `${comboKey}-outlier-${sampleId}`,
+                                                                                        sampleId,
+                                                                                        detail: null,
+                                                                                        isOutlier: true,
+                                                                                    })),
+                                                                                ];
+                                                                                const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }) => {
                                                                                     const isSelected = selectedSubtypeKeys.has(subtypeKey);
                                                                                     return {
                                                                                         key: subtypeKey,
@@ -4809,7 +4836,9 @@ function ChromosomeViewerPanel({
                                                                                                 <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
                                                                                                     <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                                                                                                         <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
-                                                                                                        {st.medoid_sample_index} <span style={{ color: "rgba(255,255,255,0.65)" }}>({st.sample_count} samples, {pct}%)</span>
+                                                                                                        {sampleId}
+                                                                                                        {detail && <span style={{ color: "rgba(255,255,255,0.65)" }}>{detail}</span>}
+                                                                                                        {isOutlier && <OutlierTag />}
                                                                                                     </span>
                                                                                                 </span>
                                                                                                 <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>

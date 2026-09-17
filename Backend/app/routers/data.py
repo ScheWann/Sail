@@ -943,6 +943,95 @@ async def enhancer_promoter_analysis(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# Subtype selection for combination structure analysis
+MIN_SAMPLES_FOR_CLUSTERING = 10
+MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the samples
+# Kaufman & Rousseeuw (1990) read an average silhouette <= 0.25 as no substantial structure;
+# used here as a conservative cut-off, not a statistical test
+SILHOUETTE_THRESHOLD = 0.25
+
+
+def _silhouette_samples(dist: np.ndarray, labels: np.ndarray) -> np.ndarray:
+    """Per-sample silhouette width from a precomputed distance matrix (singletons score 0)."""
+    n = len(labels)
+    unique_labels, own, sizes = np.unique(labels, return_inverse=True, return_counts=True)
+    cluster_sums = np.stack([dist[:, labels == lbl].sum(axis=1) for lbl in unique_labels], axis=1)
+    rows = np.arange(n)
+    own_sizes = sizes[own]
+    a = cluster_sums[rows, own] / np.maximum(own_sizes - 1, 1)
+    other_means = cluster_sums / sizes
+    other_means[rows, own] = np.inf
+    b = other_means.min(axis=1)
+    denom = np.maximum(a, b)
+    s = np.zeros(n)
+    np.divide(b - a, denom, out=s, where=(denom > 0) & (own_sizes > 1))
+    return s
+
+
+def _select_subtypes(dist: np.ndarray, min_cluster_size: int) -> Dict[str, Any]:
+    """
+    Split one combination's samples into outliers and subtypes, in that order.
+
+    1. Outliers: with m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), a sample is an
+       outlier if its distance to its m-th nearest neighbour is above Tukey's far-out fence
+       (Q3 + 3*IQR), i.e. too few samples resemble it to form a recurring configuration.
+    2. Subtypes: the remaining samples are clustered with average linkage. The tree is cut
+       into k = 2, 3, ... groups until some group has fewer than m samples, and the cut with
+       the highest average silhouette is kept if it exceeds SILHOUETTE_THRESHOLD. Otherwise
+       all remaining samples form one subtype.
+    """
+    n = dist.shape[0]
+    min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
+    result = {
+        "labels": np.ones(n, dtype=int),
+        "outlier_mask": np.zeros(n, dtype=bool),
+        "has_substructure": False,
+        "silhouette": None,
+        "min_subtype_size": min_subtype_size,
+        "candidates": [],
+    }
+    if n < MIN_SAMPLES_FOR_CLUSTERING:
+        return result
+
+    # Step 1: outliers from the m-th nearest-neighbour distance (column 0 is the sample itself)
+    neighbour_rank = min(min_subtype_size, n - 1)
+    knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
+    q1, q3 = np.percentile(knn_dist, [25, 75])
+    outlier_mask = knn_dist > q3 + 3 * (q3 - q1)
+    inliers = np.where(~outlier_mask)[0]
+    labels = np.zeros(n, dtype=int)
+    labels[inliers] = 1
+    result.update(labels=labels, outlier_mask=outlier_mask)
+
+    inlier_dist = dist[np.ix_(inliers, inliers)]
+    if len(inliers) < 2 * min_subtype_size or inlier_dist.max() <= 0:
+        return result
+
+    # Step 2: cut the inlier tree while every group keeps at least m samples.
+    # Cuts are nested, so once a group is too small every finer cut is too.
+    linkage_matrix = linkage(squareform(inlier_dist, checks=False), method="average")
+    candidates = []
+    for k in range(2, len(inliers) // min_subtype_size + 1):
+        cut = fcluster(linkage_matrix, t=k, criterion="maxclust")
+        cut_labels, cut_sizes = np.unique(cut, return_counts=True)
+        if len(cut_labels) != k:
+            continue  # tied merge heights: same partition as a smaller k
+        if cut_sizes.min() < min_subtype_size:
+            break
+        silhouette = float(_silhouette_samples(inlier_dist, cut).mean())
+        candidates.append({"k": k, "silhouette": silhouette, "labels": cut})
+
+    best = max(candidates, key=lambda c: c["silhouette"], default=None)
+    result["candidates"] = [{"k": c["k"], "silhouette": c["silhouette"]} for c in candidates]
+    if best is None:
+        return result
+    result["silhouette"] = best["silhouette"]
+    if best["silhouette"] > SILHOUETTE_THRESHOLD:
+        labels[inliers] = best["labels"]
+        result["has_substructure"] = True
+    return result
+
+
 @router.post("/combination-structure-analysis")
 async def combination_structure_analysis(
     request: Request,
@@ -952,8 +1041,7 @@ async def combination_structure_analysis(
     end_value: int = Query(..., description="End position (e.g., 127750000)"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
-    alpha: float = Query(0.7, description="Weight for Jaccard distance in combined metric (default: 0.7)"),
-    min_cluster_size: int = Query(2, description="Min samples for a cluster subtype (default: 2)"),
+    min_cluster_size: int = Query(3, ge=2, description="Minimum subtype size; the effective minimum is max(this, 5% of samples) (default: 3)"),
 ):
     """
     Perform structure analysis for a specific enhancer combination.
@@ -1136,7 +1224,8 @@ async def combination_structure_analysis(
                 "sample_count": 0,
                 "heterogeneity": None,
                 "subtypes": [],
-                "medoids": []
+                "medoids": [],
+                "outlier_sample_indices": [],
             }
         
         if n_samples == 1:
@@ -1157,6 +1246,7 @@ async def combination_structure_analysis(
                     "medoid_sample_index": sample_indices_in_combo[0],
                 }],
                 "medoids": [sample_indices_in_combo[0]],
+                "outlier_sample_indices": [],
                 "total_samples_in_dataset": distance_df.shape[0],
             }
         
@@ -1167,43 +1257,37 @@ async def combination_structure_analysis(
         geo_std[geo_std < 1e-10] = 1.0
         geo_normalized = (geo_matrix - geo_mean) / geo_std
         
-        # Step 2: Structure distances
-        # Jaccard: for this combination, all samples have same E_s, so d_set = 0
-        jaccard_dists = np.zeros((n_samples, n_samples))
+        # Step 2: Structure distances (Euclidean on standardized features, scaled to [0, 1]).
+        # All samples here share the same enhancer set, so no set-distance term is needed.
         geo_dists = squareform(pdist(geo_normalized, "euclidean"))
         geo_max = np.max(geo_dists) if np.max(geo_dists) > 1e-10 else 1.0
         geo_dists_norm = geo_dists / geo_max
-        combined_dists = alpha * jaccard_dists + (1 - alpha) * geo_dists_norm
         
         # Step 3: Heterogeneity H(G)
         triu_indices = np.triu_indices(n_samples, k=1)
-        pair_dists = combined_dists[triu_indices]
+        pair_dists = geo_dists_norm[triu_indices]
         H_G = float(2 * np.sum(pair_dists) / (n_samples * (n_samples - 1))) if n_samples > 1 else 0.0
         
-        # Step 4: Hierarchical clustering (average linkage)
-        linkage_matrix = linkage(squareform(combined_dists), method="average")
-        max_d = np.max(combined_dists)
-        clusters = fcluster(linkage_matrix, t=max(0.01, max_d * 0.3), criterion="distance")
-        unique_labels = np.unique(clusters)
+        # Step 4: Outliers first, then subtypes by average linkage with a silhouette-chosen cut
+        selection = _select_subtypes(geo_dists_norm, min_cluster_size)
+        labels = selection["labels"]
+        outlier_mask = selection["outlier_mask"]
         
-        # Filter subtypes by min_cluster_size
+        subtype_groups = sorted(
+            (np.where(labels == lbl)[0] for lbl in np.unique(labels[~outlier_mask])),
+            key=len,
+            reverse=True,
+        )
         subtype_info = []
-        for lbl in unique_labels:
-            mask = clusters == lbl
-            count = int(np.sum(mask))
-            local_indices = np.where(mask)[0]
-            sub_dists = combined_dists[np.ix_(local_indices, local_indices)]
-            row_sums = np.sum(sub_dists, axis=1)
-            medoid_local_idx = int(np.argmin(row_sums))
-            medoid_global_idx = int(sample_indices_in_combo[local_indices[medoid_local_idx]])
+        for subtype_id, local_indices in enumerate(subtype_groups, start=1):
+            sub_dists = geo_dists_norm[np.ix_(local_indices, local_indices)]
+            medoid_local_idx = int(np.argmin(np.sum(sub_dists, axis=1)))
             subtype_info.append({
-                "subtype_id": int(lbl),
-                "sample_count": count,
+                "subtype_id": subtype_id,
+                "sample_count": int(len(local_indices)),
                 "sample_indices": [int(sample_indices_in_combo[i]) for i in local_indices],
-                "medoid_sample_index": medoid_global_idx,
+                "medoid_sample_index": int(sample_indices_in_combo[local_indices[medoid_local_idx]]),
             })
-        
-        subtype_info.sort(key=lambda x: -x["sample_count"])
         
         return {
             "success": True,
@@ -1217,6 +1301,14 @@ async def combination_structure_analysis(
             },
             "subtypes": subtype_info,
             "medoids": [s["medoid_sample_index"] for s in subtype_info],
+            "outlier_sample_indices": [int(sample_indices_in_combo[i]) for i in np.where(outlier_mask)[0]],
+            "cluster_selection": {
+                "has_substructure": selection["has_substructure"],
+                "silhouette": selection["silhouette"],
+                "silhouette_threshold": SILHOUETTE_THRESHOLD,
+                "min_subtype_size": selection["min_subtype_size"],
+                "candidates": selection["candidates"],
+            },
             "total_samples_in_dataset": distance_df.shape[0],
         }
         

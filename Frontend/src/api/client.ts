@@ -590,6 +590,19 @@ export interface CombinationStructureSubtype {
   medoid_sample_index: number;
 }
 
+export interface CombinationStructureClusterCandidate {
+  k: number;
+  silhouette: number;
+}
+
+export interface CombinationStructureClusterSelection {
+  has_substructure: boolean;
+  silhouette: number | null;
+  silhouette_threshold: number;
+  min_subtype_size: number;
+  candidates: CombinationStructureClusterCandidate[];
+}
+
 export interface CombinationStructureAnalysisResponse {
   success: boolean;
   message?: string;
@@ -603,6 +616,8 @@ export interface CombinationStructureAnalysisResponse {
   };
   subtypes: CombinationStructureSubtype[];
   medoids: number[];
+  outlier_sample_indices?: number[];
+  cluster_selection?: CombinationStructureClusterSelection;
   total_samples_in_dataset?: number;
 }
 
