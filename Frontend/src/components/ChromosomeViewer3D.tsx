@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, useCallback } from "react";
+import { useEffect, useState, useRef, useMemo, useCallback, memo } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
@@ -85,6 +85,23 @@ function findTrackIdByName(tracks: { id: string; name?: string; Target?: string;
 
 /** Top-right control column width; bead-distance heatmap outer box matches this. */
 const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
+// Sample comparison drawer width as a share of the viewer, user-resizable between these bounds
+const COMPARISON_MIN_WIDTH_PCT = 30;
+const COMPARISON_MAX_WIDTH_PCT = 50;
+/**
+ * Resize options for the comparison canvases. r3f drives its ResizeObserver through
+ * debounce.scroll (50ms by default, trailing and self-resetting), so a continuous drag of the
+ * drawer edge never settles long enough to fire and the scene lurches between pauses. 0 turns
+ * the debounce off so the canvas tracks the drawer live.
+ */
+const COMPARISON_CANVAS_RESIZE = { scroll: true, debounce: { scroll: 0, resize: 0 } };
+/** Shared no-op / empty values, so read-only views hand the scene stable props. */
+const NOOP = () => { };
+const NO_BEADS: BeadData[] = [];
+const NO_BEAD_INDICES: number[] = [];
+const NO_COMBO_KEYS: string[] = [];
+/** Formula mode collapses the pipeline to a single synthetic track. */
+const FORMULA_PIPELINE_TRACK_INDICES = [0];
 /** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 
@@ -251,11 +268,25 @@ function matchBeadsToTracks(
     });
 }
 
-// Component to create connected pipeline from all beads
-function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
-    const totalTracks = beads[0]?.trackValues.length || 5;
-    // Use all tracks if enabledTrackIndices is not provided
-    const activeTrackIndices = enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i);
+/** The four buffers that make up one pipeline. Each one owns GPU memory and must be disposed. */
+type PipelineGeometries = {
+    triangleFill: THREE.BufferGeometry;
+    beadHighlight: THREE.BufferGeometry;
+    baselineSkeleton: THREE.BufferGeometry;
+    radarPolygon: THREE.BufferGeometry;
+};
+
+/**
+ * Builds the pipeline geometry. Pure and deliberately outside the component: it samples a
+ * Catmull-Rom curve per track across every bead and computes vertex normals over the result,
+ * so it must run only when its inputs change - not on every render.
+ */
+function buildPipelineGeometries(
+    beads: BeadData[],
+    activeTrackIndices: number[],
+    trackNames?: string[],
+    trackColorOverride?: string,
+): PipelineGeometries | null {
     const numTracks = activeTrackIndices.length;
     const beadRadius = 0.8;
     const maxRadarRadius = 20;
@@ -511,20 +542,55 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
     beadHighlightGeometry.setIndex(highlightIndices);
     beadHighlightGeometry.computeVertexNormals();
 
+    return {
+        triangleFill: triangleFillGeometry,
+        beadHighlight: beadHighlightGeometry,
+        baselineSkeleton: baselineSkeletonGeometry,
+        radarPolygon: radarPolygonGeometry,
+    };
+}
+
+// Component to create connected pipeline from all beads
+const ChromosomePipeline = memo(ChromosomePipelineImpl);
+function ChromosomePipelineImpl({ beads, enabledTrackIndices, trackNames, opacity = 1, trackColorOverride }: { beads: BeadData[]; enabledTrackIndices?: number[]; trackNames?: string[]; opacity?: number; trackColorOverride?: string }) {
+    const totalTracks = beads[0]?.trackValues.length || 5;
+    // Use all tracks if enabledTrackIndices is not provided
+    const activeTrackIndices = useMemo(
+        () => enabledTrackIndices ?? Array.from({ length: totalTracks }, (_, i) => i),
+        [enabledTrackIndices, totalTracks]
+    );
+
+    const geometries = useMemo(
+        () => buildPipelineGeometries(beads, activeTrackIndices, trackNames, trackColorOverride),
+        [beads, activeTrackIndices, trackNames, trackColorOverride]
+    );
+
+    // Free the superseded buffers; without this every rebuild leaked one pipeline's worth of
+    // GPU memory, and the upload of the fresh buffers landed on the next frame.
+    useEffect(() => () => {
+        if (!geometries) return;
+        geometries.triangleFill.dispose();
+        geometries.beadHighlight.dispose();
+        geometries.baselineSkeleton.dispose();
+        geometries.radarPolygon.dispose();
+    }, [geometries]);
+
+    if (!geometries) return null;
+
     return (
         <group>
             {/* Full ribbon – normal track color */}
-            <mesh geometry={triangleFillGeometry}>
+            <mesh geometry={geometries.triangleFill}>
                 <meshBasicMaterial vertexColors transparent opacity={0.8 * opacity} side={THREE.DoubleSide} />
             </mesh>
 
             {/* Per-bead highlight – same ribbon surface, darker color */}
-            <mesh geometry={beadHighlightGeometry}>
+            <mesh geometry={geometries.beadHighlight}>
                 <meshBasicMaterial vertexColors transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide} depthWrite={false} />
             </mesh>
 
             {/* Baseline skeleton connections - white tube between beads */}
-            <mesh geometry={baselineSkeletonGeometry}>
+            <mesh geometry={geometries.baselineSkeleton}>
                 <meshStandardMaterial
                     color="#ffffff"
                     transparent
@@ -535,7 +601,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
             </mesh>
 
             {/* Radar plot polygon outlines - white polygons at each bead */}
-            <lineSegments geometry={radarPolygonGeometry}>
+            <lineSegments geometry={geometries.radarPolygon}>
                 <lineBasicMaterial vertexColors linewidth={3} transparent opacity={0.9 * opacity} />
             </lineSegments>
         </group>
@@ -543,7 +609,9 @@ function ChromosomePipeline({ beads, enabledTrackIndices, trackNames, opacity = 
 }
 
 // Component for Start Marker (Cone shape)
-function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, disablePointerEvents = false }: {
+// Memoized (see BeadSphere) - the declaration below is hoisted, so wrapping it here is fine.
+const StartMarker = memo(StartMarkerImpl);
+function StartMarkerImpl({ position, beadData, onClick, onHover, beadIndex, nextPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -643,7 +711,8 @@ function StartMarker({ position, beadData, onClick, onHover, beadIndex, nextPosi
 }
 
 // Component for End Marker (Cone shape, apex pointing toward previous bead)
-function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPosition, scaleInBox = 1, disablePointerEvents = false }: {
+const EndMarker = memo(EndMarkerImpl);
+function EndMarkerImpl({ position, beadData, onClick, onHover, beadIndex, prevPosition, scaleInBox = 1, disablePointerEvents = false }: {
     position: [number, number, number];
     beadData: BeadData;
     onClick: (bead: BeadData, beadIndex: number) => void;
@@ -742,7 +811,10 @@ function EndMarker({ position, beadData, onClick, onHover, beadIndex, prevPositi
 }
 
 // Component for individual bead spheres with analysis results rendering
-function BeadSphere({
+// Memoized: a scene re-render (hovering one bead, a sibling view updating) would otherwise
+// rebuild every bead mesh in every canvas. Only beads whose own props changed re-render now.
+const BeadSphere = memo(BeadSphereImpl);
+function BeadSphereImpl({
     position,
     beadData,
     isSelected,
@@ -1065,22 +1137,27 @@ function BeadsDisplay({
     const scale = 1; // Fixed scale multiplier as requested
     const lastIndex = beads.length - 1;
 
+    // These were array .includes() run once per bead, i.e. O(beads x highlights) every render.
+    const geneIndexSet = useMemo(() => new Set(genePositions), [genePositions]);
+    const enhancerIndexSet = useMemo(() => new Set(enhancerBeadIndices), [enhancerBeadIndices]);
+    const chromHMMIndexSet = useMemo(() => new Set(chromHMMBeadIndices), [chromHMMBeadIndices]);
+
+    // Stable position tuples, so the memoized bead components can actually skip re-rendering
+    const scaledPositions = useMemo(
+        () => beads.map((b) => [b.position[0] * scale, b.position[1] * scale, b.position[2] * scale] as [number, number, number]),
+        [beads, scale]
+    );
+    const handleBeadHover = onBeadHover ?? NOOP;
+
     return (
         <group>
             {beads.map((bead, index) => {
-                const scaledPosition: [number, number, number] = [
-                    bead.position[0] * scale,
-                    bead.position[1] * scale,
-                    bead.position[2] * scale,
-                ];
+                const scaledPosition = scaledPositions[index];
 
                 // Render special marker for start bead (index 0)
                 if (index === 0) {
                     // Get next bead position for cone direction
-                    const nextBead = beads[1];
-                    const nextScaledPosition: [number, number, number] | undefined = nextBead
-                        ? [nextBead.position[0] * scale, nextBead.position[1] * scale, nextBead.position[2] * scale]
-                        : undefined;
+                    const nextScaledPosition = scaledPositions[1];
 
                     return (
                         <StartMarker
@@ -1088,7 +1165,7 @@ function BeadsDisplay({
                             position={scaledPosition}
                             beadData={bead}
                             onClick={onBeadClick}
-                            onHover={onBeadHover ?? (() => {})}
+                            onHover={handleBeadHover}
                             beadIndex={index}
                             nextPosition={nextScaledPosition}
                             disablePointerEvents={disableBeadPointerEvents}
@@ -1098,10 +1175,7 @@ function BeadsDisplay({
 
                 // Render special marker for end bead (last index)
                 if (index === lastIndex) {
-                    const prevBead = beads[index - 1];
-                    const prevScaledPosition: [number, number, number] | undefined = prevBead
-                        ? [prevBead.position[0] * scale, prevBead.position[1] * scale, prevBead.position[2] * scale]
-                        : undefined;
+                    const prevScaledPosition = scaledPositions[index - 1];
 
                     return (
                         <EndMarker
@@ -1109,7 +1183,7 @@ function BeadsDisplay({
                             position={scaledPosition}
                             beadData={bead}
                             onClick={onBeadClick}
-                            onHover={onBeadHover ?? (() => {})}
+                            onHover={handleBeadHover}
                             beadIndex={index}
                             prevPosition={prevScaledPosition}
                             disablePointerEvents={disableBeadPointerEvents}
@@ -1125,16 +1199,16 @@ function BeadsDisplay({
                         position={scaledPosition}
                         beadData={bead}
                         isSelected={selectedBeadIndex === index}
-                        isGeneHighlighted={genePositions.includes(index)}
-                        isEnhancerHighlighted={enhancerBeadIndices.includes(index)}
-                        isChromHMMHighlighted={chromHMMBeadIndices.includes(index)}
+                        isGeneHighlighted={geneIndexSet.has(index)}
+                        isEnhancerHighlighted={enhancerIndexSet.has(index)}
+                        isChromHMMHighlighted={chromHMMIndexSet.has(index)}
                         beadIndex={index}
                         isHovered={isHovered}
                         showAnalysisResult={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
                         isPromoterAnalysisActive={isPromoterAnalysisActive}
                         onClick={onBeadClick}
-                        onHover={onBeadHover ?? (() => {})}
+                        onHover={handleBeadHover}
                         showAddEnhancerPopup={pendingEnhancerBeadIndex === index}
                         onAddEnhancerConfirm={onAddEnhancerConfirm}
                         onAddEnhancerCancel={onAddEnhancerCancel}
@@ -1184,7 +1258,10 @@ function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[];
 }
 
 // Main 3D scene component
-function ChromosomeScene({
+// Memoized so that a re-render of the viewer panel (a hover in one comparison view, a loading
+// flag, the gamma slider) does not rebuild the scenes of every other canvas on screen.
+const ChromosomeScene = memo(ChromosomeSceneImpl);
+function ChromosomeSceneImpl({
     beads,
     selectedBeadIndex,
     onBeadClick,
@@ -1256,6 +1333,62 @@ function ChromosomeScene({
         }
     }, []);
 
+    // Ring tubes are high-segment-count geometry. Built inline in the JSX below they were
+    // re-allocated and re-uploaded on every render - including the one that orbit start/end
+    // triggers - which is what made rotating the structure hitch.
+    const combinationRings = useMemo(() => {
+        const rings: Array<{ originalIdx: number; geometry: THREE.TubeGeometry }> = [];
+        if (!showAnalysisResult) return rings;
+
+        significantCombinations.forEach((combination, originalIdx) => {
+            // Filter by selected combination keys
+            if (!selectedCombinationKeys.includes(`combo-${originalIdx}`)) return;
+
+            const beadIds = combination.bead_ids;
+
+            // Need at least 2 beads to form a ring
+            if (!beadIds || beadIds.length < 2) return;
+
+            // Get 3D coordinates for all beads in this combination
+            const points = beadIds.map(beadIdx => {
+                if (beadIdx >= beads.length) return null;
+                const bead = beads[beadIdx];
+                if (!bead) return null;
+                return new THREE.Vector3(bead.position[0], bead.position[1], bead.position[2]);
+            }).filter(p => p !== null) as THREE.Vector3[];
+
+            if (points.length < 2) return;
+
+            // For 2 points, create an elliptical loop
+            let curvePoints = points;
+            if (points.length === 2) {
+                const p1 = points[0];
+                const p2 = points[1];
+                const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+                const dir = new THREE.Vector3().subVectors(p2, p1);
+                if (dir.lengthSq() < 1e-10) return;
+                dir.normalize();
+                const perp = new THREE.Vector3(-dir.y, dir.x, dir.z);
+                if (perp.lengthSq() > 1e-10) perp.normalize().multiplyScalar(8);
+                const offset1 = mid.clone().add(perp);
+                const offset2 = mid.clone().sub(perp);
+                curvePoints = [p1, offset1, p2, offset2];
+            }
+
+            const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.2);
+            rings.push({
+                originalIdx,
+                geometry: new THREE.TubeGeometry(curve, curvePoints.length * 64, 1, 16, true),
+            });
+        });
+
+        return rings;
+    }, [showAnalysisResult, significantCombinations, selectedCombinationKeys, beads]);
+
+    useEffect(() => () => {
+        combinationRings.forEach((ring) => ring.geometry.dispose());
+    }, [combinationRings]);
+
     return (
         <>
         <group>
@@ -1296,47 +1429,8 @@ function ChromosomeScene({
             />
 
             {/* Rings for significant combinations from API (filtered by selected combinations) */}
-            {showAnalysisResult && significantCombinations
-                .map((combination, originalIdx) => {
-                    // Filter by selected combination keys
-                    if (!selectedCombinationKeys.includes(`combo-${originalIdx}`)) {
-                        return null;
-                    }
-
-                    const beadIds = combination.bead_ids;
-
-                    // Need at least 2 beads to form a ring
-                    if (!beadIds || beadIds.length < 2) return null;
-
-                    // Get 3D coordinates for all beads in this combination
-                    const points = beadIds.map(beadIdx => {
-                        if (beadIdx >= beads.length) return null;
-                        const bead = beads[beadIdx];
-                        if (!bead) return null;
-                        return new THREE.Vector3(bead.position[0], bead.position[1], bead.position[2]);
-                    }).filter(p => p !== null) as THREE.Vector3[];
-
-                    if (points.length < 2) return null;
-
-                    // For 2 points, create an elliptical loop
-                    let curvePoints = points;
-                    if (points.length === 2) {
-                        const p1 = points[0];
-                        const p2 = points[1];
-                        const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-                        const dir = new THREE.Vector3().subVectors(p2, p1);
-                        if (dir.lengthSq() < 1e-10) return null;
-                        dir.normalize();
-                        const perp = new THREE.Vector3(-dir.y, dir.x, dir.z);
-                        if (perp.lengthSq() > 1e-10) perp.normalize().multiplyScalar(8);
-                        const offset1 = mid.clone().add(perp);
-                        const offset2 = mid.clone().sub(perp);
-                        curvePoints = [p1, offset1, p2, offset2];
-                    }
-
-                    const curve = new THREE.CatmullRomCurve3(curvePoints, true, 'catmullrom', 0.2);
-                    const tubeGeometry = new THREE.TubeGeometry(curve, curvePoints.length * 64, 1, 16, true);
-
+            {combinationRings
+                .map(({ originalIdx, geometry: tubeGeometry }) => {
                     // Use different colors for different combinations
                     // Use originalIdx to ensure consistent color assignment
                     const colors = ['#FF6B9D', '#00FF88', '#FFD700', '#00BFFF', '#FF4500', '#9370DB'];
@@ -1877,6 +1971,13 @@ function ChromosomeViewerPanel({
 
     // Sample comparison states
     const [showSampleComparison, setShowSampleComparison] = useState(false);
+    const viewerContainerRef = useRef<HTMLDivElement>(null);
+    const comparisonDrawerRef = useRef<HTMLDivElement | null>(null);
+    // Drawer resize is deliberately state-free: see handleComparisonResizeStart below.
+    const comparisonWidthPctRef = useRef(COMPARISON_MIN_WIDTH_PCT);
+    const isDraggingComparisonRef = useRef(false);
+    const comparisonResizeRafRef = useRef<number | null>(null);
+    const bodyStyleBeforeResizeRef = useRef<{ cursor: string; userSelect: string } | null>(null);
     const [selectedSamplesData, setSelectedSamplesData] = useState<{ [key: string]: BeadData[] }>({});
     const [loadingSamples, setLoadingSamples] = useState<Set<string>>(new Set());
     const [rankedSamples, setRankedSamples] = useState<RankedSampleEntry[]>([]);
@@ -3058,6 +3159,109 @@ function ChromosomeViewerPanel({
         loadSamples();
     }, [sessionId, showSampleComparison, selectedSubtypeKeys, combinationStructureData, cellLine, chrId, startValue, endValue, trackNames, normalize, encodeTracksDataState, allTrackNames]);
 
+    // Per-combination and per-sample scene inputs, hoisted out of the render loop below. Built
+    // inline they were fresh arrays/closures on every render, which defeated the memo on
+    // ChromosomeScene and made each sample view rebuild whenever anything in the panel changed.
+    const comboSceneInputs = useMemo(() => {
+        const enhancerIndices: Record<number, number[]> = {};
+        const comboKeys: Record<number, string[]> = {};
+        significantCombinations.forEach((combo, idx) => {
+            const beadIds = new Set(combo.bead_ids);
+            enhancerIndices[idx] = enhancerBeadIndices.filter((i) => beadIds.has(i));
+            comboKeys[idx] = [`combo-${idx}`];
+        });
+        return { enhancerIndices, comboKeys };
+    }, [significantCombinations, enhancerBeadIndices]);
+
+    const sampleViewHandlers = useMemo(() => {
+        const handlers: Record<string, { onHover: (beadIndex: number | null) => void; onFirstPaint: () => void }> = {};
+        selectedSubtypeKeys.forEach((key) => {
+            handlers[key] = {
+                onHover: (beadIndex) => setHoveredBead(beadIndex != null ? { viewKey: key, beadIndex } : null),
+                onFirstPaint: () => setLoadingSamples((prev) => {
+                    const next = new Set(prev);
+                    next.delete(key);
+                    return next;
+                }),
+            };
+        });
+        return handlers;
+    }, [selectedSubtypeKeys]);
+
+    // Drag to resize the sample comparison drawer.
+    //
+    // The width is driven by the --comparison-width CSS variable and written straight to the DOM
+    // rather than held in state: a setState per pointermove re-renders this whole panel, which
+    // rebuilds the ChromosomeScene props (comboEnhancerBeadIndices et al. are fresh arrays each
+    // render) and makes the drag visibly stutter. Writes are coalesced into one per frame.
+    const applyComparisonWidth = useCallback(() => {
+        comparisonResizeRafRef.current = null;
+        comparisonDrawerRef.current?.style.setProperty("--comparison-width", `${comparisonWidthPctRef.current}%`);
+    }, []);
+
+    // Callback ref so a remounted drawer keeps the width the user dragged it to
+    const attachComparisonDrawer = useCallback((node: HTMLDivElement | null) => {
+        comparisonDrawerRef.current = node;
+        node?.style.setProperty("--comparison-width", `${comparisonWidthPctRef.current}%`);
+    }, []);
+
+    // Nothing here touches state either: a setState on pointerdown re-renders the panel and
+    // rebuilds every ChromosomeScene, which is what made the first drag of a gesture stutter.
+    // The active styling is a class toggle, and the drag cursor goes on <body> so it survives
+    // the pointer travelling over the canvases. Pointer capture keeps the moves on the handle.
+    const handleComparisonResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        isDraggingComparisonRef.current = true;
+        e.currentTarget.classList.add("is-resizing");
+        bodyStyleBeforeResizeRef.current = {
+            cursor: document.body.style.cursor,
+            userSelect: document.body.style.userSelect,
+        };
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+    }, []);
+
+    const handleComparisonResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+        if (!isDraggingComparisonRef.current) return;
+        const rect = viewerContainerRef.current?.getBoundingClientRect();
+        if (!rect || rect.width === 0) return;
+        const pct = ((e.clientX - rect.left) / rect.width) * 100;
+        comparisonWidthPctRef.current = Math.min(COMPARISON_MAX_WIDTH_PCT, Math.max(COMPARISON_MIN_WIDTH_PCT, pct));
+        if (comparisonResizeRafRef.current == null) {
+            comparisonResizeRafRef.current = requestAnimationFrame(applyComparisonWidth);
+        }
+    }, [applyComparisonWidth]);
+
+    const restoreBodyAfterResize = useCallback(() => {
+        const prev = bodyStyleBeforeResizeRef.current;
+        if (!prev) return;
+        bodyStyleBeforeResizeRef.current = null;
+        document.body.style.cursor = prev.cursor;
+        document.body.style.userSelect = prev.userSelect;
+    }, []);
+
+    const handleComparisonResizeEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+        isDraggingComparisonRef.current = false;
+        e.currentTarget.classList.remove("is-resizing");
+        if (comparisonResizeRafRef.current != null) {
+            cancelAnimationFrame(comparisonResizeRafRef.current);
+            comparisonResizeRafRef.current = null;
+        }
+        applyComparisonWidth();
+        restoreBodyAfterResize();
+    }, [applyComparisonWidth, restoreBodyAfterResize]);
+
+    // Unmounting mid-drag would otherwise leave the resize cursor stuck on <body>
+    useEffect(() => () => {
+        if (comparisonResizeRafRef.current != null) cancelAnimationFrame(comparisonResizeRafRef.current);
+        restoreBodyAfterResize();
+    }, [restoreBodyAfterResize]);
+
     // Handle show sample comparison button click
     const handleShowSampleComparison = useCallback(() => {
         if (selectedSubtypeKeys.size === 0) {
@@ -3433,7 +3637,7 @@ function ChromosomeViewerPanel({
 
     // Pipeline display: use formula score beads when must/not have tracks, else gamma-enhanced original beads
     const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
-    const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
+    const pipelineEnabledTrackIndices = isFormulaMode ? FORMULA_PIPELINE_TRACK_INDICES : enabledTrackIndices;
 
     if (error) {
         return (
@@ -3453,7 +3657,7 @@ function ChromosomeViewerPanel({
     }
 
     return (
-        <div style={{ width: "100%", height: "100%", position: "relative", minHeight: 0, overflow: "hidden" }}>
+        <div ref={viewerContainerRef} style={{ width: "100%", height: "100%", position: "relative", minHeight: 0, overflow: "hidden" }}>
             {/* Main View */}
             <div style={{ width: "100%", height: "100%", position: "relative", minHeight: 0 }}>
                 {showCloseButton && onClose && (
@@ -3528,7 +3732,7 @@ function ChromosomeViewerPanel({
                 )}
                 <Canvas
                     camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                    style={{ background: "#0a1929", width: "100%", height: "100%" }}
+                    style={{ background: "#0a1929", width: "100%", height: "100%", isolation: "isolate" }}
                 >
                     <ChromosomeScene
                         beads={beads}
@@ -3582,15 +3786,16 @@ function ChromosomeViewerPanel({
                 />
                 </>
                 )}
-            {/* Sample Comparison Panel - overlay with transform, 30% of main view width */}
+            {/* Sample Comparison Panel - overlay with transform, resizable 30%-50% of main view width */}
             {selectedSubtypeKeys.size > 0 && (
                 <div
+                    ref={attachComparisonDrawer}
+                    className="sample-comparison-drawer"
                     style={{
                         position: "absolute",
                         left: 0,
                         top: 0,
                         bottom: 0,
-                        width: "30%",
                         minWidth: "200px",
                         zIndex: 10,
                         transform: showSampleComparison ? "translateX(0)" : "translateX(-100%)",
@@ -3633,7 +3838,6 @@ function ChromosomeViewerPanel({
                         if (!resolved) return null;
 
                         const { comboIdx, sampleId, isOutlier } = resolved;
-                        const comboKey = `combo-${comboIdx}`;
 
                         const sampleBeads = selectedSamplesDataWithGamma[key];
                         const isLoading = loadingSamples.has(key);
@@ -3642,12 +3846,12 @@ function ChromosomeViewerPanel({
                         const combo = significantCombinations[comboIdx];
 
                         // Filter enhancer indices to only those belonging to this combination's beads
-                        const comboEnhancerBeadIndices = combo
-                            ? enhancerBeadIndices.filter(idx => combo.bead_ids.includes(idx))
-                            : [];
+                        const comboEnhancerBeadIndices = comboSceneInputs.enhancerIndices[comboIdx] ?? NO_BEAD_INDICES;
 
                         // Only show this combination's orbit ring
-                        const comboOnlyKeys = [comboKey];
+                        const comboOnlyKeys = comboSceneInputs.comboKeys[comboIdx] ?? NO_COMBO_KEYS;
+
+                        const viewHandlers = sampleViewHandlers[key];
 
                         return (
                             <div
@@ -3675,19 +3879,26 @@ function ChromosomeViewerPanel({
                                     color: "#fff",
                                     pointerEvents: "none",
                                     display: "flex",
-                                    flexDirection: "column",
-                                    gap: "2px",
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "8px",
                                 }}>
-                                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                    <span style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0, whiteSpace: "nowrap" }}>
                                         Sample {sampleId}
                                         {isOutlier && <OutlierTag />}
                                     </span>
                                     {combo && (
-                                        <>
-                                            <span style={{ color: "rgba(255,255,255,0.65)" }}>
-                                                k={combo.k} · Beads: [{combo.bead_ids.join(', ')}]
-                                            </span>
-                                        </>
+                                        <span style={{
+                                            color: "rgba(255,255,255,0.65)",
+                                            minWidth: 0,
+                                            overflow: "hidden",
+                                            textOverflow: "ellipsis",
+                                            whiteSpace: "nowrap",
+                                            textAlign: "right",
+                                        }}>
+                                            k={combo.k} · Beads: [{combo.bead_ids.join(', ')}]
+                                        </span>
                                     )}
                                 </div>
 
@@ -3695,13 +3906,14 @@ function ChromosomeViewerPanel({
                                 <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
                                     <Canvas
                                         camera={{ position: [0, 0, 100], fov: 60, near: 0.1, far: 10000 }}
-                                        style={{ width: "100%", height: "100%", background: "#0a1929" }}
+                                        style={{ width: "100%", height: "100%", background: "#0a1929", isolation: "isolate" }}
+                                        resize={COMPARISON_CANVAS_RESIZE}
                                     >
                                         <ChromosomeScene
-                                            beads={sampleBeads ?? []}
+                                            beads={sampleBeads ?? NO_BEADS}
                                             selectedBeadIndex={null}
-                                            onBeadClick={() => { }}
-                                            onBeadHover={(idx) => setHoveredBead(idx != null ? { viewKey: key, beadIndex: idx } : null)}
+                                            onBeadClick={NOOP}
+                                            onBeadHover={viewHandlers?.onHover}
                                             hoveredBeadIndex={hoveredBead?.viewKey === key ? hoveredBead.beadIndex : null}
                                             genePositions={genePositions}
                                             enhancerBeadIndices={comboEnhancerBeadIndices}
@@ -3718,11 +3930,11 @@ function ChromosomeViewerPanel({
                                                 enabledTrackIndices={enabledTrackIndices}
                                                 pipelineOpacity={pipelineOpacity}
                                                 pendingEnhancerBeadIndex={null}
-                                                onAddEnhancerConfirm={() => { }}
-                                                onAddEnhancerCancel={() => { }}
+                                                onAddEnhancerConfirm={NOOP}
+                                                onAddEnhancerCancel={NOOP}
                                                 tssPosition={tssPosition}
                                                 highlightedTADRange={highlightedTADByView[key] || null}
-                                                onFirstPaint={() => setLoadingSamples(prev => { const n = new Set(prev); n.delete(key); return n; })}
+                                                onFirstPaint={viewHandlers?.onFirstPaint}
                                             />
                                     </Canvas>
                                     {sampleBeads && sampleBeads.length > 0 && (
@@ -3784,6 +3996,29 @@ function ChromosomeViewerPanel({
                             </div>
                         );
                     })}
+
+                    {/* Right-edge drag handle: resizes the drawer between 30% and 50%.
+                        Only mounted while open - the closed drawer is translated off-screen and
+                        its right edge would otherwise leave a grab strip on the main view. */}
+                    {showSampleComparison && (
+                    <div
+                        className="comparison-resize-handle"
+                        onPointerDown={handleComparisonResizeStart}
+                        onPointerMove={handleComparisonResizeMove}
+                        onPointerUp={handleComparisonResizeEnd}
+                        onPointerCancel={handleComparisonResizeEnd}
+                        style={{
+                            position: "absolute",
+                            top: 0,
+                            bottom: 0,
+                            right: "-5px",
+                            width: "10px",
+                            zIndex: 30,
+                            cursor: "col-resize",
+                            touchAction: "none",
+                        }}
+                    />
+                    )}
                 </div>
             )}
 

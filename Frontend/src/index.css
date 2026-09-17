@@ -317,3 +317,22 @@ button:focus-visible {
   border-radius: 50%;
   animation: loadingSpin 0.9s linear infinite;
 }
+
+/* Sample comparison drawer width. Driven by a CSS variable so the resize handle can update
+   it without going through React. Keep the default in sync with COMPARISON_MIN_WIDTH_PCT. */
+.sample-comparison-drawer {
+  --comparison-width: 30%;
+  width: var(--comparison-width);
+}
+
+/* Sample comparison drawer resize handle - invisible until hovered/dragged */
+.comparison-resize-handle {
+  background: transparent;
+  transition: background 0.15s ease;
+}
+.comparison-resize-handle:hover {
+  background: rgba(96, 165, 250, 0.35);
+}
+.comparison-resize-handle.is-resizing {
+  background: rgba(96, 165, 250, 0.55);
+}
