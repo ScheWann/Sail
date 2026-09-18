@@ -967,6 +967,26 @@ _CALIBRATION_CACHE: Dict[Any, Dict[str, Any]] = {}
 _CALIBRATION_CACHE_LIMIT = 256
 
 
+def _geometric_features(ep: np.ndarray, ee: np.ndarray) -> np.ndarray:
+    """
+    The 7-element geometry summary, for a whole block of samples at once.
+
+    Six order statistics of the enhancer-promoter distances plus the mean enhancer-enhancer
+    distance. Shared by the endpoint and by the permutation null below, so the null cannot
+    drift away from the features it is meant to be a null for.
+    """
+    n = ep.shape[0]
+    return np.column_stack([
+        ep.min(axis=1),
+        ep.mean(axis=1),
+        ep.std(axis=1) if ep.shape[1] > 1 else np.zeros(n),
+        np.percentile(ep, 10, axis=1),
+        np.percentile(ep, 50, axis=1),
+        np.percentile(ep, 90, axis=1),
+        ee.mean(axis=1) if ee.shape[1] else np.zeros(n),
+    ])
+
+
 def _standardize(features: np.ndarray) -> np.ndarray:
     spread = features.std(axis=0)
     return (features - features.mean(axis=0)) / np.where(spread < 1e-10, 1.0, spread)
@@ -1079,31 +1099,22 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     return result
 
 
-def _null_threshold(features: np.ndarray, min_cluster_size: int) -> Dict[str, Any]:
+def _null_quantile(draw_one, min_subtype_size: int):
     """
-    The silhouette a structure-free cloud of the same shape reaches, at NULL_QUANTILE.
+    NULL_QUANTILE of the best silhouette reached over structure-free draws from draw_one().
 
-    The reference is a Gaussian matched to the mean and covariance of the standardized
-    features, so it is unimodal by construction and every cut of it is a cut through one
-    cloud. Each draw goes through the whole selection - outlier removal, linkage, the
-    size-constrained k search, the maximum over k - so the quantile absorbs the optimism of
-    maximising over k, which is most of what makes 0.25 too low.
+    Every draw runs the whole selection - outlier removal, linkage, the size-constrained k
+    search, the maximum over k - so the quantile absorbs the optimism of maximising over k,
+    which is most of what makes a fixed 0.25 too low. Draws are budgeted by measured cost:
+    they are expensive exactly where the null is tight enough to need few of them.
 
-    Returns SILHOUETTE_THRESHOLD with calibrated=False when the null almost never yields an
-    admissible cut, since the quantile is then estimated from too little.
+    Returns (quantile or None, draws, draws that yielded an admissible cut).
     """
-    n = features.shape[0]
-    min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
-    standardized = _standardize(features)
-    eigenvalues, eigenvectors = np.linalg.eigh(np.cov(standardized, rowvar=False))
-    factor = eigenvectors @ np.diag(np.sqrt(np.clip(eigenvalues, 0.0, None)))
-
-    rng = np.random.default_rng(CALIBRATION_SEED)
     reached = []
     drawn, budget = 0, NULL_MAX_DRAWS
     started = time.perf_counter()
     while drawn < budget:
-        dist = _structure_distance(rng.standard_normal(features.shape) @ factor.T)
+        dist = _structure_distance(draw_one())
         inliers = np.where(~_flag_outliers(dist, min_subtype_size))[0]
         best = _best_cut(dist[np.ix_(inliers, inliers)], min_subtype_size)
         if best is not None:
@@ -1113,12 +1124,72 @@ def _null_threshold(features: np.ndarray, min_cluster_size: int) -> Dict[str, An
             per_draw = max(time.perf_counter() - started, 1e-6)
             budget = int(np.clip(CALIBRATION_BUDGET_SECONDS / per_draw,
                                  NULL_MIN_DRAWS, NULL_MAX_DRAWS))
-
     if len(reached) < NULL_MIN_DRAWS // 2:
-        return {"silhouette_threshold": SILHOUETTE_THRESHOLD, "calibrated": False,
-                "null_draws": drawn, "null_cuts_found": len(reached)}
-    return {"silhouette_threshold": float(np.percentile(reached, NULL_QUANTILE)),
-            "calibrated": True, "null_draws": drawn, "null_cuts_found": len(reached)}
+        return None, drawn, len(reached)  # too few cuts to place a quantile
+    return float(np.percentile(reached, NULL_QUANTILE)), drawn, len(reached)
+
+
+def _null_threshold(features: np.ndarray, ep_block: np.ndarray, ee_block: np.ndarray,
+                    min_cluster_size: int) -> Dict[str, Any]:
+    """
+    The silhouette structure-free data reaches under this same search, at NULL_QUANTILE.
+
+    Two references are used and the stricter wins, because each leaves a hole the other
+    covers:
+
+    - unimodal: a Gaussian matched to the mean and covariance of the standardized features.
+      It keeps the correlation between features and has a single mode, so it asks whether an
+      accepted cut reflects real multimodality or is just a cut through one elongated cloud.
+    - independent_contacts: each distance column permuted across samples, with the features
+      rebuilt from the permuted distances. It keeps every marginal exactly, including the
+      ensemble's heavy quantisation, so it asks whether the subtypes reflect contacts that
+      vary together. The Gaussian cannot ask this: it produces no duplicate samples, while
+      the real data has many, and duplicates alone drive the silhouette to 1.0.
+
+    The permutation null is skipped for a combination with only one distance column - a
+    single enhancer and no enhancer-enhancer pair. Permuting one column only reorders the
+    samples, so the "null" is the observed data again, its quantile equals the observed
+    silhouette, and the strict comparison below would reject every such combination.
+
+    Falls back to SILHOUETTE_THRESHOLD only when neither null yields enough admissible cuts
+    to place a quantile, which happens when the samples collapse onto one geometry - and
+    then the real data has no admissible cut either.
+    """
+    n = features.shape[0]
+    min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
+    permutable = ep_block.shape[1] + ee_block.shape[1]
+    rng = np.random.default_rng(CALIBRATION_SEED)
+
+    standardized = _standardize(features)
+    eigenvalues, eigenvectors = np.linalg.eigh(np.cov(standardized, rowvar=False))
+    factor = eigenvectors @ np.diag(np.sqrt(np.clip(eigenvalues, 0.0, None)))
+
+    def unimodal():
+        return rng.standard_normal(features.shape) @ factor.T
+
+    def independent_contacts():
+        shuffle = lambda block: np.column_stack(
+            [rng.permutation(block[:, j]) for j in range(block.shape[1])])
+        return _geometric_features(shuffle(ep_block),
+                                   shuffle(ee_block) if ee_block.shape[1] else ee_block)
+
+    samplers = [("unimodal", unimodal)]
+    if permutable >= 2:
+        samplers.append(("independent_contacts", independent_contacts))
+
+    quantiles, draws, cuts = {}, {}, {}
+    for name, sampler in samplers:
+        quantiles[name], draws[name], cuts[name] = _null_quantile(sampler, min_subtype_size)
+
+    usable = [q for q in quantiles.values() if q is not None]
+    return {
+        "silhouette_threshold": max(usable) if usable else SILHOUETTE_THRESHOLD,
+        "calibrated": bool(usable),
+        "null_quantiles": {k: (None if v is None else round(v, 4))
+                           for k, v in quantiles.items()},
+        "null_draws": draws,
+        "null_cuts_found": cuts,
+    }
 
 
 def _subtype_stability(features: np.ndarray, groups: List[np.ndarray], min_cluster_size: int,
@@ -1372,6 +1443,8 @@ async def combination_structure_analysis(
                 "E_s": list(combo_enhancer_indices),
                 "geometric": geo_vec,
                 "ep_distances": ep_dists.tolist(),
+                # kept raw so the permutation null can rebuild the features from them
+                "ee_distances": ee_dists,
             })
         
         n_samples = len(sample_indices_in_combo)
@@ -1413,7 +1486,11 @@ async def combination_structure_analysis(
             }
         
         # Normalize geometric vectors for distance computation
-        geo_matrix = np.array([s["geometric"] for s in structure_data])
+        # Every sample here realises the same enhancer set, so both blocks are rectangular.
+        ep_block = np.asarray([s["ep_distances"] for s in structure_data], dtype=float)
+        ee_block = np.asarray([s["ee_distances"] for s in structure_data], dtype=float)
+        ee_block = ee_block.reshape(n_samples, -1)
+        geo_matrix = _geometric_features(ep_block, ee_block)
         geo_mean = np.mean(geo_matrix, axis=0)
         geo_std = np.std(geo_matrix, axis=0)
         geo_std[geo_std < 1e-10] = 1.0
@@ -1433,10 +1510,11 @@ async def combination_structure_analysis(
                      tuple(sorted(bead_ids)), min_cluster_size, n_samples)
         cached = _cached_calibration(cache_key) if validate else {}
         if validate and "threshold" not in cached:
-            cached["threshold"] = _null_threshold(geo_matrix, min_cluster_size)
+            cached["threshold"] = _null_threshold(geo_matrix, ep_block, ee_block,
+                                                  min_cluster_size)
         calibration = cached.get("threshold") or {
             "silhouette_threshold": SILHOUETTE_THRESHOLD, "calibrated": False,
-            "null_draws": 0, "null_cuts_found": 0,
+            "null_quantiles": {}, "null_draws": {}, "null_cuts_found": {},
         }
 
         selection = _select_subtypes(geo_dists_norm, min_cluster_size,
@@ -1504,6 +1582,7 @@ async def combination_structure_analysis(
                 "threshold_source": ("null_quantile" if calibration["calibrated"]
                                      else "fixed_fallback"),
                 "null_quantile": NULL_QUANTILE,
+                "null_quantiles": calibration["null_quantiles"],
                 "null_draws": calibration["null_draws"],
                 "null_cuts_found": calibration["null_cuts_found"],
                 "min_subtype_size": selection["min_subtype_size"],

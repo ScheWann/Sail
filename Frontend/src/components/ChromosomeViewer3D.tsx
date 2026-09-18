@@ -4333,7 +4333,7 @@ function ChromosomeViewerPanel({
 
             {/* Right side: operation controls + radar plot - overlay on main view */}
             <div
-                    className={showCloseButton ? "control-panel-fade-in" : undefined}
+                    className={showCloseButton ? "control-panel-fade-in panel-scroll" : "panel-scroll"}
                     style={{
                         position: "absolute",
                         top: "10px",
@@ -4350,6 +4350,7 @@ function ChromosomeViewerPanel({
                 >
                 {/* Gene Selector / Operation controls */}
                 <div
+                    className="panel-scroll"
                     style={{
                         width: "100%",
                         boxSizing: "border-box",
@@ -4534,6 +4535,7 @@ function ChromosomeViewerPanel({
                             return (
                                 <>
                                     <div
+                                        className="panel-scroll"
                                         style={{
                                             marginTop: "8px",
                                             maxHeight: "200px",
@@ -4998,9 +5000,7 @@ function ChromosomeViewerPanel({
                                                 overflowY: "auto",
                                                 overflowX: "hidden",
                                                 marginBottom: "5px",
-                                                scrollbarWidth: "none",
-                                                msOverflowStyle: "none",
-                                            }} className="hide-scrollbar">
+                                            }} className="panel-scroll">
                                                 <ConfigProvider
                                                     theme={{
                                                         components: {
@@ -5164,7 +5164,7 @@ function ChromosomeViewerPanel({
                                             </div>
 
                                             {/* Combination Tree Selection */}
-                                            <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" }} className="hide-scrollbar">
+                                            <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden" }} className="panel-scroll">
                                                 <div style={{ position: "sticky", top: 0, zIndex: 1, marginBottom: "8px", paddingBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(30, 41, 59, 0.98)" }}>
                                                     <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
                                                     <ConfigProvider
@@ -5527,6 +5527,49 @@ function ChromosomeViewerPanel({
 }
 
 // Wrapper: header + split layout + one or two ChromosomeViewerPanels
+/** Idle time before a panel scrollbar fades out. */
+const SCROLLBAR_IDLE_FADE_MS = 1000;
+
+/**
+ * Fades the panel scrollbars out once their list stops scrolling.
+ *
+ * CSS has no ":scrolling" state, so the visible state is a class. One delegated listener covers
+ * every .panel-scroll on the page, present or future - scroll events do not bubble, hence the
+ * capture phase. antd's own virtual lists are not handled here: rc-virtual-list already hides its
+ * scrollbar three seconds after scrolling stops.
+ */
+function useFadingScrollbars() {
+    useEffect(() => {
+        const timers = new Map<HTMLElement, number>();
+
+        const clear = (el: HTMLElement) => {
+            const pending = timers.get(el);
+            if (pending !== undefined) window.clearTimeout(pending);
+        };
+
+        const onScroll = (event: Event) => {
+            const el = event.target;
+            if (!(el instanceof HTMLElement) || !el.classList.contains("panel-scroll")) return;
+            clear(el);
+            el.classList.add("is-scrolling");
+            timers.set(el, window.setTimeout(() => {
+                el.classList.remove("is-scrolling");
+                timers.delete(el);
+            }, SCROLLBAR_IDLE_FADE_MS));
+        };
+
+        document.addEventListener("scroll", onScroll, true);
+        return () => {
+            document.removeEventListener("scroll", onScroll, true);
+            timers.forEach((id, el) => {
+                window.clearTimeout(id);
+                el.classList.remove("is-scrolling");
+            });
+            timers.clear();
+        };
+    }, []);
+}
+
 export default function ChromosomeViewer3D({
     sessionId,
     resolution,
@@ -5538,6 +5581,7 @@ export default function ChromosomeViewer3D({
     trackNames = ["DNase", "H3K4me1", "H3K4me3", "H3K27ac", "H3K27me3", "RNASeq"],
     normalize = true,
 }: ChromosomeViewerProps) {
+    useFadingScrollbars();
     const navigate = useNavigate();
     const [uploadModalOpen, setUploadModalOpen] = useState(false);
     const [uploadedSessions, setUploadedSessions] = useState<Array<{

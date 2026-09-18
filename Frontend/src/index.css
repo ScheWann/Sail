@@ -336,3 +336,49 @@ button:focus-visible {
 .comparison-resize-handle.is-resizing {
   background: rgba(96, 165, 250, 0.55);
 }
+
+/* Slim scrollbar for the dark control-panel lists, so they read like the antd dropdown
+   lists beside them instead of scrolling with no visible affordance. */
+.panel-scroll {
+  scrollbar-width: thin;
+  /* Firefox cannot transition scrollbar-color, so it gets the resting colour outright. */
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+}
+.panel-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+/* Idle: invisible. The track still reserves its width, so nothing reflows as it fades. */
+.panel-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.45s ease;
+}
+/* Shown while scrolling (class set from useFadingScrollbars) and on hover, so a scrollable
+   list still advertises itself when the pointer is over it. */
+.panel-scroll.is-scrolling::-webkit-scrollbar-thumb,
+.panel-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.5);
+  background-clip: padding-box;
+}
+.panel-scroll:hover::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.75);
+  background-clip: padding-box;
+}
+
+/* antd's Select dropdowns and the combination Tree scroll with rc-virtual-list, which draws its
+   own scrollbar instead of the browser's. Its thumb sets the colour inline as
+   background: var(--rc-virtual-list-scrollbar-bg, ...), and the element's class prefix differs per
+   component (ant-tree-list-scrollbar, ...), so the variable is the only reliable hook. antd
+   re-declares it on .ant-tree / .ant-list / tables, hence !important rather than a race on
+   stylesheet order. */
+:root,
+.ant-tree,
+.ant-list,
+.ant-table-wrapper {
+  --rc-virtual-list-scrollbar-bg: rgba(148, 163, 184, 0.5) !important;
+}
