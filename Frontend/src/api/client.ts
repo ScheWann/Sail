@@ -585,6 +585,8 @@ export interface EnhancerPromoterAnalysisResponse {
 
 export type SubtypeStabilityLabel = "stable" | "borderline" | "unstable" | "not_estimated";
 
+export type NullModel = "unimodal" | "independent_contacts";
+
 export interface CombinationStructureSubtype {
   subtype_id: number;
   sample_count: number;
@@ -611,8 +613,10 @@ export interface CombinationStructureClusterSelection {
   threshold_calibrated?: boolean;
   threshold_source?: "null_quantile" | "fixed_fallback";
   null_quantile?: number;
-  null_draws?: number;
-  null_cuts_found?: number;
+  /** Per null model; the threshold is the stricter of the two. */
+  null_quantiles?: Partial<Record<NullModel, number | null>>;
+  null_draws?: Partial<Record<NullModel, number>>;
+  null_cuts_found?: Partial<Record<NullModel, number>>;
   min_subtype_size: number;
   candidates: CombinationStructureClusterCandidate[];
   stability_thresholds?: { stable: number; borderline: number };

@@ -106,9 +106,8 @@ const SKIP_RAYCAST = () => { };
 const MESH_RAYCAST = THREE.Mesh.prototype.raycast;
 const INSTANCED_MESH_RAYCAST = THREE.InstancedMesh.prototype.raycast;
 
-// Bead appearance. Radius and colour vary per bead and ride along as instance attributes; the
-// only material-level difference is the dimming applied in promoter-analysis mode, which is why
-// all beads fit into exactly two instanced draw calls.
+// Bead appearance. Radius and colour vary per bead and ride along as instance attributes, and
+// nothing varies at the material level, so every bead fits into a single instanced draw call.
 const BEAD_BASE_RADIUS = 3.5;
 const BEAD_ENLARGED_RADIUS = BEAD_BASE_RADIUS * 3;
 const BEAD_COLOR_DEFAULT = "#FFFFFF";
@@ -116,12 +115,13 @@ const BEAD_COLOR_HIGHLIGHT = "#D8A865"; // selected, hovered, or enhancer
 const BEAD_COLOR_GENE = "#ffafcc";      // gene / TSS (promoter)
 const BEAD_COLOR_CHROMHMM = "#0077b6";
 /**
- * How long to keep requesting frames after the last OrbitControls change, in ms. Covers the gap
- * between input events and the damped tail; see CenteredOrbitControls.
+ * Threshold for treating the camera as still. Same value three's own OrbitControls uses to decide
+ * whether a change is worth reporting, so "moving" here means exactly what it means there.
  */
-const ORBIT_FRAME_GRACE_MS = 500;
+const CAMERA_REST_EPS = 0.000001;
+/** Frames to keep painting after the camera settles, so the resting pose is definitely shown. */
+const CAMERA_REST_FRAMES = 2;
 const BEAD_OPAQUE_OPACITY = 0.9;
-const BEAD_DIMMED_OPACITY = 0.15;
 /** Canvas side length so heatmap container (1px border + 6px padding each side) equals {@link VIEWER_RIGHT_PANEL_WIDTH_PX}. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 
@@ -845,14 +845,12 @@ type BeadInstance = { beadIndex: number; radius: number; color: string };
 function BeadInstancedGroup({
     instances,
     beads,
-    dimmed,
     onBeadClick,
     onBeadHover,
     disablePointerEvents,
 }: {
     instances: BeadInstance[];
     beads: BeadData[];
-    dimmed: boolean;
     onBeadClick: (bead: BeadData, beadIndex: number) => void;
     onBeadHover: (beadIndex: number | null) => void;
     disablePointerEvents: boolean;
@@ -900,8 +898,7 @@ function BeadInstancedGroup({
         >
             <sphereGeometry args={[1, 16, 16]} />
             <meshStandardMaterial
-                transparent={dimmed}
-                opacity={dimmed ? BEAD_DIMMED_OPACITY : BEAD_OPAQUE_OPACITY}
+                opacity={BEAD_OPAQUE_OPACITY}
                 metalness={0.3}
                 roughness={0.1}
             />
@@ -1159,11 +1156,9 @@ function BeadsDisplay({
     const enhancerIndexSet = useMemo(() => new Set(enhancerBeadIndices), [enhancerBeadIndices]);
     const chromHMMIndexSet = useMemo(() => new Set(chromHMMBeadIndices), [chromHMMBeadIndices]);
 
-    // First and last bead are drawn as cones, everything between them is instanced. The split is
-    // by material variant, since opacity cannot vary per instance.
-    const { opaqueInstances, dimmedInstances, radiiByBeadIndex } = useMemo(() => {
-        const opaque: BeadInstance[] = [];
-        const dimmed: BeadInstance[] = [];
+    // First and last bead are drawn as cones, everything between them is instanced.
+    const { beadInstances, radiiByBeadIndex } = useMemo(() => {
+        const instances: BeadInstance[] = [];
         const radii = new Map<number, number>();
 
         for (let index = 1; index < lastIndex; index++) {
@@ -1197,13 +1192,10 @@ function BeadsDisplay({
             }
 
             radii.set(index, radius);
-
-            const isDimmed = isPromoterAnalysisActive && showAnalysisResult
-                && !isEnhancerHighlighted && !isGeneHighlighted && !isChromHMMHighlighted;
-            (isDimmed ? dimmed : opaque).push({ beadIndex: index, radius, color });
+            instances.push({ beadIndex: index, radius, color });
         }
 
-        return { opaqueInstances: opaque, dimmedInstances: dimmed, radiiByBeadIndex: radii };
+        return { beadInstances: instances, radiiByBeadIndex: radii };
     }, [
         lastIndex,
         selectedBeadIndex,
@@ -1260,17 +1252,8 @@ function BeadsDisplay({
             )}
 
             <BeadInstancedGroup
-                instances={opaqueInstances}
+                instances={beadInstances}
                 beads={beads}
-                dimmed={false}
-                onBeadClick={onBeadClick}
-                onBeadHover={handleBeadHover}
-                disablePointerEvents={disableBeadPointerEvents}
-            />
-            <BeadInstancedGroup
-                instances={dimmedInstances}
-                beads={beads}
-                dimmed={true}
                 onBeadClick={onBeadClick}
                 onBeadHover={handleBeadHover}
                 disablePointerEvents={disableBeadPointerEvents}
@@ -1325,17 +1308,50 @@ function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[];
     orbitingChangeRef.current = onOrbitingChange;
 
     const invalidate = useThree((state) => state.invalidate);
-    const lastChangeRef = useRef(0);
+    const camera = useThree((state) => state.camera);
+    const gestureActiveRef = useRef(false);
+    const lastCameraRef = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; zoom: number } | null>(null);
+    const restFramesRef = useRef(0);
 
-    // Under frameloop="demand" drei requests the next frame only from OrbitControls' "change"
-    // event, and update() goes quiet as soon as damping settles to within its epsilon. A frame
-    // landing in a gap between input events therefore ends the chain, which reads as a single
-    // dropped frame in an otherwise smooth interaction. Gating on start/end is not enough:
-    // three fires both synchronously around its wheel handler, so the whole damped zoom runs
-    // outside any gesture. Requesting frames for a short window after the last change covers
-    // rotate, pan and zoom alike, and lapses on its own once the camera comes to rest.
+    // Frame pacing under frameloop="demand".
+    //
+    // drei only asks for a frame from OrbitControls' "change" event, and update() goes quiet the
+    // moment damping settles within its epsilon - so relying on that alone drops frames whenever
+    // one lands in a gap between input events. Wall-clock grace windows paper over it but cannot
+    // tell "still moving" from "already stopped", which is worst exactly where the motion is
+    // slowest: the tail of a spin.
+    //
+    // Instead: paint continuously for the whole gesture, and afterwards for as long as the camera
+    // is actually still moving, plus a couple of frames so the resting pose is painted. Zoom needs
+    // the second half on its own, because three fires start and end synchronously around its wheel
+    // handler and the damped zoom happens entirely after that.
     useFrame(() => {
-        if (performance.now() - lastChangeRef.current < ORBIT_FRAME_GRACE_MS) invalidate();
+        const last = lastCameraRef.current;
+        const moved =
+            last === null ||
+            last.position.distanceToSquared(camera.position) > CAMERA_REST_EPS ||
+            8 * (1 - Math.abs(last.quaternion.dot(camera.quaternion))) > CAMERA_REST_EPS ||
+            last.zoom !== camera.zoom;
+
+        if (last === null) {
+            lastCameraRef.current = {
+                position: camera.position.clone(),
+                quaternion: camera.quaternion.clone(),
+                zoom: camera.zoom,
+            };
+        } else {
+            last.position.copy(camera.position);
+            last.quaternion.copy(camera.quaternion);
+            last.zoom = camera.zoom;
+        }
+
+        if (gestureActiveRef.current || moved) {
+            restFramesRef.current = CAMERA_REST_FRAMES;
+            invalidate();
+        } else if (restFramesRef.current > 0) {
+            restFramesRef.current -= 1;
+            invalidate();
+        }
     });
 
     return (
@@ -1344,13 +1360,15 @@ function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[];
             enablePan={true}
             enableRotate={true}
             target={target}
-            onChange={() => { lastChangeRef.current = performance.now(); }}
             onStart={() => {
-                lastChangeRef.current = performance.now();
-                invalidate(); // bootstrap the chain before the first "change"
+                gestureActiveRef.current = true;
+                invalidate(); // bootstrap the loop; the useFrame above keeps it going
                 orbitingChangeRef.current?.(true);
             }}
-            onEnd={() => orbitingChangeRef.current?.(false)}
+            onEnd={() => {
+                gestureActiveRef.current = false;
+                orbitingChangeRef.current?.(false);
+            }}
         />
     );
 }
@@ -3730,6 +3748,199 @@ function ChromosomeViewerPanel({
     const pipelineBeads = isFormulaMode ? formulaScoreBeads : beadsWithGamma;
     const pipelineEnabledTrackIndices = isFormulaMode ? [0] : enabledTrackIndices;
 
+    // These lists feed always-mounted controls in the panel, so building them inline meant
+    // rebuilding every option element on every render - and any state change re-renders this
+    // whole panel. Select's children API is worse still: antd re-walks the child elements each
+    // time, so the ranked samples list now goes through the options prop instead.
+    const rankedSampleOptions = useMemo(
+        () => rankedSamples.map((entry) => ({
+            value: entry.sampleId,
+            title: `Sample ${entry.sampleId} ${entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}`,
+            label: (
+                <div
+                    style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        width: "100%",
+                    }}
+                >
+                    <span style={{ color: "rgba(255,255,255,0.9)" }}>
+                        Sample {entry.sampleId}
+                    </span>
+                    <span style={{ color: "rgba(148, 163, 184, 0.95)", fontVariantNumeric: "tabular-nums" }}>
+                        {entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}
+                    </span>
+                </div>
+            ),
+        })),
+        [rankedSamples]
+    );
+
+    const geneOptions = useMemo(
+        () => genes.map((gene) => ({
+            label: gene.symbol,
+            value: gene.symbol,
+            start: gene.start,
+            end: gene.end,
+        })),
+        [genes]
+    );
+
+    const chromHMMOptions = useMemo(
+        () => chromHMMStates.map((state) => ({
+                                        label: state,
+                                        value: state,
+                                    })),
+        [chromHMMStates]
+    );
+
+    // Membership test that ran once per bin inside the render loop below
+    const customEnhancerBinKeys = useMemo(
+        () => new Set(customEnhancerBins.map((cb) => `${cb.start}:${cb.end}`)),
+        [customEnhancerBins]
+    );
+
+    // This builds a React element for every combination and every sample row beneath it. As an
+    // IIFE inside the JSX it ran on every render of this panel - including the ones a bead hover
+    // triggers - and handed the Tree a fresh array each time. The Tree has no height, so antd
+    // does not virtualise it, and with defaultExpandAll that means re-rendering every node.
+    const combinationTreeData = useMemo<TreeDataNode[]>(() => {
+        const groupedByK: Record<number, Array<{ combo: SignificantCombination, originalIdx: number }>> = {};
+        significantCombinations.forEach((combo, idx) => {
+            if (!groupedByK[combo.k]) groupedByK[combo.k] = [];
+            groupedByK[combo.k].push({ combo, originalIdx: idx });
+        });
+
+        return availableKValues.map(k => {
+            const combos = groupedByK[k] || [];
+            combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
+
+            return {
+                title: (
+                    <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fff" }}>
+                        k={k} <span style={{ fontWeight: "normal", color: "rgba(255,255,255,0.65)" }}>({combos.length} combinations)</span>
+                    </span>
+                ),
+                key: `k-${k}`,
+                children: combos.map(({ combo, originalIdx }) => {
+                    const comboKey = `combo-${originalIdx}`;
+                    const structure = combinationStructureData[comboKey];
+                    const isLoading = loadingCombinationKey === comboKey;
+
+                    let children: TreeDataNode[] = [];
+                    if (isLoading) {
+                        children = [{
+                            key: `${comboKey}-loading`,
+                            title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
+                            checkable: false,
+                        }];
+                    } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
+                        const totalSamples = structure.sample_count;
+                        const hNode: TreeDataNode = {
+                            key: `${comboKey}-h`,
+                            className: "heterogeneity-label-node",
+                            title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
+                            checkable: false,
+                        };
+                        const sampleRows = [
+                            ...structure.subtypes.map((st, stIdx) => ({
+                                key: `${comboKey}-subtype-${stIdx}`,
+                                sampleId: st.medoid_sample_index,
+                                detail: `(${st.sample_count} samples, ${totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0"}%)`,
+                                isOutlier: false,
+                            })),
+                            ...(structure.outlier_sample_indices ?? []).map(sampleId => ({
+                                key: `${comboKey}-outlier-${sampleId}`,
+                                sampleId,
+                                detail: null,
+                                isOutlier: true,
+                            })),
+                        ];
+                        const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }) => {
+                            const isSelected = selectedSubtypeKeys.has(subtypeKey);
+                            return {
+                                key: subtypeKey,
+                                className: "subtype-selectable-node",
+                                title: (
+                                    <span
+                                        className="subtype-row-wrapper"
+                                        style={{
+                                            fontSize: "11px",
+                                            color: "rgba(255,255,255,0.85)",
+                                            display: "table",
+                                            tableLayout: "fixed",
+                                            width: "100%",
+                                            cursor: "pointer",
+                                        }}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setSelectedSubtypeKeys(prev => {
+                                                const next = new Set(prev);
+                                                if (next.has(subtypeKey)) {
+                                                    next.delete(subtypeKey);
+                                                } else {
+                                                    if (next.size >= 3) {
+                                                        message.warning('Maximum 3 samples can be selected at once').then();
+                                                        return prev;
+                                                    }
+                                                    next.add(subtypeKey);
+                                                }
+                                                return next;
+                                            });
+                                        }}
+                                    >
+                                        <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
+                                            <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                                <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
+                                                {sampleId}
+                                                {detail && <span style={{ color: "rgba(255,255,255,0.65)" }}>{detail}</span>}
+                                                {isOutlier && <OutlierTag />}
+                                            </span>
+                                        </span>
+                                        <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
+                                            {isSelected && <CheckOutlined style={{ color: "#00d9ff" }} />}
+                                        </span>
+                                    </span>
+                                ),
+                                checkable: false,
+                            };
+                        });
+                        children = [hNode, ...subtypeNodes];
+                    } else if (structure && !structure.success) {
+                        children = [{
+                            key: `${comboKey}-error`,
+                            title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
+                            checkable: false,
+                        }];
+                    } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
+                        children = [{
+                            key: `${comboKey}-empty`,
+                            title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,
+                            checkable: false,
+                        }];
+                    }
+
+                    return {
+                        title: (
+                            <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
+                                Beads: [{combo.bead_ids.join(', ')}]
+                                <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
+                                    {combo.count} ({combo.global_percentage.toFixed(2)}%)
+                                </span>
+                            </span>
+                        ),
+                        key: comboKey,
+                        isLeaf: false,
+                        children: children.length > 0 ? children : undefined,
+                        checkable: true,
+                    } as TreeDataNode;
+                }),
+            } as TreeDataNode;
+        });
+    }, [significantCombinations, availableKValues, combinationStructureData, loadingCombinationKey, selectedSubtypeKeys]);
+
     if (error) {
         return (
             <div
@@ -4184,31 +4395,8 @@ function ChromosomeViewerPanel({
                                         setSearchParams(next, { replace: true });
                                     }}
                                     notFoundContent={rankedSamplesLoading ? <Spin size="small" /> : "No ranked samples"}
+                                    options={rankedSampleOptions}
                                 >
-                                    {rankedSamples.map((entry) => (
-                                        <Select.Option
-                                            key={entry.sampleId}
-                                            value={entry.sampleId}
-                                            title={`Sample ${entry.sampleId} ${entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}`}
-                                        >
-                                            <div
-                                                style={{
-                                                    display: "flex",
-                                                    justifyContent: "space-between",
-                                                    alignItems: "center",
-                                                    gap: "8px",
-                                                    width: "100%",
-                                                }}
-                                            >
-                                                <span style={{ color: "rgba(255,255,255,0.9)" }}>
-                                                    Sample {entry.sampleId}
-                                                </span>
-                                                <span style={{ color: "rgba(148, 163, 184, 0.95)", fontVariantNumeric: "tabular-nums" }}>
-                                                    {entry.pearson == null ? "N/A" : `${(entry.pearson * 100).toFixed(2)}%`}
-                                                </span>
-                                            </div>
-                                        </Select.Option>
-                                    ))}
                                 </Select>
                             </ConfigProvider>
                         </div>
@@ -4702,12 +4890,7 @@ function ChromosomeViewerPanel({
                                 style={{ width: "100%" }}
                                 showSearch
                                 allowClear
-                                options={genes.map((gene) => ({
-                                    label: gene.symbol,
-                                    value: gene.symbol,
-                                    start: gene.start,
-                                    end: gene.end
-                                }))}
+                                options={geneOptions}
                                 optionRender={(option) => (
                                     <div>
                                         <div>{option.data.label}</div>
@@ -4794,10 +4977,7 @@ function ChromosomeViewerPanel({
                                     style={{ width: "100%" }}
                                     showSearch
                                     allowClear
-                                    options={chromHMMStates.map((state) => ({
-                                        label: state,
-                                        value: state,
-                                    }))}
+                                    options={chromHMMOptions}
                                     notFoundContent="No states found"
                                     rootClassName="chromhmm-select-root"
                                 />
@@ -4839,9 +5019,7 @@ function ChromosomeViewerPanel({
                                                         style={{ display: 'flex', flexDirection: 'column', gap: '3px', width: '100%' }}
                                                     >
                                                         {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
-                                                            const isCustomBin = customEnhancerBins.some(
-                                                                cb => cb.start === bin.start && cb.end === bin.end
-                                                            );
+                                                            const isCustomBin = customEnhancerBinKeys.has(`${bin.start}:${bin.end}`);
                                                             return (
                                                                 <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
                                                                     <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
@@ -4884,6 +5062,9 @@ function ChromosomeViewerPanel({
                                 </div>
                             }
                             trigger="click"
+                            // Same reason as the combinations popover: antd keeps the content
+                            // mounted once opened, and this list renders one Checkbox per bin.
+                            destroyOnHidden
                             open={enhancerBinsPopoverOpen}
                             onOpenChange={setEnhancerBinsPopoverOpen}
                             placement="left"
@@ -5081,140 +5262,13 @@ function ChromosomeViewerPanel({
                                                                 });
                                                                 setSelectedKValues([...selectedKs].sort((a, b) => a - b));
                                                             }}
-                                                            treeData={(() => {
-                                                                const groupedByK: Record<number, Array<{ combo: SignificantCombination, originalIdx: number }>> = {};
-                                                                significantCombinations.forEach((combo, idx) => {
-                                                                    if (!groupedByK[combo.k]) groupedByK[combo.k] = [];
-                                                                    groupedByK[combo.k].push({ combo, originalIdx: idx });
-                                                                });
-
-                                                                return availableKValues.map(k => {
-                                                                    const combos = groupedByK[k] || [];
-                                                                    combos.sort((a, b) => b.combo.global_percentage - a.combo.global_percentage);
-
-                                                                    return {
-                                                                        title: (
-                                                                            <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fff" }}>
-                                                                                k={k} <span style={{ fontWeight: "normal", color: "rgba(255,255,255,0.65)" }}>({combos.length} combinations)</span>
-                                                                            </span>
-                                                                        ),
-                                                                        key: `k-${k}`,
-                                                                        children: combos.map(({ combo, originalIdx }) => {
-                                                                            const comboKey = `combo-${originalIdx}`;
-                                                                            const structure = combinationStructureData[comboKey];
-                                                                            const isLoading = loadingCombinationKey === comboKey;
-
-                                                                            let children: TreeDataNode[] = [];
-                                                                            if (isLoading) {
-                                                                                children = [{
-                                                                                    key: `${comboKey}-loading`,
-                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
-                                                                                    checkable: false,
-                                                                                }];
-                                                                            } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
-                                                                                const totalSamples = structure.sample_count;
-                                                                                const hNode: TreeDataNode = {
-                                                                                    key: `${comboKey}-h`,
-                                                                                    className: "heterogeneity-label-node",
-                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
-                                                                                    checkable: false,
-                                                                                };
-                                                                                const sampleRows = [
-                                                                                    ...structure.subtypes.map((st, stIdx) => ({
-                                                                                        key: `${comboKey}-subtype-${stIdx}`,
-                                                                                        sampleId: st.medoid_sample_index,
-                                                                                        detail: `(${st.sample_count} samples, ${totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0"}%)`,
-                                                                                        isOutlier: false,
-                                                                                    })),
-                                                                                    ...(structure.outlier_sample_indices ?? []).map(sampleId => ({
-                                                                                        key: `${comboKey}-outlier-${sampleId}`,
-                                                                                        sampleId,
-                                                                                        detail: null,
-                                                                                        isOutlier: true,
-                                                                                    })),
-                                                                                ];
-                                                                                const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }) => {
-                                                                                    const isSelected = selectedSubtypeKeys.has(subtypeKey);
-                                                                                    return {
-                                                                                        key: subtypeKey,
-                                                                                        className: "subtype-selectable-node",
-                                                                                        title: (
-                                                                                            <span
-                                                                                                className="subtype-row-wrapper"
-                                                                                                style={{
-                                                                                                    fontSize: "11px",
-                                                                                                    color: "rgba(255,255,255,0.85)",
-                                                                                                    display: "table",
-                                                                                                    tableLayout: "fixed",
-                                                                                                    width: "100%",
-                                                                                                    cursor: "pointer",
-                                                                                                }}
-                                                                                                onClick={(e) => {
-                                                                                                    e.stopPropagation();
-                                                                                                    setSelectedSubtypeKeys(prev => {
-                                                                                                        const next = new Set(prev);
-                                                                                                        if (next.has(subtypeKey)) {
-                                                                                                            next.delete(subtypeKey);
-                                                                                                        } else {
-                                                                                                            if (next.size >= 3) {
-                                                                                                                message.warning('Maximum 3 samples can be selected at once').then();
-                                                                                                                return prev;
-                                                                                                            }
-                                                                                                            next.add(subtypeKey);
-                                                                                                        }
-                                                                                                        return next;
-                                                                                                    });
-                                                                                                }}
-                                                                                            >
-                                                                                                <span style={{ display: "table-cell", verticalAlign: "middle", overflow: "hidden", paddingRight: "8px" }}>
-                                                                                                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                                                                                        <FileSearchOutlined style={{ color: "rgba(255,255,255,0.65)", flexShrink: 0 }} />
-                                                                                                        {sampleId}
-                                                                                                        {detail && <span style={{ color: "rgba(255,255,255,0.65)" }}>{detail}</span>}
-                                                                                                        {isOutlier && <OutlierTag />}
-                                                                                                    </span>
-                                                                                                </span>
-                                                                                                <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
-                                                                                                    {isSelected && <CheckOutlined style={{ color: "#00d9ff" }} />}
-                                                                                                </span>
-                                                                                            </span>
-                                                                                        ),
-                                                                                        checkable: false,
-                                                                                    };
-                                                                                });
-                                                                                children = [hNode, ...subtypeNodes];
-                                                                            } else if (structure && !structure.success) {
-                                                                                children = [{
-                                                                                    key: `${comboKey}-error`,
-                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
-                                                                                    checkable: false,
-                                                                                }];
-                                                                            } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
-                                                                                children = [{
-                                                                                    key: `${comboKey}-empty`,
-                                                                                    title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,
-                                                                                    checkable: false,
-                                                                                }];
-                                                                            }
-
-                                                                            return {
-                                                                                title: (
-                                                                                    <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.85)" }}>
-                                                                                        Beads: [{combo.bead_ids.join(', ')}]
-                                                                                        <span style={{ marginLeft: "8px", color: "#00d9ff" }}>
-                                                                                            {combo.count} ({combo.global_percentage.toFixed(2)}%)
-                                                                                        </span>
-                                                                                    </span>
-                                                                                ),
-                                                                                key: comboKey,
-                                                                                isLeaf: false,
-                                                                                children: children.length > 0 ? children : undefined,
-                                                                                checkable: true,
-                                                                            } as TreeDataNode;
-                                                                        }),
-                                                                    } as TreeDataNode;
-                                                                });
-                                                            })()}
+                                                            treeData={combinationTreeData}
+                                                            // antd only virtualises the tree when it owns a height. Without one it
+                                                            // renders every node as real DOM, and defaultExpandAll means every node
+                                                            // is visible - so mounting, unmounting or re-rendering this popover cost
+                                                            // hundreds of ms of pure JS. The wrapper above caps out at 300px, so a
+                                                            // 260px list plus the sticky header keeps the panel the same size.
+                                                            height={260}
                                                             defaultExpandAll
                                                             style={{ background: "transparent", width: "100%" }}
                                                         />
@@ -5228,6 +5282,10 @@ function ChromosomeViewerPanel({
                                         </div>
                                     }
                                     trigger="click"
+                                    // antd keeps popover content mounted once opened, so without
+                                    // this the whole Tree stayed in the render path for the rest
+                                    // of the session.
+                                    destroyOnHidden
                                     open={kValuesPopoverOpen}
                                     onOpenChange={setKValuesPopoverOpen}
                                     placement="left"
