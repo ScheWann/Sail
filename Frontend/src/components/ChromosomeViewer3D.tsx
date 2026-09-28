@@ -105,6 +105,9 @@ const NOOP = () => { };
  * mousemove. SKIP_RAYCAST takes a mesh out of the test without detaching its handlers.
  */
 const SKIP_RAYCAST = () => { };
+// Pointer travel (px) that turns a press into an orbit drag. Below it the press is a click: beads
+// stay pickable and the release selects; past it hover is dropped and the release click is eaten.
+const DRAG_THRESHOLD_PX = 4;
 const MESH_RAYCAST = THREE.Mesh.prototype.raycast;
 const INSTANCED_MESH_RAYCAST = THREE.InstancedMesh.prototype.raycast;
 
@@ -1359,6 +1362,54 @@ function CenteredOrbitControls({
     }, [beads]);
     const fittedKeyRef = useRef<string | null>(null);
     const resetRequestedRef = useRef(false);
+    const events = useThree((state) => state.events);
+
+    // OrbitControls reports "start" on pointer down, before anyone knows whether this is a click or
+    // a drag. Switching bead picking off right there swallowed plain clicks: picking came back only
+    // after the click event had already been raycast. So only real pointer travel counts as orbiting,
+    // and the click ending a drag is stopped here, ahead of r3f's own (bubble-phase) listener - r3f's
+    // e.delta only compares press and release points, so a drag that returns home would still pick.
+    useEffect(() => {
+        const el = (events.connected as HTMLElement | undefined) ?? gl.domElement;
+        let down: { x: number; y: number } | null = null;
+        let dragging = false;
+        let eatClick = false;
+        const onDown = (e: PointerEvent) => {
+            down = { x: e.clientX, y: e.clientY };
+            dragging = false;
+            eatClick = false;
+        };
+        const onMove = (e: PointerEvent) => {
+            if (!down || dragging) return;
+            if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG_THRESHOLD_PX) {
+                dragging = true;
+                orbitingChangeRef.current?.(true);
+            }
+        };
+        const onUp = () => {
+            if (dragging) orbitingChangeRef.current?.(false);
+            eatClick = dragging;
+            down = null;
+            dragging = false;
+        };
+        const onClickCapture = (e: MouseEvent) => {
+            if (eatClick) e.stopImmediatePropagation();
+            eatClick = false;
+        };
+        el.addEventListener("click", onClickCapture, true);
+        el.addEventListener("pointerdown", onDown);
+        el.addEventListener("pointermove", onMove);
+        el.addEventListener("pointerup", onUp);
+        el.addEventListener("pointercancel", onUp);
+        return () => {
+            if (dragging) orbitingChangeRef.current?.(false);
+            el.removeEventListener("pointerdown", onDown);
+            el.removeEventListener("pointermove", onMove);
+            el.removeEventListener("pointerup", onUp);
+            el.removeEventListener("pointercancel", onUp);
+            el.removeEventListener("click", onClickCapture, true);
+        };
+    }, [events, gl]);
 
     // Listening on this canvas's own element keeps every canvas's reset independent. Only a miss
     // counts: double-clicking a bead, ribbon or ring must not throw the view away.
@@ -1517,11 +1568,9 @@ function CenteredOrbitControls({
                 flightRef.current = null; // the user takes over mid-flight
                 gestureActiveRef.current = true;
                 invalidate(); // bootstrap the loop; the useFrame above keeps it going
-                orbitingChangeRef.current?.(true);
             }}
             onEnd={() => {
                 gestureActiveRef.current = false;
-                orbitingChangeRef.current?.(false);
             }}
         />
     );
