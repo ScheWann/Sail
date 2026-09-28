@@ -3,10 +3,10 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
-import { Select, Switch, Button, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
+import { Select, Switch, Button, Tooltip, Popover, Checkbox, message, Modal, Table, Dropdown, Input, Space, Spin, Tag, ConfigProvider, Tree, Slider } from "antd";
 import type { MenuProps } from "antd";
 import type { TreeDataNode } from "antd";
-import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined, DeleteOutlined } from "@ant-design/icons";
+import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined, DeleteOutlined, ProfileOutlined, HeatMapOutlined } from "@ant-design/icons";
 import apiClient, {
     type SampleData,
     type TracksBinnedDataResponse,
@@ -1854,6 +1854,7 @@ function BeadDistanceHeatmap({
     startValue = 0,
     endValue = 0,
     binSize = 5000,
+    visible = true,
 }: {
     beads: BeadData[];
     size?: number;
@@ -1866,6 +1867,7 @@ function BeadDistanceHeatmap({
     startValue?: number;
     endValue?: number;
     binSize?: number;
+    visible?: boolean;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -2063,7 +2065,9 @@ function BeadDistanceHeatmap({
 
     return (
         <div
+            className={visible ? "overlay-toggle" : "overlay-toggle overlay-toggle--hidden"}
             style={{
+                transformOrigin: "bottom right",
                 position: "absolute",
                 bottom: "10px",
                 right: insetRight !== undefined ? `${insetRight}px` : "10px",
@@ -2210,6 +2214,9 @@ export interface ViewerPanelProps {
     onClose?: () => void;
     gammaValue?: number;
     onGammaChange?: (value: number) => void;
+    /** Header toggles: the info/legend card and the distance heatmaps (this panel and its comparison drawer). */
+    showInfoPanel?: boolean;
+    showHeatmap?: boolean;
 }
 
 function ChromosomeViewerPanel({
@@ -2227,6 +2234,8 @@ function ChromosomeViewerPanel({
     onClose,
     gammaValue: externalGammaValue,
     onGammaChange: externalOnGammaChange,
+    showInfoPanel = true,
+    showHeatmap = true,
 }: ViewerPanelProps) {
     const [searchParams, setSearchParams] = useSearchParams();
     const effectiveResolution = resolution ?? 5000;
@@ -4282,6 +4291,7 @@ function ChromosomeViewerPanel({
                     startValue={startValue}
                     endValue={endValue}
                     binSize={initialTracksDataState?.bin_size ?? 5000}
+                    visible={showHeatmap}
                 />
                 </>
                 )}
@@ -4457,6 +4467,7 @@ function ChromosomeViewerPanel({
                                             startValue={startValue}
                                             endValue={endValue}
                                             binSize={initialTracksDataState?.bin_size ?? 5000}
+                                            visible={showHeatmap}
                                         />
                                     )}
                                 </div>
@@ -5555,6 +5566,9 @@ function ChromosomeViewerPanel({
                         gap: "8px",
                     }}
                 >
+                    <div className={showInfoPanel ? "overlay-collapse" : "overlay-collapse overlay-collapse--hidden"}>
+                    {/* Unpadded layer: the card's own padding and border could not collapse to 0 */}
+                    <div>
                     <div
                         style={{
                             background: "rgba(30, 41, 59, 0.95)",
@@ -5586,6 +5600,8 @@ function ChromosomeViewerPanel({
                             <div style={{ width: "12px", height: "12px", backgroundColor: "#0077b6", marginRight: "6px", borderRadius: "2px" }} />
                             ChromHMM Beads
                         </div>
+                    </div>
+                    </div>
                     </div>
                     {/* Hovered bead info - below Legend */}
                     {hoveredBead?.viewKey === panelViewKey && hoveredBead.beadIndex >= 0 && hoveredBead.beadIndex < beads.length && (
@@ -5762,6 +5778,33 @@ function useFadingScrollbars() {
     }, []);
 }
 
+/** Icon-only header switch; lit like the Data button while its overlay is shown. */
+function HeaderToggleButton({ icon, active, label, onClick }: {
+    icon: React.ReactNode;
+    active: boolean;
+    label: string;
+    onClick: () => void;
+}) {
+    return (
+        <Tooltip title={label} placement="bottom">
+            <Button
+                size="middle"
+                icon={icon}
+                aria-label={label}
+                aria-pressed={active}
+                onClick={onClick}
+                style={{
+                    background: active ? "rgba(0, 217, 255, 0.15)" : "transparent",
+                    color: active ? "#00d9ff" : "rgba(255, 255, 255, 0.55)",
+                    border: `1px solid ${active ? "rgba(0, 217, 255, 0.4)" : "rgba(100, 116, 139, 0.6)"}`,
+                    borderRadius: "6px",
+                    transition: "background 0.3s ease, color 0.3s ease, border-color 0.3s ease",
+                }}
+            />
+        </Tooltip>
+    );
+}
+
 export default function ChromosomeViewer3D({
     sessionId,
     resolution,
@@ -5776,6 +5819,8 @@ export default function ChromosomeViewer3D({
     useFadingScrollbars();
     const navigate = useNavigate();
     const [uploadModalOpen, setUploadModalOpen] = useState(false);
+    const [showInfoPanel, setShowInfoPanel] = useState(true);
+    const [showHeatmap, setShowHeatmap] = useState(true);
     const [uploadedSessions, setUploadedSessions] = useState<Array<{
         sessionId: string;
         cellLine: string;
@@ -6073,6 +6118,18 @@ export default function ChromosomeViewer3D({
                     Sail
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <HeaderToggleButton
+                        icon={<ProfileOutlined />}
+                        active={showInfoPanel}
+                        label={"Toggle info panel"}
+                        onClick={() => setShowInfoPanel((v) => !v)}
+                    />
+                    <HeaderToggleButton
+                        icon={<HeatMapOutlined />}
+                        active={showHeatmap}
+                        label={"Toggle distance heatmaps"}
+                        onClick={() => setShowHeatmap((v) => !v)}
+                    />
                     <Button
                         size="middle"
                         icon={<UploadOutlined />}
@@ -6168,6 +6225,8 @@ export default function ChromosomeViewer3D({
                         viewKey="main"
                         gammaValue={mainGamma}
                         onGammaChange={setMainGamma}
+                        showInfoPanel={showInfoPanel}
+                        showHeatmap={showHeatmap}
                     />
                 </div>
                 {/* Right panel - side by side, no overlay */}
@@ -6203,6 +6262,8 @@ export default function ChromosomeViewer3D({
                                 onClose={handleCloseComparison}
                                 gammaValue={comparisonGamma}
                                 onGammaChange={setComparisonGamma}
+                                showInfoPanel={showInfoPanel}
+                                showHeatmap={showHeatmap}
                             />
                         </div>
                     )}
