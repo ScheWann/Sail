@@ -108,6 +108,36 @@ class ApiClient {
   }
 
   /**
+   * Binned data for one region of a remote ENCODE bigWig. The backend reads only the blocks it
+   * needs over HTTP range requests (and caches the result), so nothing is downloaded here.
+   */
+  async processRemoteTrack(params: {
+    url: string;
+    chrId: string;
+    start_value: number;
+    end_value: number;
+    track_name: string;
+    resolution?: number;
+    normalize?: boolean;
+  }) {
+    const queryParams = new URLSearchParams({
+      url: params.url,
+      chrId: params.chrId,
+      start_value: params.start_value.toString(),
+      end_value: params.end_value.toString(),
+      track_name: params.track_name,
+      resolution: (params.resolution ?? 5000).toString(),
+      normalize: (params.normalize ?? false).toString(),
+    });
+    const response = await fetch(`${this.baseUrl}/api/tracks/process-remote?${queryParams}`);
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(err.detail || `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  /**
    * Process an uploaded ChromHMM bigBed file and return bins CSV.
    */
   async processChromHMMFile(params: {

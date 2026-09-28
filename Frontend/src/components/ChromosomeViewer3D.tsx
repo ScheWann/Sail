@@ -18,7 +18,7 @@ import apiClient, {
     type CombinationStructureAnalysisResponse,
 } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
-import { buildEncodeTrackUrl, getTrackFromIndexedDB, storeTrackInIndexedDB } from "../utils/trackIndexedDB";
+import { buildEncodeTrackUrl, clearCachedTrackFiles } from "../utils/trackIndexedDB";
 import { getUploadSession, getAllUploadSessions, deleteUploadSession } from "../utils/uploadIndexedDB";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
@@ -2779,7 +2779,7 @@ function ChromosomeViewerPanel({
         return result;
     }, [selectedSamplesData, gammaValue]);
 
-    // Process ENCODE tracks: download to IndexedDB, then process via backend for current region
+    // Process ENCODE tracks: the backend reads just this region of the remote bigWig
     useEffect(() => {
         const encodeTracks = addedTracks.filter(t => t.type === 'encode');
         if (encodeTracks.length === 0 || !initialTracksDataState) return;
@@ -2793,20 +2793,13 @@ function ChromosomeViewerPanel({
             }
             setEncodeTracksLoading(prev => new Set(prev).add(key));
             try {
-                let blob: Blob | null = await getTrackFromIndexedDB(key);
-                if (!blob) {
-                    const resp = await fetch(url);
-                    if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
-                    blob = await resp.blob();
-                    await storeTrackInIndexedDB(key, blob, url, track.Accession);
-                }
-                const result = await apiClient.processTrackFile({
+                const result = await apiClient.processRemoteTrack({
+                    url,
                     chrId,
                     start_value: startValue,
                     end_value: endValue,
                     track_name: key,
                     normalize,
-                    file: blob,
                 });
                 if (result.tracks && result.tracks[key]) {
                     setEncodeTracksDataState(prev => ({
@@ -2839,20 +2832,13 @@ function ChromosomeViewerPanel({
             const url = buildEncodeTrackUrl(track);
             if (!url) return;
             try {
-                let blob: Blob | null = await getTrackFromIndexedDB(key);
-                if (!blob) {
-                    const resp = await fetch(url);
-                    if (!resp.ok) return;
-                    blob = await resp.blob();
-                    await storeTrackInIndexedDB(key, blob, url, track.Accession);
-                }
-                const result = await apiClient.processTrackFile({
+                const result = await apiClient.processRemoteTrack({
+                    url,
                     chrId,
                     start_value: startValue,
                     end_value: endValue,
                     track_name: key,
                     normalize: false,
-                    file: blob,
                 });
                 if (result.tracks && result.tracks[key]) {
                     setEncodeTracksRawDataState(prev => ({
@@ -5871,6 +5857,10 @@ export default function ChromosomeViewer3D({
     useFadingScrollbars();
     const navigate = useNavigate();
     const [uploadModalOpen, setUploadModalOpen] = useState(false);
+    // Free the GB-sized bigWigs earlier versions cached in this browser (see clearCachedTrackFiles)
+    useEffect(() => {
+        clearCachedTrackFiles().catch(() => { /* storage unavailable: nothing to free */ });
+    }, []);
     const [showInfoPanel, setShowInfoPanel] = useState(true);
     const [showHeatmap, setShowHeatmap] = useState(true);
     const [uploadedSessions, setUploadedSessions] = useState<Array<{

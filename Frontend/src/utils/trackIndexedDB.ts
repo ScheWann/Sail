@@ -1,5 +1,5 @@
 /**
- * IndexedDB utilities for caching ENCODE track files (bigWig)
+ * IndexedDB setup shared with uploadIndexedDB, plus ENCODE track URL helpers.
  */
 export const DB_NAME = 'Sail-Tracks';
 const DB_VERSION = 2;
@@ -23,14 +23,6 @@ export function openDB(): Promise<IDBDatabase> {
   });
 }
 
-export interface CachedTrack {
-  key: string;
-  blob: Blob;
-  url: string;
-  accession: string;
-  timestamp: number;
-}
-
 /**
  * Build full ENCODE track URL from trackUrl or HREF
  */
@@ -47,48 +39,18 @@ export function buildEncodeTrackUrl(record: { trackUrl?: string; HREF?: string; 
 }
 
 /**
- * Store a track file blob in IndexedDB
+ * ENCODE bigWigs used to be downloaded whole (often >1 GB each) and cached in this store. They
+ * are now read remotely by the backend, so drop whatever earlier versions left behind.
  */
-export async function storeTrackInIndexedDB(
-  key: string,
-  blob: Blob,
-  url: string,
-  accession: string
-): Promise<void> {
+export async function clearCachedTrackFiles(): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const item: CachedTrack = { key, blob, url, accession, timestamp: Date.now() };
-    const request = store.put(item);
+    const request = tx.objectStore(STORE_NAME).clear();
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve();
-    tx.oncomplete = () => db.close();
-  });
-}
-
-/**
- * Retrieve a track file from IndexedDB
- */
-export async function getTrackFromIndexedDB(key: string): Promise<Blob | null> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.get(key);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const result = request.result as CachedTrack | undefined;
-      resolve(result?.blob ?? null);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
     };
-    tx.oncomplete = () => db.close();
   });
-}
-
-/**
- * Check if a track is cached in IndexedDB
- */
-export async function hasTrackInIndexedDB(key: string): Promise<boolean> {
-  const blob = await getTrackFromIndexedDB(key);
-  return blob !== null;
 }

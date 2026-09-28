@@ -5,7 +5,10 @@ import pyBigWig
 import numpy as np
 import os
 import tempfile
+import threading
 import urllib.request
+from collections import OrderedDict
+from urllib.parse import urlparse
 
 router = APIRouter()
 
@@ -137,6 +140,96 @@ async def get_tracks_binned_data(
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# Remote bigWig reads (ENCODE). bigWig is indexed, so pyBigWig can fetch just the header, index and
+# the blocks covering one region over HTTP range requests - a few hundred KB instead of a
+# multi-GB download that the browser then had to store and upload back here.
+REMOTE_TRACK_HOSTS = {"www.encodeproject.org", "encodeproject.org"}
+REMOTE_CACHE_MAX = 256
+_remote_bins_cache: "OrderedDict[tuple, List[float]]" = OrderedDict()
+_remote_cache_lock = threading.Lock()
+
+
+def _resolve_remote_url(url: str) -> str:
+    """
+    Follow ENCODE's @@download redirect to the signed S3 URL. pyBigWig's reader cannot open the
+    encodeproject.org URL itself (it does not follow the 307), but reads the S3 one fine.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in REMOTE_TRACK_HOSTS:
+        raise HTTPException(status_code=400, detail="Only https://www.encodeproject.org track URLs are supported")
+    req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.geturl()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Could not reach track URL: {e}")
+
+
+def _remote_binned_data(url: str, chrom: str, start: int, end: int, bin_size: int) -> List[float]:
+    key = (url, chrom, start, end, bin_size)
+    with _remote_cache_lock:
+        cached = _remote_bins_cache.get(key)
+        if cached is not None:
+            _remote_bins_cache.move_to_end(key)
+            return cached
+
+    resolved = _resolve_remote_url(url)
+    try:
+        bin_values = get_binned_data(resolved, chrom, start, end, bin_size=bin_size)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Could not read remote bigWig: {e}")
+    if bin_values is None:
+        raise HTTPException(status_code=400, detail=f"Chromosome {chrom} not found in track file")
+
+    with _remote_cache_lock:
+        _remote_bins_cache[key] = bin_values
+        _remote_bins_cache.move_to_end(key)
+        while len(_remote_bins_cache) > REMOTE_CACHE_MAX:
+            _remote_bins_cache.popitem(last=False)
+    return bin_values
+
+
+# Plain def on purpose: FastAPI runs it in the threadpool, so the blocking remote read does not
+# stall the event loop for everyone else.
+@router.get("/process-remote")
+def process_remote_track(
+    url: str = Query(..., description="ENCODE bigWig URL (https://www.encodeproject.org/...)"),
+    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
+    start_value: int = Query(..., description="Start position"),
+    end_value: int = Query(..., description="End position"),
+    track_name: str = Query(..., description="Display name for the track (e.g., Accession)"),
+    resolution: int = Query(5000, description="Bin size in bp (must match bead end_value-start_value)"),
+    normalize: bool = Query(False, description="Whether to normalize the data"),
+):
+    """
+    Binned data for one region of a remote bigWig, read with HTTP range requests.
+    Raw bins are cached per (url, region, resolution); normalisation is applied on top, so the
+    normalised and raw requests for the same region share one remote read.
+    """
+    if resolution <= 0:
+        raise HTTPException(status_code=400, detail="resolution must be a positive integer")
+
+    bin_values = _remote_binned_data(url, chrId, start_value, end_value, resolution)
+    if normalize:
+        bin_values = normalize_data(bin_values)
+    return {
+        "track_name": track_name,
+        "chrId": chrId,
+        "start_value": start_value,
+        "end_value": end_value,
+        "bin_size": resolution,
+        "normalized": normalize,
+        "tracks": {
+            track_name: {
+                "data": bin_values,
+                "num_bins": len(bin_values),
+            }
+        }
+    }
 
 
 @router.post("/process-file")
