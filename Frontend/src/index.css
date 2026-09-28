@@ -446,3 +446,24 @@ button:focus-visible {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.5) transparent !important;
 }
+
+/* Filter Combinations: representative-sample rows fading/sliding in when a combination finishes
+   loading (class applied only for a moment - see justLoadedComboKeys). */
+@keyframes subtypeNodeEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.ant-tree-treenode.subtype-node-enter {
+  animation: subtypeNodeEnter 0.28s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ant-tree-treenode.subtype-node-enter {
+    animation: none;
+  }
+}

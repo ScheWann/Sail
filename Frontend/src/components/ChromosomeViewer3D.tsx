@@ -108,6 +108,11 @@ const SKIP_RAYCAST = () => { };
 // Pointer travel (px) that turns a press into an orbit drag. Below it the press is a click: beads
 // stay pickable and the release selects; past it hover is dropped and the release click is eaten.
 const DRAG_THRESHOLD_PX = 4;
+// Filter Combinations popover: half its fully expanded height (list capped at 300px), i.e. how far
+// above its button's centre the popover's top edge is pinned.
+const K_POPOVER_ANCHOR_PX = 184;
+// Half the height of the (size="small") Filter Combinations button the popover hangs off.
+const K_POPOVER_BUTTON_HALF_PX = 12;
 const MESH_RAYCAST = THREE.Mesh.prototype.raycast;
 const INSTANCED_MESH_RAYCAST = THREE.InstancedMesh.prototype.raycast;
 
@@ -3596,6 +3601,21 @@ function ChromosomeViewerPanel({
     }, [selectedSubtypeKeys]);
 
     // Load combination structure analysis when user expands a combo node
+    // Combinations whose sample rows just replaced the "Loading..." row. Their rows get an entrance
+    // animation, but only briefly: the tree is virtualised and remounts rows as they scroll back
+    // into view, so a permanent class would replay the animation on every scroll.
+    const [justLoadedComboKeys, setJustLoadedComboKeys] = useState<Set<string>>(new Set());
+    const markComboJustLoaded = useCallback((comboKey: string) => {
+        setJustLoadedComboKeys(prev => new Set(prev).add(comboKey));
+        window.setTimeout(() => {
+            setJustLoadedComboKeys(prev => {
+                const next = new Set(prev);
+                next.delete(comboKey);
+                return next;
+            });
+        }, 700);
+    }, []);
+
     const loadCombinationStructure = useCallback(async (comboKey: string, beadIds: number[]) => {
         setLoadingCombinationKey(comboKey);
         try {
@@ -3613,6 +3633,7 @@ function ChromosomeViewerPanel({
                 distanceMatrixBlob: uploadDistanceMatrixBlob || undefined,
             });
             setCombinationStructureData(prev => ({ ...prev, [comboKey]: response }));
+            markComboJustLoaded(comboKey);
         } catch (error) {
             console.error("Combination structure analysis failed:", error);
             message.error("Failed to load structure analysis");
@@ -3620,7 +3641,7 @@ function ChromosomeViewerPanel({
         } finally {
             setLoadingCombinationKey(null);
         }
-    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins, uploadDistanceMatrixBlob]);
+    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins, uploadDistanceMatrixBlob, markComboJustLoaded]);
 
     // Track table functions
     const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {
@@ -4074,11 +4095,14 @@ function ChromosomeViewerPanel({
                                 isOutlier: true,
                             })),
                         ];
-                        const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }) => {
+                        const justLoaded = justLoadedComboKeys.has(comboKey);
+                        const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }, rowIdx) => {
                             const isSelected = selectedSubtypeKeys.has(subtypeKey);
                             return {
                                 key: subtypeKey,
-                                className: "subtype-selectable-node",
+                                className: justLoaded ? "subtype-selectable-node subtype-node-enter" : "subtype-selectable-node",
+                                // Rows cascade in one after another rather than all at once
+                                style: justLoaded ? { animationDelay: `${Math.min(rowIdx, 8) * 35}ms` } : undefined,
                                 title: (
                                     <span
                                         className="subtype-row-wrapper"
@@ -4155,7 +4179,7 @@ function ChromosomeViewerPanel({
                 }),
             } as TreeDataNode;
         });
-    }, [significantCombinations, availableKValues, combinationStructureData, loadingCombinationKey, selectedSubtypeKeys]);
+    }, [significantCombinations, availableKValues, combinationStructureData, loadingCombinationKey, selectedSubtypeKeys, justLoadedComboKeys]);
 
     if (error) {
         return (
@@ -5395,8 +5419,9 @@ function ChromosomeViewerPanel({
                                                 </div>
                                             </div>
 
-                                            {/* Combination Tree Selection */}
-                                            <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden" }} className="panel-scroll">
+                                            {/* Combination Tree Selection. The reserved scrollbar gutter stops rows re-wrapping
+                                                when the list crosses 300px mid-expand and a scrollbar appears. */}
+                                            <div style={{ maxHeight: "300px", overflowY: "auto", overflowX: "hidden", scrollbarGutter: "stable" }} className="panel-scroll">
                                                 <div style={{ position: "sticky", top: 0, zIndex: 1, marginBottom: "8px", paddingBottom: "8px", fontSize: "11px", fontWeight: "bold", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(30, 41, 59, 0.98)" }}>
                                                     <span>Selected Samples ({selectedSubtypeKeys.size}/3)</span>
                                                     <ConfigProvider
@@ -5523,9 +5548,21 @@ function ChromosomeViewerPanel({
                                     destroyOnHidden
                                     open={kValuesPopoverOpen}
                                     onOpenChange={setKValuesPopoverOpen}
-                                    placement="left"
-                                    align={{ offset: [-18, 0] }}
-                                    styles={{ root: { background: "transparent" }, container: { padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" } }}
+                                    // Pinned by its top edge instead of centred on the button ("left"). Centred, every
+                                    // change in height (k groups expanding, frame by frame) had to be re-centred a frame
+                                    // late, so the popover grew then snapped up: it shook. With the top fixed it just
+                                    // grows downward. The top sits where the fully expanded popover used to be
+                                    // centred, and the arrow at that same depth, so it still points at the button.
+                                    // (A named placement, not raw align points: those leave the arrow unstyled.)
+                                    placement="leftTop"
+                                    align={{ offset: [-18, K_POPOVER_BUTTON_HALF_PX - K_POPOVER_ANCHOR_PX] }}
+                                    styles={{
+                                        root: { background: "transparent" },
+                                        container: { padding: 0, background: "rgba(30, 41, 59, 0.98)", border: "1px solid rgba(100, 116, 139, 0.5)" },
+                                        // top is the arrow box's edge: pull it up by half its 16px box to centre it.
+                                        // (Not transform - antd rotates the arrow with it.)
+                                        arrow: { top: K_POPOVER_ANCHOR_PX, marginTop: -8 },
+                                    }}
                                 >
                                     <Button
                                         size="small"
