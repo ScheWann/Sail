@@ -76,16 +76,10 @@ button:focus-visible {
   cursor: not-allowed !important;
 }
 
+/* Disabled primary buttons (ENCODE track table OK, Add Formula Confirm): dark slate, not antd blue.
+   The upload modal's submit button keeps its own rule further down. */
 .ant-btn-primary:disabled,
 .ant-btn-primary.ant-btn-disabled {
-  background-color: rgba(24, 144, 255, 0.3) !important;
-  color: rgba(255, 255, 255, 0.4) !important;
-  border-color: rgba(24, 144, 255, 0.2) !important;
-}
-
-/* Add Formula modal: disabled Confirm button - match dark theme, not antd blue */
-.add-formula-modal .ant-btn-primary:disabled,
-.add-formula-modal .ant-btn-primary.ant-btn-disabled {
   background-color: rgba(55, 65, 81, 0.9) !important;
   color: rgba(148, 163, 184, 0.5) !important;
   border-color: rgba(100, 116, 139, 0.5) !important;

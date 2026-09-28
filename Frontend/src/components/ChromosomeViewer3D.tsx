@@ -3693,7 +3693,7 @@ function ChromosomeViewerPanel({
             <SearchOutlined
                 style={{
                     margin: 0,
-                    color: filtered ? '#1677ff' : undefined,
+                    color: filtered ? '#00d9ff' : undefined,
                 }}
             />
         ),
@@ -3834,10 +3834,17 @@ function ChromosomeViewerPanel({
         }).filter(obj => Object.keys(obj).length > 1);
     };
 
+    // Rows are keyed by Accession so tracks already imported show up ticked (and locked - remove
+    // them from the track tags) every time the table is reopened. selectedTrackData holds only the
+    // new picks, which is what OK adds and counts.
+    const importedAccessions = new Set(addedTracks.filter(t => t.type === 'encode').map(t => t.Accession));
     const rowSelection = {
-        onChange: (_selectedRowKeys: any[], selectedRows: any[]) => {
-            setSelectedTrackData(selectedRows);
+        selectedRowKeys: [...importedAccessions, ...selectedTrackData.map(t => t.Accession)],
+        onChange: (_selectedRowKeys: React.Key[], selectedRows: any[]) => {
+            setSelectedTrackData(selectedRows.filter(row => row && !importedAccessions.has(row.Accession)));
         },
+        getCheckboxProps: (row: any) => ({ disabled: importedAccessions.has(row.Accession) }),
+        preserveSelectedRowKeys: true,
         fixed: 'left' as const,
     };
 
@@ -3898,6 +3905,7 @@ function ChromosomeViewerPanel({
 
     const closeTrackTableModal = () => {
         setTrackTableModalVisible(false);
+        setSelectedTrackData([]);
         setSearchedColumn('');
         setSearchText('');
         setTableKey(prev => prev + 1);
@@ -5685,6 +5693,11 @@ function ChromosomeViewerPanel({
                             rowHoverBg: "rgba(100, 116, 139, 0.15)",
                             rowSelectedBg: "rgba(100, 116, 139, 0.25)",
                             rowSelectedHoverBg: "rgba(100, 116, 139, 0.35)",
+                            // Header search/sort icons derive from these; antd's light defaults were near-black here
+                            colorIcon: "rgba(255, 255, 255, 0.75)",
+                            colorIconHover: "rgba(255, 255, 255, 1)",
+                            // Active sort arrow / applied filter
+                            colorPrimary: "#00d9ff",
                         },
                         Button: {
                             defaultBg: "rgba(55, 65, 81, 0.9)",
@@ -5712,6 +5725,10 @@ function ChromosomeViewerPanel({
                             colorPrimary: "rgba(100, 116, 139, 0.9)",
                             colorBgContainer: "rgba(55, 65, 81, 0.6)",
                             colorBorder: "rgba(100, 116, 139, 0.6)",
+                            colorWhite: "#fff",
+                            // Locked rows (tracks already imported): light tick on a slate box, not black
+                            colorTextDisabled: "rgba(255, 255, 255, 0.7)",
+                            colorBgContainerDisabled: "rgba(100, 116, 139, 0.45)",
                         },
                     }
                 }}
@@ -5752,6 +5769,7 @@ function ChromosomeViewerPanel({
                             key={tableKey}
                             bordered
                             dataSource={trackDataSource}
+                            rowKey="Accession"
                             columns={trackTableColumns}
                             rowSelection={rowSelection}
                             pagination={{
