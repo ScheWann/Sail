@@ -3338,8 +3338,10 @@ function ChromosomeViewerPanel({
     }, [pendingEnhancerBeadIndex, startValue, effectiveResolution, enhancerBinsDensity, customEnhancerBins, computeAllEnhancerBins]);
 
     // Handle cancel adding bead to enhancer
+    // Cancel undoes the click entirely: the bead drops its selected colour and size too.
     const handleAddEnhancerCancel = useCallback(() => {
         setPendingEnhancerBeadIndex(null);
+        setSelectedBeadIndex(null);
     }, []);
 
     // Load sample data for comparison view
