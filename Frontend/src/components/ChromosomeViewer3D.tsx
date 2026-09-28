@@ -1124,9 +1124,7 @@ function BeadsDisplay({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
-    showAnalysisResult,
     beadEnrichmentData,
-    isPromoterAnalysisActive,
     pendingEnhancerBeadIndex,
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
@@ -1140,9 +1138,7 @@ function BeadsDisplay({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
-    showAnalysisResult: boolean;
     beadEnrichmentData: { [key: number]: number };
-    isPromoterAnalysisActive: boolean;
     pendingEnhancerBeadIndex: number | null;
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
@@ -1167,10 +1163,9 @@ function BeadsDisplay({
             const isEnhancerHighlighted = enhancerIndexSet.has(index);
             const isChromHMMHighlighted = chromHMMIndexSet.has(index);
             const isHovered = hoveredBeadIndex === index;
-            const shouldEnlargeEnhancer = isEnhancerHighlighted && (showAnalysisResult || !isPromoterAnalysisActive);
 
             const radius =
-                shouldEnlargeEnhancer ||
+                isEnhancerHighlighted ||
                 isHovered ||
                 isSelected ||
                 isGeneHighlighted ||
@@ -1203,13 +1198,10 @@ function BeadsDisplay({
         geneIndexSet,
         enhancerIndexSet,
         chromHMMIndexSet,
-        showAnalysisResult,
-        isPromoterAnalysisActive,
     ]);
 
     // Stripes stay individual meshes - only enhancer beads carrying a k value get them
     const stripedBeads = useMemo(() => {
-        if (!showAnalysisResult) return [];
         const striped: Array<{ beadIndex: number; radius: number; kValue: number }> = [];
         for (let index = 1; index < lastIndex; index++) {
             if (!enhancerIndexSet.has(index)) continue;
@@ -1218,7 +1210,7 @@ function BeadsDisplay({
             striped.push({ beadIndex: index, radius: radiiByBeadIndex.get(index) ?? BEAD_BASE_RADIUS, kValue });
         }
         return striped;
-    }, [showAnalysisResult, lastIndex, enhancerIndexSet, beadEnrichmentData, radiiByBeadIndex]);
+    }, [lastIndex, enhancerIndexSet, beadEnrichmentData, radiiByBeadIndex]);
 
     const popupBeadIndex =
         pendingEnhancerBeadIndex != null && pendingEnhancerBeadIndex > 0 && pendingEnhancerBeadIndex < lastIndex
@@ -1383,9 +1375,8 @@ function ChromosomeScene({
     genePositions,
     enhancerBeadIndices,
     chromHMMBeadIndices,
-    showAnalysisResult,
+    showCombinationRings,
     beadEnrichmentData,
-    isPromoterAnalysisActive,
     enhancerGroups: _enhancerGroups,
     significantCombinations,
     hoveredRing,
@@ -1412,9 +1403,9 @@ function ChromosomeScene({
     genePositions: number[];
     enhancerBeadIndices: number[];
     chromHMMBeadIndices: number[];
-    showAnalysisResult: boolean;
+    // "Show Results" hides only the combination rings; k stripes and enhancer beads stay
+    showCombinationRings: boolean;
     beadEnrichmentData: { [key: number]: number };
-    isPromoterAnalysisActive: boolean;
     enhancerGroups: Array<{ beadIndices: number[] }>;
     significantCombinations: SignificantCombination[];
     hoveredRing: { type: string, index: number } | null;
@@ -1451,7 +1442,7 @@ function ChromosomeScene({
     // including the renders that hovering a ring or starting an orbit trigger.
     const combinationRings = useMemo(() => {
         const rings: Array<{ originalIdx: number; geometry: THREE.TubeGeometry }> = [];
-        if (!showAnalysisResult) return rings;
+        if (!showCombinationRings) return rings;
 
         significantCombinations.forEach((combination, originalIdx) => {
             // Filter by selected combination keys
@@ -1496,7 +1487,7 @@ function ChromosomeScene({
         });
 
         return rings;
-    }, [showAnalysisResult, significantCombinations, selectedCombinationKeys, beads]);
+    }, [showCombinationRings, significantCombinations, selectedCombinationKeys, beads]);
 
     useEffect(() => () => {
         combinationRings.forEach((ring) => ring.geometry.dispose());
@@ -1518,9 +1509,7 @@ function ChromosomeScene({
                 genePositions={genePositions}
                 enhancerBeadIndices={enhancerBeadIndices}
                 chromHMMBeadIndices={chromHMMBeadIndices}
-                showAnalysisResult={showAnalysisResult}
                 beadEnrichmentData={beadEnrichmentData}
-                isPromoterAnalysisActive={isPromoterAnalysisActive}
                 pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                 onAddEnhancerConfirm={onAddEnhancerConfirm}
                 onAddEnhancerCancel={onAddEnhancerCancel}
@@ -4043,9 +4032,8 @@ function ChromosomeViewerPanel({
                         genePositions={genePositions}
                         enhancerBeadIndices={enhancerBeadIndices}
                         chromHMMBeadIndices={chromHMMBeadIndices}
-                        showAnalysisResult={showAnalysisResult}
+                        showCombinationRings={showAnalysisResult}
                         beadEnrichmentData={beadEnrichmentData}
-                        isPromoterAnalysisActive={isPromoterAnalysisActive}
                         enhancerGroups={enhancerGroups}
                         significantCombinations={significantCombinations}
                         hoveredRing={hoveredRing?.viewKey === panelViewKey ? hoveredRing : null}
@@ -4221,9 +4209,8 @@ function ChromosomeViewerPanel({
                                             genePositions={genePositions}
                                             enhancerBeadIndices={comboEnhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
-                                            showAnalysisResult={showAnalysisResult}
+                                            showCombinationRings={showAnalysisResult}
                                             beadEnrichmentData={beadEnrichmentData}
-                                            isPromoterAnalysisActive={isPromoterAnalysisActive}
                                             trackNames={allTrackNames}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
