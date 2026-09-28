@@ -4227,9 +4227,9 @@ function ChromosomeViewerPanel({
                                             genePositions={genePositions}
                                             enhancerBeadIndices={comboEnhancerBeadIndices}
                                             chromHMMBeadIndices={chromHMMBeadIndices}
-                                            showAnalysisResult={true}
+                                            showAnalysisResult={showAnalysisResult}
                                             beadEnrichmentData={beadEnrichmentData}
-                                            isPromoterAnalysisActive={false}
+                                            isPromoterAnalysisActive={isPromoterAnalysisActive}
                                             trackNames={allTrackNames}
                                                 enhancerGroups={enhancerGroups}
                                                 significantCombinations={significantCombinations}
