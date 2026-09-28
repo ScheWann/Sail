@@ -33,8 +33,12 @@ ConfigProvider.config({
   ),
 })
 
+// antd's click wave is a primary-blue ring that spreads out from the button; on the dark panels it
+// read as a white flash (the upload button already hid it by hand). Off for the whole app.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ConfigProvider wave={{ disabled: true }}>
+      <App />
+    </ConfigProvider>
   </StrictMode>,
 )

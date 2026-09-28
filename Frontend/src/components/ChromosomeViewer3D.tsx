@@ -4638,6 +4638,9 @@ function ChromosomeViewerPanel({
                                         defaultHoverBg: "rgba(71, 85, 105, 0.95)",
                                         defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
                                         defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                        defaultActiveBg: "rgba(51, 65, 85, 0.95)",
+                                        defaultActiveBorderColor: "rgba(148, 163, 184, 0.7)",
+                                        defaultActiveColor: "rgba(255, 255, 255, 0.95)",
                                     }
                                 }
                             }}
@@ -4945,6 +4948,9 @@ function ChromosomeViewerPanel({
                                                         defaultHoverBg: "rgba(71, 85, 105, 0.95)",
                                                         defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
                                                         defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                        defaultActiveBg: "rgba(51, 65, 85, 0.95)",
+                                                        defaultActiveBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                        defaultActiveColor: "rgba(255, 255, 255, 0.95)",
                                                     }
                                                 }
                                             }}
@@ -4980,6 +4986,9 @@ function ChromosomeViewerPanel({
                                                     defaultHoverBg: "rgba(71, 85, 105, 0.95)",
                                                     defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
                                                     defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                    defaultActiveBg: "rgba(51, 65, 85, 0.95)",
+                                                    defaultActiveBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                    defaultActiveColor: "rgba(255, 255, 255, 0.95)",
                                                     colorPrimary: "rgba(96, 165, 180, 0.95)",
                                                     colorPrimaryHover: "rgba(110, 180, 195, 0.95)",
                                                     primaryColor: "rgba(30, 41, 59, 0.95)",
@@ -5400,6 +5409,9 @@ function ChromosomeViewerPanel({
                                                                     defaultHoverBg: "rgba(71, 85, 105, 0.95)",
                                                                     defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
                                                                     defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                                                                    defaultActiveBg: "rgba(51, 65, 85, 0.95)",
+                                                                    defaultActiveBorderColor: "rgba(148, 163, 184, 0.7)",
+                                                                    defaultActiveColor: "rgba(255, 255, 255, 0.95)",
                                                                 }
                                                             }
                                                         }}
@@ -5706,6 +5718,9 @@ function ChromosomeViewerPanel({
                             defaultHoverBg: "rgba(71, 85, 105, 0.95)",
                             defaultHoverBorderColor: "rgba(148, 163, 184, 0.7)",
                             defaultHoverColor: "rgba(255, 255, 255, 0.95)",
+                            defaultActiveBg: "rgba(51, 65, 85, 0.95)",
+                            defaultActiveBorderColor: "rgba(148, 163, 184, 0.7)",
+                            defaultActiveColor: "rgba(255, 255, 255, 0.95)",
                             primaryColor: "rgba(255, 255, 255, 0.95)",
                             colorPrimary: "rgba(100, 116, 139, 0.9)",
                             colorPrimaryHover: "rgba(148, 163, 184, 0.95)",
@@ -5734,6 +5749,7 @@ function ChromosomeViewerPanel({
                 }}
             >
                 <Modal
+                    rootClassName="encode-track-modal"
                     title="Select ENCODE Tracks"
                     width="80vw"
                     open={trackTableModalVisible}

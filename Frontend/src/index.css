@@ -437,3 +437,12 @@ button:focus-visible {
 .ant-message .ant-message-notice-content {
   border: 1px solid rgba(100, 116, 139, 0.5);
 }
+
+/* ENCODE track tables: antd sets its light-theme scrollbar-color on .ant-table (and Chrome then
+   ignores ::-webkit-scrollbar), so match the Gene / ChromHMM dropdown lists here directly. */
+.encode-track-modal .ant-table,
+.encode-track-modal .ant-table-body,
+.encode-track-modal .ant-table-content {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent !important;
+}
