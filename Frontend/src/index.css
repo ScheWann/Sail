@@ -438,3 +438,8 @@ button:focus-visible {
 .ant-table-wrapper {
   --rc-virtual-list-scrollbar-bg: rgba(148, 163, 184, 0.5) !important;
 }
+
+/* antd message toasts: the panel border the theme tokens can't express (colours live in main.tsx) */
+.ant-message .ant-message-notice-content {
+  border: 1px solid rgba(100, 116, 139, 0.5);
+}
