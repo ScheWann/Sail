@@ -628,7 +628,6 @@ export interface CombinationStructureAnalysisResponse {
   bead_ids: number[];
   sample_count: number;
   sample_indices?: number[];
-  heterogeneity: number | null;
   structure_features?: {
     geometric_mean: number[];
     geometric_std: number[];

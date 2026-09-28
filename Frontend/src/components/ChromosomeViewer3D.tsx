@@ -3836,14 +3836,8 @@ function ChromosomeViewerPanel({
                             title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)", display: "flex", alignItems: "center" }}><Spin size="small" style={{ marginRight: "6px" }} />Loading...</span>,
                             checkable: false,
                         }];
-                    } else if (structure?.success && structure.heterogeneity !== null && structure.subtypes) {
+                    } else if (structure?.success && structure.sample_count > 0 && structure.subtypes) {
                         const totalSamples = structure.sample_count;
-                        const hNode: TreeDataNode = {
-                            key: `${comboKey}-h`,
-                            className: "heterogeneity-label-node",
-                            title: <span style={{ fontSize: "11px", color: "rgba(148, 163, 184, 0.8)" }}>Heterogeneity: {structure.heterogeneity.toFixed(4)}</span>,
-                            checkable: false,
-                        };
                         const sampleRows = [
                             ...structure.subtypes.map((st, stIdx) => ({
                                 key: `${comboKey}-subtype-${stIdx}`,
@@ -3907,14 +3901,14 @@ function ChromosomeViewerPanel({
                                 checkable: false,
                             };
                         });
-                        children = [hNode, ...subtypeNodes];
+                        children = subtypeNodes;
                     } else if (structure && !structure.success) {
                         children = [{
                             key: `${comboKey}-error`,
                             title: <span style={{ fontSize: "11px", color: "rgba(255,165,0,0.9)" }}>{structure.message || "No data"}</span>,
                             checkable: false,
                         }];
-                    } else if (structure?.success && (structure.sample_count === 0 || structure.heterogeneity === null)) {
+                    } else if (structure?.success && structure.sample_count === 0) {
                         children = [{
                             key: `${comboKey}-empty`,
                             title: <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.65)" }}>{structure.message || "No samples match this combination"}</span>,

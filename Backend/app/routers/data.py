@@ -1454,7 +1454,6 @@ async def combination_structure_analysis(
                 "message": "No samples match this combination",
                 "bead_ids": bead_ids,
                 "sample_count": 0,
-                "heterogeneity": None,
                 "subtypes": [],
                 "medoids": [],
                 "outlier_sample_indices": [],
@@ -1466,7 +1465,6 @@ async def combination_structure_analysis(
                 "bead_ids": bead_ids,
                 "sample_count": 1,
                 "sample_indices": sample_indices_in_combo,
-                "heterogeneity": 0.0,
                 "structure_features": {
                     "geometric_mean": structure_data[0]["geometric"].tolist(),
                     "geometric_std": [0.0] * 7,
@@ -1499,12 +1497,7 @@ async def combination_structure_analysis(
         # All samples here share the same enhancer set, so no set-distance term is needed.
         geo_dists_norm = _structure_distance(geo_matrix)
         
-        # Step 3: Heterogeneity H(G)
-        triu_indices = np.triu_indices(n_samples, k=1)
-        pair_dists = geo_dists_norm[triu_indices]
-        H_G = float(2 * np.sum(pair_dists) / (n_samples * (n_samples - 1))) if n_samples > 1 else 0.0
-        
-        # Step 4: Outliers first, then subtypes by average linkage. The cut is accepted
+        # Step 3: Outliers first, then subtypes by average linkage. The cut is accepted
         # against a threshold calibrated on this combination's own null, not a constant.
         cache_key = (cell_line, chrId, start_value, end_value, resolution, regulation_threshold,
                      tuple(sorted(bead_ids)), min_cluster_size, n_samples)
@@ -1528,7 +1521,7 @@ async def combination_structure_analysis(
             reverse=True,
         )
 
-        # Step 5: how reproducible each subtype is. Silhouette says the groups are separated
+        # Step 4: how reproducible each subtype is. Silhouette says the groups are separated
         # in this sample; stability says they would still be there in another one, which is
         # the claim the view actually makes by calling them recurring configurations.
         if validate:
@@ -1566,7 +1559,6 @@ async def combination_structure_analysis(
             "bead_ids": bead_ids,
             "sample_count": n_samples,
             "sample_indices": sample_indices_in_combo[:100],
-            "heterogeneity": H_G,
             "structure_features": {
                 "geometric_mean": geo_mean.tolist(),
                 "geometric_std": geo_std.tolist(),
