@@ -4540,7 +4540,9 @@ function ChromosomeViewerPanel({
                             position: "absolute",
                             top: 0,
                             bottom: 0,
-                            right: "-5px",
+                            // Offsets are measured from the padding box, i.e. the inner edge of the
+                            // 2px borderRight; -(10/2 + 2/2) centers the handle on the border itself.
+                            right: "-6px",
                             width: "10px",
                             zIndex: 30,
                             cursor: "col-resize",
