@@ -23,6 +23,8 @@ import { getUploadSession, getAllUploadSessions, deleteUploadSession } from "../
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption } from "../utils/exampleData";
 import UploadModal from "./UploadModal";
+import { computeBestView, type Vec3 } from "../utils/bestView";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
 
 interface ChromosomeViewerProps {
@@ -119,6 +121,9 @@ const BEAD_COLOR_CHROMHMM = "#0077b6";
  * whether a change is worth reporting, so "moving" here means exactly what it means there.
  */
 const CAMERA_REST_EPS = 0.000001;
+// Room kept around each bead when framing the structure: enlarged beads plus the track ribbons
+// (bead radius + up to maxRadarRadius) drawn around them.
+const BEST_VIEW_MARGIN = BEAD_ENLARGED_RADIUS + 20;
 /** Frames to keep painting after the camera settles, so the resting pose is definitely shown. */
 const CAMERA_REST_FRAMES = 2;
 const BEAD_OPAQUE_OPACITY = 0.9;
@@ -1286,21 +1291,90 @@ function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => 
     return null;
 }
 
-// OrbitControls with target set to structure centroid (rotation center at chromosome center)
-function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[]; onOrbitingChange?: (active: boolean) => void }) {
-    const target = useMemo(() => {
-        if (!beads || beads.length === 0) return new THREE.Vector3(0, 0, 0);
-        const n = beads.length;
-        const cx = beads.reduce((s, b) => s + b.position[0], 0) / n;
-        const cy = beads.reduce((s, b) => s + b.position[1], 0) / n;
-        const cz = beads.reduce((s, b) => s + b.position[2], 0) / n;
-        return new THREE.Vector3(cx, cy, cz);
-    }, [beads]);
+// OrbitControls that open on the structure's best view (see computeBestView), framing every bead,
+// and rotate around the structure's centre. The view is fitted once per structure and again when
+// empty space in this canvas is double-clicked; anything else (tracks, colours, overlays) leaves
+// the camera alone.
+function CenteredOrbitControls({
+    beads,
+    onOrbitingChange,
+}: {
+    beads: BeadData[];
+    onOrbitingChange?: (active: boolean) => void;
+}) {
     const orbitingChangeRef = useRef(onOrbitingChange);
     orbitingChangeRef.current = onOrbitingChange;
 
     const invalidate = useThree((state) => state.invalidate);
     const camera = useThree((state) => state.camera);
+    const size = useThree((state) => state.size);
+    const gl = useThree((state) => state.gl);
+    const scene = useThree((state) => state.scene);
+    const controlsRef = useRef<OrbitControlsImpl | null>(null);
+
+    // beads is rebuilt whenever tracks load or toggle, with the same coordinates. Keying the fit on
+    // the coordinates instead keeps a track change from yanking the camera back.
+    const geometryKey = useMemo(() => {
+        let h = 0;
+        beads.forEach((b, i) => {
+            h += (i + 1) * (b.position[0] + 3 * b.position[1] + 7 * b.position[2]);
+        });
+        return `${beads.length}:${h}`;
+    }, [beads]);
+    const fittedKeyRef = useRef<string | null>(null);
+    const resetRequestedRef = useRef(false);
+
+    // Listening on this canvas's own element keeps every canvas's reset independent. Only a miss
+    // counts: double-clicking a bead, ribbon or ring must not throw the view away.
+    useEffect(() => {
+        const el = gl.domElement;
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        const onDoubleClick = (e: MouseEvent) => {
+            const rect = el.getBoundingClientRect();
+            pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+            raycaster.setFromCamera(pointer, camera);
+            const hit = raycaster.intersectObjects(scene.children, true).some(({ object }) => {
+                for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+                return true;
+            });
+            if (!hit) {
+                resetRequestedRef.current = true;
+                invalidate();
+            }
+        };
+        el.addEventListener("dblclick", onDoubleClick);
+        return () => el.removeEventListener("dblclick", onDoubleClick);
+    }, [gl, scene, camera, invalidate]);
+
+    useEffect(() => {
+        invalidate();
+    }, [geometryKey, invalidate]);
+
+    // Fitted inside the frame loop rather than in an effect: an effect can run after the frame that
+    // first shows the new beads, and that frame is the one FirstFrameNotifier lifts the loading
+    // overlay on - so the structure flashed at the old camera before jumping to the best view.
+    // Here the camera is placed before that very frame renders.
+    useFrame(() => {
+        const controls = controlsRef.current;
+        if (!controls || !(camera instanceof THREE.PerspectiveCamera)) return;
+        if (fittedKeyRef.current === geometryKey && !resetRequestedRef.current) return;
+        if (beads.length === 0 || size.width === 0 || size.height === 0) return;
+
+        const view = computeBestView(beads.map((b) => b.position as Vec3), {
+            fovDeg: camera.fov,
+            aspect: size.width / size.height,
+            margin: BEST_VIEW_MARGIN,
+        });
+        if (!view) return;
+        fittedKeyRef.current = geometryKey;
+        resetRequestedRef.current = false;
+
+        camera.up.set(...view.up);
+        camera.position.set(...view.position);
+        controls.target.set(...view.target);
+        controls.update();
+    });
     const gestureActiveRef = useRef(false);
     const lastCameraRef = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; zoom: number } | null>(null);
     const restFramesRef = useRef(0);
@@ -1348,10 +1422,10 @@ function CenteredOrbitControls({ beads, onOrbitingChange }: { beads: BeadData[];
 
     return (
         <OrbitControls
+            ref={controlsRef}
             enableZoom={true}
             enablePan={true}
             enableRotate={true}
-            target={target}
             onStart={() => {
                 gestureActiveRef.current = true;
                 invalidate(); // bootstrap the loop; the useFrame above keeps it going
