@@ -112,7 +112,7 @@ const BEAD_BASE_RADIUS = 3.5;
 const BEAD_ENLARGED_RADIUS = BEAD_BASE_RADIUS * 3;
 const BEAD_COLOR_DEFAULT = "#FFFFFF";
 const BEAD_COLOR_HIGHLIGHT = "#D8A865"; // selected, hovered, or enhancer
-const BEAD_COLOR_GENE = "#ffafcc";      // gene / TSS (promoter)
+const BEAD_COLOR_GENE = "#ff4d6d";      // gene / TSS (promoter)
 const BEAD_COLOR_CHROMHMM = "#0077b6";
 /**
  * Threshold for treating the camera as still. Same value three's own OrbitControls uses to decide
@@ -5381,7 +5381,7 @@ function ChromosomeViewerPanel({
                             Hovered / Selected Bead
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
-                            <div style={{ width: "12px", height: "12px", backgroundColor: "#ffafcc", marginRight: "6px", borderRadius: "2px" }} />
+                            <div style={{ width: "12px", height: "12px", backgroundColor: "#ff4d6d", marginRight: "6px", borderRadius: "2px" }} />
                             Gene / Promoter
                         </div>
                         <div style={{ display: "flex", alignItems: "center", marginBottom: "4px" }}>
