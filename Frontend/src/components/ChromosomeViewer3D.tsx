@@ -2334,6 +2334,23 @@ function ChromosomeViewerPanel({
 
     // Hovered bead for heatmap crosshair (viewKey: "main" or sample key)
     const [hoveredBead, setHoveredBead] = useState<{ viewKey: string; beadIndex: number } | null>(null);
+    // Right control panel: collapsed shows only the sample picker
+    const [controlsExpanded, setControlsExpanded] = useState(true);
+    // While the panel collapses/expands, sub-pixel row heights overflow it by a pixel or two. With
+    // overflow:auto that flashed an 8px scrollbar, and the width it took made every full-width
+    // control (and the track tags) jump. Scrolling is switched off for the length of the animation.
+    const [controlsAnimating, setControlsAnimating] = useState(false);
+    const controlsAnimTimerRef = useRef<number | null>(null);
+    const toggleControls = useCallback(() => {
+        setControlsAnimating(true);
+        setControlsExpanded((v) => !v);
+        if (controlsAnimTimerRef.current != null) window.clearTimeout(controlsAnimTimerRef.current);
+        // Matches .overlay-collapse's 0.3s transition, with a little slack.
+        controlsAnimTimerRef.current = window.setTimeout(() => setControlsAnimating(false), 380);
+    }, []);
+    useEffect(() => () => {
+        if (controlsAnimTimerRef.current != null) window.clearTimeout(controlsAnimTimerRef.current);
+    }, []);
 
     // Highlighted TAD per view (each sample can have its own, independent)
     const [highlightedTADByView, setHighlightedTADByView] = useState<Record<string, { start: number; end: number }>>({});
@@ -4548,7 +4565,7 @@ function ChromosomeViewerPanel({
                         alignItems: "stretch",
                         zIndex: 1000,
                         maxHeight: "calc(100vh - 20px)",
-                        overflowY: "auto",
+                        overflowY: controlsAnimating ? "hidden" : "auto",
                     }}
                 >
                 {/* Gene Selector / Operation controls */}
@@ -4563,11 +4580,12 @@ function ChromosomeViewerPanel({
                         padding: "10px",
                         borderRadius: "8px",
                         maxHeight: "calc(100vh - 240px)",
-                        overflowY: "auto",
+                        overflowY: controlsAnimating ? "hidden" : "auto",
                     }}
                 >
+                    {/* Always visible: the sample picker. Everything below it collapses. */}
                     {(rankedSamplesLoading || rankedSamples.length > 0) && (
-                        <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
+                        <div>
                             <ConfigProvider
                                 theme={{
                                     components: {
@@ -4606,6 +4624,10 @@ function ChromosomeViewerPanel({
                         </div>
                     )}
 
+                    <div className={controlsExpanded ? "overlay-collapse" : "overlay-collapse overlay-collapse--hidden"}>
+                    {/* Side gutter: the collapse clips overflow, and slider handles at 0/100% poke past the edge */}
+                    <div style={{ margin: "0 -8px", padding: "0 8px" }}>
+                    <div style={{ marginTop: rankedSamplesLoading || rankedSamples.length > 0 ? "12px" : 0, paddingTop: rankedSamplesLoading || rankedSamples.length > 0 ? "12px" : 0, borderTop: rankedSamplesLoading || rankedSamples.length > 0 ? "1px solid #444" : "none" }}>
                     {/* Tracks Button - ENCODE always visible; track tags hidden in upload mode when no tracks were uploaded */}
                     <div style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #444" }}>
                         <ConfigProvider
@@ -5512,6 +5534,32 @@ function ChromosomeViewerPanel({
                                 </Popover>
                             </div>
                         </div>
+                    </div>
+                    </div>
+                    </div>
+                    <button
+                        type="button"
+                        className="controls-collapse-toggle"
+                        aria-label={controlsExpanded ? "Collapse controls" : "Expand controls"}
+                        aria-expanded={controlsExpanded}
+                        title={controlsExpanded ? "Collapse controls" : "Expand controls"}
+                        onClick={toggleControls}
+                    >
+                        {/* Wide, flat chevron: antd's DownOutlined is too tall for this slim foot */}
+                        <svg
+                            width="18"
+                            height="6"
+                            viewBox="0 0 18 6"
+                            fill="none"
+                            aria-hidden="true"
+                            style={{
+                                transform: controlsExpanded ? "rotate(180deg)" : "none",
+                                transition: "transform 0.3s ease",
+                            }}
+                        >
+                            <polyline points="1,1 9,5 17,1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                    </button>
                 </div>
 
                 {/* 2D Radar Plot - separate panel below operation controls */}
