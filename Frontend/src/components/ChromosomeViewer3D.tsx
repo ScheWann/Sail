@@ -124,6 +124,29 @@ const CAMERA_REST_EPS = 0.000001;
 // Room kept around each bead when framing the structure: enlarged beads plus the track ribbons
 // (bead radius + up to maxRadarRadius) drawn around them.
 const BEST_VIEW_MARGIN = BEAD_ENLARGED_RADIUS + 20;
+// Entrance of a newly loaded structure: fade the canvas in while the camera settles from a little
+// further out. A double-click reset glides from wherever the camera is instead of jumping.
+const APPEAR_DURATION_MS = 800;
+const APPEAR_DOLLY_FACTOR = 1.18;
+const RESET_DURATION_MS = 600;
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
+interface CameraFlight {
+    start: number;
+    duration: number;
+    fromTarget: THREE.Vector3;
+    toTarget: THREE.Vector3;
+    fromDir: THREE.Vector3;
+    rotation: THREE.Quaternion; // fromDir -> toDir
+    fromDistance: number;
+    toDistance: number;
+    fromUp: THREE.Vector3;
+    toUp: THREE.Vector3;
+}
+
+function prefersReducedMotion() {
+    return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
 /** Frames to keep painting after the camera settles, so the resting pose is definitely shown. */
 const CAMERA_REST_FRAMES = 2;
 const BEAD_OPAQUE_OPACITY = 0.9;
@@ -1291,6 +1314,19 @@ function FirstFrameNotifier({ onFirstPaint, hasContent }: { onFirstPaint: () => 
     return null;
 }
 
+// Fades the <canvas> itself, not its wrapper: the wrapper carries the scene's background colour, so
+// only the structure appears to fade in and no page background shows through.
+function fadeInCanvas(canvas: HTMLCanvasElement, animate: boolean) {
+    canvas.style.transition = "none";
+    canvas.style.opacity = animate ? "0" : "1";
+    if (!animate) return;
+    // Two frames: the first paints at opacity 0, so the change below actually transitions.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        canvas.style.transition = `opacity ${APPEAR_DURATION_MS}ms ease-out`;
+        canvas.style.opacity = "1";
+    }));
+}
+
 // OrbitControls that open on the structure's best view (see computeBestView), framing every bead,
 // and rotate around the structure's centre. The view is fitted once per structure and again when
 // empty space in this canvas is double-clicked; anything else (tracks, colours, overlays) leaves
@@ -1351,6 +1387,8 @@ function CenteredOrbitControls({
         invalidate();
     }, [geometryKey, invalidate]);
 
+    const flightRef = useRef<CameraFlight | null>(null);
+
     // Fitted inside the frame loop rather than in an effect: an effect can run after the frame that
     // first shows the new beads, and that frame is the one FirstFrameNotifier lifts the loading
     // overlay on - so the structure flashed at the old camera before jumping to the best view.
@@ -1358,23 +1396,72 @@ function CenteredOrbitControls({
     useFrame(() => {
         const controls = controlsRef.current;
         if (!controls || !(camera instanceof THREE.PerspectiveCamera)) return;
-        if (fittedKeyRef.current === geometryKey && !resetRequestedRef.current) return;
-        if (beads.length === 0 || size.width === 0 || size.height === 0) return;
 
-        const view = computeBestView(beads.map((b) => b.position as Vec3), {
-            fovDeg: camera.fov,
-            aspect: size.width / size.height,
-            margin: BEST_VIEW_MARGIN,
-        });
-        if (!view) return;
-        fittedKeyRef.current = geometryKey;
-        resetRequestedRef.current = false;
+        const isNewStructure = fittedKeyRef.current !== geometryKey;
+        if ((isNewStructure || resetRequestedRef.current) && beads.length > 0 && size.width > 0 && size.height > 0) {
+            const view = computeBestView(beads.map((b) => b.position as Vec3), {
+                fovDeg: camera.fov,
+                aspect: size.width / size.height,
+                margin: BEST_VIEW_MARGIN,
+            });
+            if (view) {
+                fittedKeyRef.current = geometryKey;
+                resetRequestedRef.current = false;
 
-        camera.up.set(...view.up);
-        camera.position.set(...view.position);
-        controls.target.set(...view.target);
+                const toTarget = new THREE.Vector3(...view.target);
+                const toOffset = new THREE.Vector3(...view.position).sub(toTarget);
+                const toUp = new THREE.Vector3(...view.up);
+                const animate = !prefersReducedMotion();
+
+                if (isNewStructure) {
+                    // Start the entrance pose right away so no frame shows the old camera.
+                    camera.up.copy(toUp);
+                    controls.target.copy(toTarget);
+                    camera.position.copy(toTarget).addScaledVector(toOffset, animate ? APPEAR_DOLLY_FACTOR : 1);
+                    controls.update();
+                    fadeInCanvas(gl.domElement, animate);
+                }
+
+                const fromOffset = camera.position.clone().sub(controls.target);
+                const fromDir = fromOffset.clone().normalize();
+                const toDir = toOffset.clone().normalize();
+                flightRef.current = animate
+                    ? {
+                        start: performance.now(),
+                        duration: isNewStructure ? APPEAR_DURATION_MS : RESET_DURATION_MS,
+                        fromTarget: controls.target.clone(),
+                        toTarget,
+                        fromDir,
+                        rotation: new THREE.Quaternion().setFromUnitVectors(fromDir, toDir),
+                        fromDistance: fromOffset.length(),
+                        toDistance: toOffset.length(),
+                        fromUp: camera.up.clone(),
+                        toUp,
+                    }
+                    : null;
+                if (!animate) {
+                    camera.up.copy(toUp);
+                    controls.target.copy(toTarget);
+                    camera.position.copy(toTarget).add(toOffset);
+                    controls.update();
+                }
+            }
+        }
+
+        const flight = flightRef.current;
+        if (!flight) return;
+        const t = Math.min(1, (performance.now() - flight.start) / flight.duration);
+        const k = easeOutCubic(t);
+        const dir = flight.fromDir.clone().applyQuaternion(new THREE.Quaternion().slerp(flight.rotation, k));
+        const up = flight.fromUp.clone().lerp(flight.toUp, k);
+        camera.up.copy(up.lengthSq() > 1e-6 ? up.normalize() : flight.toUp);
+        controls.target.lerpVectors(flight.fromTarget, flight.toTarget, k);
+        camera.position.copy(controls.target).addScaledVector(dir, THREE.MathUtils.lerp(flight.fromDistance, flight.toDistance, k));
         controls.update();
+        if (t >= 1) flightRef.current = null;
+        invalidate();
     });
+
     const gestureActiveRef = useRef(false);
     const lastCameraRef = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; zoom: number } | null>(null);
     const restFramesRef = useRef(0);
@@ -1427,6 +1514,7 @@ function CenteredOrbitControls({
             enablePan={true}
             enableRotate={true}
             onStart={() => {
+                flightRef.current = null; // the user takes over mid-flight
                 gestureActiveRef.current = true;
                 invalidate(); // bootstrap the loop; the useFrame above keeps it going
                 orbitingChangeRef.current?.(true);
