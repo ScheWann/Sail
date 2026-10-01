@@ -658,9 +658,11 @@ export interface CombinationStructureAnalysisResponse {
   bead_ids: number[];
   sample_count: number;
   sample_indices?: number[];
+  /** Mean and spread of each pairwise distance: n_ep enhancer-promoter distances, then enhancer-enhancer. */
   structure_features?: {
-    geometric_mean: number[];
-    geometric_std: number[];
+    n_ep: number;
+    distance_mean: number[];
+    distance_std: number[];
   };
   subtypes: CombinationStructureSubtype[];
   medoids: number[];

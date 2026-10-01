@@ -348,7 +348,8 @@ function buildPipelineGeometries(
     const maxRadarRadius = 20;
     const scale = 1;
 
-    if (beads.length < 2 || numTracks === 0) return null;
+    // No enabled tracks still yields the skeleton tube; the ribbon and radar geometries are just empty.
+    if (beads.length < 2) return null;
 
     const hasValidPositions = beads.every(
         (b) =>
