@@ -240,6 +240,35 @@ function OutlierTag() {
     );
 }
 
+// How far a subtype survives 80% subsampling of its combination. Shown on every subtype of a
+// combination that was split, so an unstable one is not read as a finding.
+const STABILITY_TAGS: Record<string, { text: string; color: string; border: string; meaning: string }> = {
+    stable: { text: "Stable", color: "#4ade80", border: "rgba(74, 222, 128, 0.6)", meaning: "reappears when the structures are resampled" },
+    borderline: { text: "Borderline", color: "#fbbf24", border: "rgba(251, 191, 36, 0.6)", meaning: "a pattern, but its members change when the structures are resampled" },
+    unstable: { text: "Unstable", color: "#f87171", border: "rgba(248, 113, 113, 0.6)", meaning: "does not reappear when the structures are resampled; not to be interpreted" },
+};
+
+function StabilityTag({ label, score }: { label?: string; score?: number | null }) {
+    const tag = label ? STABILITY_TAGS[label] : undefined;
+    if (!tag) return null;
+    return (
+        <span
+            title={`Stability ${score != null ? score.toFixed(2) : ""}: ${tag.meaning}`}
+            style={{
+                fontSize: "9px",
+                lineHeight: "14px",
+                padding: "0 4px",
+                borderRadius: "3px",
+                color: tag.color,
+                border: `1px solid ${tag.border}`,
+                flexShrink: 0,
+            }}
+        >
+            {tag.text}
+        </span>
+    );
+}
+
 function getTrackColor(_trackName: string | undefined, index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length];
 }
@@ -4148,16 +4177,20 @@ function ChromosomeViewerPanel({
                                 sampleId: st.medoid_sample_index,
                                 detail: `(${st.sample_count} samples, ${totalSamples > 0 ? ((st.sample_count / totalSamples) * 100).toFixed(2) : "0"}%)`,
                                 isOutlier: false,
+                                stabilityLabel: st.stability_label,
+                                stability: st.stability,
                             })),
                             ...(structure.outlier_sample_indices ?? []).map(sampleId => ({
                                 key: `${comboKey}-outlier-${sampleId}`,
                                 sampleId,
                                 detail: null,
                                 isOutlier: true,
+                                stabilityLabel: undefined,
+                                stability: undefined,
                             })),
                         ];
                         const justLoaded = justLoadedComboKeys.has(comboKey);
-                        const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier }, rowIdx) => {
+                        const subtypeNodes: TreeDataNode[] = sampleRows.map(({ key: subtypeKey, sampleId, detail, isOutlier, stabilityLabel, stability }, rowIdx) => {
                             const isSelected = selectedSubtypeKeys.has(subtypeKey);
                             return {
                                 key: subtypeKey,
@@ -4198,6 +4231,7 @@ function ChromosomeViewerPanel({
                                                 {sampleId}
                                                 {detail && <span style={{ color: "rgba(255,255,255,0.65)" }}>{detail}</span>}
                                                 {isOutlier && <OutlierTag />}
+                                                <StabilityTag label={stabilityLabel} score={stability} />
                                             </span>
                                         </span>
                                         <span style={{ display: "table-cell", width: "22px", verticalAlign: "middle", textAlign: "right" }}>
