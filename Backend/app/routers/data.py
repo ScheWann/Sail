@@ -41,6 +41,11 @@ DATA_DIR = BASE_DIR / "Data" / "Example"
 TRACKS_DIR = BASE_DIR / "Data" / "Tracks"
 GENE_LIST_FILE = BASE_DIR / "Data" / "gene_list.csv"
 
+# An enhancer's enrichment over k is a ratio of proportions taken over the structures in which
+# it is in contact. Below this many structures one or two rare events decide the largest ratio,
+# so the enrichment is still returned but flagged, and no k is assigned to the bead.
+MIN_ENRICHMENT_SUPPORT = 10
+
 @router.get("/sample")
 async def get_sample_data(
     cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
@@ -441,11 +446,12 @@ async def get_enhancer_bins_density(
                 "message": "No enhancer regions found"
             }
         
-        # Helper function to count enhancers overlapping with a bin
-        def enhancer_count(bin_start, bin_end, enhancers):
+        # Helper function for the bases of a bin covered by enhancer segments. Segments
+        # differ in length, so coverage is used rather than the number of segments.
+        def covered_bp(bin_start, bin_end, enhancers):
             return sum(
-                1 for e in enhancers
-                if e['start'] < bin_end and e['end'] > bin_start
+                max(0, min(e['end'], bin_end) - max(e['start'], bin_start))
+                for e in enhancers
             )
         
         # Generate 5kb grid windows and mark enhancer coverage
@@ -488,7 +494,7 @@ async def get_enhancer_bins_density(
                 if bin_end <= s or bin_start >= e:
                     continue
                 
-                score = enhancer_count(bin_start, bin_end, potential_enhs)
+                score = covered_bp(bin_start, bin_end, potential_enhs)
                 
                 if score > best_score:
                     best_score = score
@@ -653,6 +659,7 @@ async def enhancer_promoter_analysis(
     promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
+    min_support: int = Query(MIN_ENRICHMENT_SUPPORT, ge=1, description="Minimum number of structures in which an enhancer must be in contact for its enrichment to be interpreted (default: 10)"),
 ):
     """
     Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
@@ -899,7 +906,8 @@ async def enhancer_promoter_analysis(
             beads_data.append({
                 "bead_id": bead_index,
                 "enrichment": enrichment_dict,
-                "total_active_events": int(total_active_events)
+                "total_active_events": int(total_active_events),
+                "low_support": bool(total_active_events < min_support),
             })
         
         # Prepare significant combinations in new format
@@ -935,7 +943,8 @@ async def enhancer_promoter_analysis(
             "beads": beads_data,
             "significant_combinations": significant_combinations_data,
             "target_index": target_index,
-            "total_samples": total_samples
+            "total_samples": total_samples,
+            "min_support": min_support
         }
         
     except HTTPException:
@@ -953,6 +962,8 @@ MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the sa
 # most of them. Kaufman & Rousseeuw (1990) proposed it to describe a silhouette being read,
 # not to test one that has already been maximised over k.
 SILHOUETTE_THRESHOLD = 0.25
+# Tukey's (1977) "far out" fence. The validation notebook sweeps this multiplier.
+OUTLIER_FENCE_IQR = 3.0
 
 NULL_QUANTILE = 95.0  # a cut must beat this percentile of what the null reaches
 NULL_MIN_DRAWS, NULL_MAX_DRAWS = 40, 200
@@ -1042,7 +1053,7 @@ def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
     neighbour_rank = min(min_subtype_size, dist.shape[0] - 1)
     knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
     q1, q3 = np.percentile(knn_dist, [25, 75])
-    return knn_dist > q3 + 3 * (q3 - q1)
+    return knn_dist > q3 + OUTLIER_FENCE_IQR * (q3 - q1)
 
 
 def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:

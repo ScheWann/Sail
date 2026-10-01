@@ -306,10 +306,12 @@ def _process_chromhmm_bigbed(
     def position_to_bead_index(pos: int) -> int:
         return (pos - start_value) // resolution
 
-    def enhancer_count(bin_start: int, bin_end: int, regions: list) -> int:
+    # Segments differ in length (200 bp to tens of kb), so a bin is scored by the bases its
+    # state covers, not by the number of segments touching it.
+    def covered_bp(bin_start: int, bin_end: int, regions: list) -> int:
         return sum(
-            1 for e in regions
-            if e["start"] < bin_end and e["end"] > bin_start
+            max(0, min(e["end"], bin_end) - max(e["start"], bin_start))
+            for e in regions
         )
 
     def normalize_state_name(states: list) -> str:
@@ -391,8 +393,8 @@ def _process_chromhmm_bigbed(
                 bin_end = bin_start + resolution
                 if bin_end <= s or bin_start >= e:
                     continue
-                score = enhancer_count(bin_start, bin_end, regions)
-                if score > best_score:
+                score = covered_bp(bin_start, bin_end, regions)
+                if score > best_score:  # ties keep the upstream-most bin
                     best_score = score
                     best_bin = (bin_start, bin_end)
             if best_bin is not None and best_score > 0:

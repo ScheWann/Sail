@@ -595,6 +595,8 @@ export interface BeadEnrichmentData {
   bead_id: number;
   enrichment: { [key: string]: number };
   total_active_events: number;
+  /** In contact in fewer structures than min_support: the enrichment is too noisy to assign a k. */
+  low_support?: boolean;
 }
 
 export interface SignificantCombination {
@@ -611,6 +613,7 @@ export interface EnhancerPromoterAnalysisResponse {
   significant_combinations: SignificantCombination[];
   target_index: number;
   total_samples: number;
+  min_support?: number;
 }
 
 export type SubtypeStabilityLabel = "stable" | "borderline" | "unstable" | "not_estimated";

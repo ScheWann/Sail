@@ -1,0 +1,4 @@
+setting,outliers,with_substructure,subtypes,same_subtype_count,same_partition,mean_ARI
+1.5,369,13,40,18,17,0.999
+3.0,231,13,40,18,18,1.0
+4.5,135,13,40,18,18,1.0

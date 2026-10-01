@@ -240,12 +240,25 @@ function getTrackColor(_trackName: string | undefined, index: number): string {
 }
 
 // ----- Formula score (track_extraction.ipynb: log2->robust_z->sigmoid) -----
-function robustZ(x: number[], eps = 1e-8): number[] {
+/**
+ * Robust z-score, or null for a track that is constant over the region.
+ *
+ * The MAD is zero whenever more than half of the bins share one value, which is the normal case
+ * for a sparse track (a few peaks over a flat background). Dividing by it then saturates every
+ * peak to the same score, so the scale falls back to the mean absolute deviation, which is zero
+ * only if the track is constant. A constant track has no scale at all and is left to the caller.
+ */
+function robustZ(x: number[]): number[] | null {
     const arr = x.map(v => Number.isFinite(v) ? v : 0);
+    if (arr.length === 0) return null;
     const med = percentile(arr, 50);
-    const mad = percentile(arr.map(v => Math.abs(v - med)), 50);
-    return arr.map(v => (v - med) / (mad + eps));
+    const absDev = arr.map(v => Math.abs(v - med));
+    let scale = percentile(absDev, 50);
+    if (scale < ROBUST_SCALE_FLOOR) scale = absDev.reduce((sum, v) => sum + v, 0) / absDev.length;
+    if (scale < ROBUST_SCALE_FLOOR) return null;
+    return arr.map(v => (v - med) / scale);
 }
+const ROBUST_SCALE_FLOOR = 1e-8;
 function percentile(arr: number[], p: number): number {
     const a = [...arr].filter(v => Number.isFinite(v)).sort((x, y) => x - y);
     if (a.length === 0) return 0;
@@ -264,6 +277,9 @@ function processTrackToS(raw: number[], clampNegativeToZero = true): number[] {
     if (clampNegativeToZero) x = x.map(v => Math.max(0, v));
     const xLog = x.map(v => Math.log2(v + 1));
     const z = robustZ(xLog);
+    // No bin stands out in a constant track (all zero, typically), so the signal counts as
+    // absent everywhere: s = 0, not the 0.5 a z-score of zero would map to.
+    if (z == null) return x.map(() => 0);
     return sigmoid(z);
 }
 /** Compute formula score: Π s(must) * Π (1-s(not)), using raw track data (tracks_data.json) */
@@ -3184,6 +3200,8 @@ function ChromosomeViewerPanel({
 
             response.beads.forEach((bead: BeadEnrichmentData) => {
                 const beadId = bead.bead_id;
+                // Too few contacts for the largest enrichment to mean anything: assign no k
+                if (bead.low_support) return;
                 // Find the k value with the highest enrichment
                 let maxK = 0;
                 let maxEnrichment = 0;
