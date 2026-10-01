@@ -297,12 +297,18 @@ async def process_track_file(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# Beads carrying the same state are merged into one region when at most this many beads without
+# the state lie between them. Scripts/chromhmm_gap_sensitivity.ipynb sweeps this value.
+MERGE_GAP_BEADS = 1
+
+
 def _process_chromhmm_bigbed(
     bb_path: str,
     chrom: str,
     start_value: int,
     end_value: int,
     resolution: int,
+    merge_gap_beads: int = MERGE_GAP_BEADS,
 ) -> str:
     """
     Process a ChromHMM bigBed file and generate bins CSV.
@@ -380,7 +386,7 @@ def _process_chromhmm_bigbed(
             curr_s, curr_e, _ = active_windows[0]
             for i in range(1, len(active_windows)):
                 next_s, next_e, _ = active_windows[i]
-                if next_s - curr_e <= resolution:
+                if next_s - curr_e <= merge_gap_beads * resolution:
                     curr_e = next_e
                 else:
                     merged.append((curr_s, curr_e))
