@@ -40,7 +40,12 @@ def normalize_data(data: List[float]) -> List[float]:
 
 def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: int = 5000):
     """
-    Extract data from a BigWig file for a specified region and compute the average values in bins of a given size.
+    Mean signal per bin of a BigWig file over a region, taken over every base of the bin.
+
+    A bigWig stores interval values, so this is the overlap-length weighted mean of the
+    intervals in the bin. Bases without a stored value count as zero signal, whether the bin
+    is uncovered entirely or only in part. exact=True reads the stored intervals themselves;
+    the default answers from the file's zoom levels, which is only an approximation.
     """
     bw = pyBigWig.open(bw_file)
     
@@ -59,11 +64,13 @@ def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: in
     if actual_end > chrom_len:
         actual_end = chrom_len
     
-    bin_values = bw.stats(chrom, start, actual_end, type="mean", nBins=num_bins)
+    # "sum" adds up the covered bases only, so dividing by the bin width counts the rest as 0
+    bin_sums = bw.stats(chrom, start, actual_end, type="sum", nBins=num_bins, exact=True)
+    bin_width = (actual_end - start) / num_bins
     
     bw.close()
     
-    bin_values = [v if v is not None else 0.0 for v in bin_values]
+    bin_values = [v / bin_width if v is not None else 0.0 for v in bin_sums]
     
     return bin_values
 
