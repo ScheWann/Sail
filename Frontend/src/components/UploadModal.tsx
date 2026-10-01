@@ -264,6 +264,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
   const [hicCsvFile, setHicCsvFile] = useState<File | null>(null);
   const [hicParsedData, setHicParsedData] = useState<ParsedHicRow[] | null>(null);
   const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
+  const [beadDiameterText, setBeadDiameterText] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [csvLoading, setCsvLoading] = useState(false);
   const [chromHMMLoading, setChromHMMLoading] = useState(false);
@@ -332,9 +333,19 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
     return false; // Prevent auto upload
   };
 
+  const beadDiameter = Number(beadDiameterText);
+  const beadDiameterValid =
+    beadDiameterText.trim() !== '' && Number.isFinite(beadDiameter) && beadDiameter > 0;
+  // τ = 80 + bead diameter (see enhancer_process.ipynb)
+  const regulationThreshold = 80 + beadDiameter;
+
   const handleSubmit = async () => {
     if (!positionFile || !positionCsvText || !parsedMeta || parsedMeta.error) {
       message.error('Please upload a valid 3D position CSV file.');
+      return;
+    }
+    if (!beadDiameterValid) {
+      message.error('Please enter a valid bead diameter (a positive number).');
       return;
     }
     const resolution = parsedMeta.resolution;
@@ -403,6 +414,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
         endValue,
         sampleIds,
         selectedSampleId: selectedSampleId ?? sampleIds[0],
+        regulationThreshold,
         tracks,
         chromHMMProcessedCsv,
         distanceMatrixBlob: distanceMatrixFile ? distanceMatrixFile : null,
@@ -510,6 +522,7 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
     parsedMeta &&
     !parsedMeta.error &&
     parsedMeta.resolution > 0 &&
+    beadDiameterValid &&
     !csvLoading &&
     !chromHMMLoading &&
     !npzLoading &&
@@ -699,6 +712,24 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
               )}
             </div>
           )}
+        </Form.Item>
+
+        {/* Required: bead diameter; regulation distance threshold τ = 80 + diameter */}
+        <Form.Item
+          label={
+            <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
+              Bead Diameter (nm)
+            </span>
+          }
+          required
+          validateStatus={beadDiameterText !== '' && !beadDiameterValid ? 'error' : undefined}
+        >
+          <Input
+            placeholder="e.g. 34.292"
+            inputMode="decimal"
+            value={beadDiameterText}
+            onChange={(e) => setBeadDiameterText(e.target.value)}
+          />
         </Form.Item>
 
         {/* 2. Sample selection - always visible, disabled until CSV with samples */}
@@ -903,7 +934,9 @@ function UploadModal({ open, onClose, navigateOnSuccess = true }: UploadModalPro
             block
             size="large"
             title={
-              !canSubmit && hasLoadingTracks
+              !canSubmit && !beadDiameterValid
+                ? 'Please enter the bead diameter'
+                : !canSubmit && hasLoadingTracks
                 ? 'Please wait for all tracks to finish loading'
                 : !canSubmit && tracksWithFiles.length > 0 && !allTracksReady
                   ? 'Please wait for track processing to complete'

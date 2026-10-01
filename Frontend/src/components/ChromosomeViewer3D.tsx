@@ -26,6 +26,9 @@ import UploadModal from "./UploadModal";
 import { computeBestView, type Vec3 } from "../utils/bestView";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
+// Regulation distance threshold τ for the bundled example data (80 + 34.292, see enhancer_process.ipynb)
+const EXAMPLE_REGULATION_THRESHOLD = 114.292;
+
 
 interface ChromosomeViewerProps {
     sessionId?: string;
@@ -2331,6 +2334,8 @@ function ChromosomeViewerPanel({
     const [uploadChromHMMCsv, setUploadChromHMMCsv] = useState<string | null>(null);
     // Distance matrix (NPZ) - required for Enhancer Bins & Filter Combination in upload mode
     const [uploadDistanceMatrixBlob, setUploadDistanceMatrixBlob] = useState<Blob | null>(null);
+    // Regulation distance threshold τ: entered in the upload modal, fixed for example data
+    const [regulationThreshold, setRegulationThreshold] = useState<number>(EXAMPLE_REGULATION_THRESHOLD);
     const [chromHMMData, setChromHMMData] = useState<ChromHMMBin[]>([]);
     const [chromHMMStates, setChromHMMStates] = useState<string[]>([]);
     const [selectedChromHMMState, setSelectedChromHMMState] = useState<string | undefined>(undefined);
@@ -2608,6 +2613,7 @@ function ChromosomeViewerPanel({
                     setTracksRawDataState(rawTracksFromSession);
                     setUploadChromHMMCsv(session.chromHMMProcessedCsv);
                     setUploadDistanceMatrixBlob(session.distanceMatrixBlob ?? null);
+                    setRegulationThreshold(session.regulationThreshold ?? EXAMPLE_REGULATION_THRESHOLD);
                     setHicData(session.hicData ?? null);
                 } else {
                     // Example mode: load from static files
@@ -2667,6 +2673,7 @@ function ChromosomeViewerPanel({
                     setTracksRawDataState(rawTracks);
                     setUploadChromHMMCsv(null);
                     setUploadDistanceMatrixBlob(null);
+                    setRegulationThreshold(EXAMPLE_REGULATION_THRESHOLD);
                 }
 
                 if (globalLoading) {
@@ -3171,7 +3178,9 @@ function ChromosomeViewerPanel({
 
     // Handle enhancer analysis
     const handleEnhancerAnalysis = async () => {
-        if (!selectedEnhancerBins.length || !genePositions.length) {
+        // The promoter is the TSS bead whatever the display mode: genePositions[0] is the gene's
+        // start bead when TSS mode is off, which is the 3' end of a minus-strand gene.
+        if (!selectedEnhancerBins.length || tssPosition === null) {
             message.warning('Please select enhancer bins and a gene first');
             return;
         }
@@ -3185,9 +3194,9 @@ function ChromosomeViewerPanel({
                 end_value: endValue,
                 sampleId: sampleId,
                 enhancer_indices: selectedEnhancerBins,
-                promoter_bead_indices: genePositions,
+                promoter_bead_indices: [tssPosition],
                 resolution: effectiveResolution,
-                regulation_threshold: 114.292,
+                regulation_threshold: regulationThreshold,
                 enhancer_bins: allEnhancerBins,
                 distanceMatrixBlob: uploadDistanceMatrixBlob || undefined,
             });
@@ -3636,6 +3645,7 @@ function ChromosomeViewerPanel({
     }, []);
 
     const loadCombinationStructure = useCallback(async (comboKey: string, beadIds: number[]) => {
+        if (tssPosition === null) return;
         setLoadingCombinationKey(comboKey);
         try {
             const response = await apiClient.combinationStructureAnalysis({
@@ -3644,11 +3654,11 @@ function ChromosomeViewerPanel({
                 start_value: startValue,
                 end_value: endValue,
                 bead_ids: beadIds,
-                promoter_bead_indices: genePositions,
+                promoter_bead_indices: [tssPosition],
                 enhancer_indices: selectedEnhancerBins,
                 enhancer_bins: allEnhancerBins,
                 resolution: effectiveResolution,
-                regulation_threshold: 114.292,
+                regulation_threshold: regulationThreshold,
                 distanceMatrixBlob: uploadDistanceMatrixBlob || undefined,
             });
             setCombinationStructureData(prev => ({ ...prev, [comboKey]: response }));
@@ -3660,7 +3670,7 @@ function ChromosomeViewerPanel({
         } finally {
             setLoadingCombinationKey(null);
         }
-    }, [cellLine, chrId, startValue, endValue, genePositions, selectedEnhancerBins, allEnhancerBins, uploadDistanceMatrixBlob, markComboJustLoaded]);
+    }, [cellLine, chrId, startValue, endValue, tssPosition, selectedEnhancerBins, allEnhancerBins, uploadDistanceMatrixBlob, regulationThreshold, markComboJustLoaded]);
 
     // Track table functions
     const handleSearch = (selectedKeys: any[], confirm: any, dataIndex: string) => {

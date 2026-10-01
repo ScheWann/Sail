@@ -11,7 +11,6 @@ from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
 import io
 import json
-import time
 
 router = APIRouter()
 class EnhancerBinData(BaseModel):
@@ -831,10 +830,14 @@ async def enhancer_promoter_analysis(
         all_k = sorted(category_counter.keys()) if category_counter else []
         avg_proportions = {}
         num_total_enhancers = len(selected_enhancer_bins)
-        
+        # The baseline is the average over the enhancers that are in contact at least once.
+        # One that never is has no distribution over k; counting it as zero would lower the
+        # baseline and inflate every enrichment by the same factor.
+        num_contacting_enhancers = sum(1 for p in enhancer_proportions.values() if p)
+
         for k in all_k:
             sum_p = sum(enhancer_proportions[e_idx].get(k, 0) for e_idx in range(num_total_enhancers))
-            avg_proportions[k] = sum_p / num_total_enhancers if num_total_enhancers > 0 else 0
+            avg_proportions[k] = sum_p / num_contacting_enhancers if num_contacting_enhancers > 0 else 0
         
         # Calculate enrichment
         enrichment = defaultdict(dict)
@@ -956,23 +959,22 @@ async def enhancer_promoter_analysis(
 # Subtype selection for combination structure analysis
 MIN_SAMPLES_FOR_CLUSTERING = 10
 MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the samples
-# Fallback only, used when the null below cannot be estimated. A fixed cut-off does not
-# separate signal from noise here: under this same search, structure-free data reaches an
-# average silhouette of 0.39 to 0.61 depending on the combination, so 0.25 admits noise in
-# most of them. Kaufman & Rousseeuw (1990) proposed it to describe a silhouette being read,
-# not to test one that has already been maximised over k.
-SILHOUETTE_THRESHOLD = 0.25
 # Tukey's (1977) "far out" fence. The validation notebook sweeps this multiplier.
 OUTLIER_FENCE_IQR = 3.0
 
 NULL_QUANTILE = 95.0  # a cut must beat this percentile of what the null reaches
-NULL_MIN_DRAWS, NULL_MAX_DRAWS = 40, 200
-STABILITY_MIN_RESAMPLES, STABILITY_MAX_RESAMPLES = 40, 200
+# Fixed counts, with a fixed seed, so a combination gets the same threshold and the same
+# stability on every machine.
+NULL_DRAWS = 200
+NULL_MIN_CUTS = 20  # admissible cuts a null must yield before a quantile is placed on it
+STABILITY_RESAMPLES = 100
 STABILITY_FRACTION = 0.8
 STABILITY_STABLE, STABILITY_BORDERLINE = 0.75, 0.60  # Hennig (2007) reading of the Jaccard
-# Draws are budgeted by measured cost rather than fixed: they are expensive exactly where
-# the null is tight enough to need few of them.
-CALIBRATION_BUDGET_SECONDS = 4.0
+# The threshold when no null can be estimated: no cut is accepted and the combination is
+# reported as a single subtype. A fixed cut-off is not a substitute, because structure-free
+# data reaches a silhouette of 0.17 to 0.69 under this same search, depending on the
+# combination.
+NO_THRESHOLD = float("inf")
 CALIBRATION_SEED = 20260917
 _CALIBRATION_CACHE: Dict[Any, Dict[str, Any]] = {}
 _CALIBRATION_CACHE_LIMIT = 256
@@ -1084,7 +1086,7 @@ def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:
 
 
 def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
-                     silhouette_threshold: float = SILHOUETTE_THRESHOLD) -> Dict[str, Any]:
+                     silhouette_threshold: float) -> Dict[str, Any]:
     """
     Split one combination's samples into outliers and subtypes, in that order.
 
@@ -1094,8 +1096,8 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
        because one remote sample otherwise absorbs a whole branch and the first cut splits
        it off instead of the real structure.
     2. Subtypes: the remaining samples are clustered with average linkage and the cut with
-       the highest average silhouette is kept if it exceeds silhouette_threshold. Callers
-       should pass a threshold calibrated for this combination; see _null_threshold.
+       the highest average silhouette is kept if it exceeds silhouette_threshold, which is
+       the one calibrated for this combination by _null_threshold.
     """
     n = dist.shape[0]
     min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
@@ -1129,39 +1131,30 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     return result
 
 
-def _null_quantile(draw_one, n_ep: int, min_subtype_size: int, draws: Optional[int] = None):
+def _null_quantile(draw_one, n_ep: int, min_subtype_size: int, draws: int = NULL_DRAWS):
     """
     NULL_QUANTILE of the best silhouette reached over structure-free draws from draw_one().
 
     Every draw runs the whole selection - outlier removal, linkage, the size-constrained k
     search, the maximum over k - so the quantile absorbs the optimism of maximising over k,
-    which is most of what makes a fixed 0.25 too low. Draws are budgeted by measured cost:
-    they are expensive exactly where the null is tight enough to need few of them. Passing
-    draws fixes the count instead, which the validation notebook uses for reproducible runs.
+    which is most of what makes a fixed cut-off too low.
 
     Returns (quantile or None, draws, draws that yielded an admissible cut).
     """
     reached = []
-    drawn, budget = 0, (draws if draws is not None else NULL_MAX_DRAWS)
-    started = time.perf_counter()
-    while drawn < budget:
+    for _ in range(draws):
         dist = _structure_distance(draw_one(), n_ep)
         inliers = np.where(~_flag_outliers(dist, min_subtype_size))[0]
         best = _best_cut(dist[np.ix_(inliers, inliers)], min_subtype_size)
         if best is not None:
             reached.append(best[1])
-        drawn += 1
-        if drawn == 1 and draws is None:
-            per_draw = max(time.perf_counter() - started, 1e-6)
-            budget = int(np.clip(CALIBRATION_BUDGET_SECONDS / per_draw,
-                                 NULL_MIN_DRAWS, NULL_MAX_DRAWS))
-    if len(reached) < NULL_MIN_DRAWS // 2:
-        return None, drawn, len(reached)  # too few cuts to place a quantile
-    return float(np.percentile(reached, NULL_QUANTILE)), drawn, len(reached)
+    if len(reached) < NULL_MIN_CUTS:
+        return None, draws, len(reached)  # too few cuts to place a quantile
+    return float(np.percentile(reached, NULL_QUANTILE)), draws, len(reached)
 
 
 def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size: int,
-                    draws: Optional[int] = None) -> Dict[str, Any]:
+                    draws: int = NULL_DRAWS) -> Dict[str, Any]:
     """
     The silhouette structure-free data reaches under this same search, at NULL_QUANTILE.
 
@@ -1182,9 +1175,9 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
     samples, so the "null" is the observed data again, its quantile equals the observed
     silhouette, and the strict comparison below would reject every such combination.
 
-    Falls back to SILHOUETTE_THRESHOLD only when neither null yields enough admissible cuts
-    to place a quantile, which happens when the samples collapse onto one geometry - and
-    then the real data has no admissible cut either.
+    When neither null yields enough admissible cuts to place a quantile, which happens when
+    the samples collapse onto one geometry, there is nothing to test a cut against. The
+    threshold is then NO_THRESHOLD and the combination is reported as a single subtype.
     """
     features = _pairwise_features(ep_block, ee_block)
     n, n_ep = features.shape[0], ep_block.shape[1]
@@ -1217,7 +1210,7 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
 
     usable = [q for q in quantiles.values() if q is not None]
     return {
-        "silhouette_threshold": max(usable) if usable else SILHOUETTE_THRESHOLD,
+        "silhouette_threshold": max(usable) if usable else NO_THRESHOLD,
         "calibrated": bool(usable),
         "null_quantiles": {k: (None if v is None else round(v, 4))
                            for k, v in quantiles.items()},
@@ -1228,7 +1221,7 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
 
 def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray],
                        min_cluster_size: int, silhouette_threshold: float,
-                       resamples: Optional[int] = None) -> List[Optional[float]]:
+                       resamples: int = STABILITY_RESAMPLES) -> List[Optional[float]]:
     """
     Cluster-wise Jaccard stability (Hennig 2007): would this subtype survive a different draw?
 
@@ -1237,7 +1230,6 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
     than bootstrapped, because duplicated samples sit at distance exactly zero and inflate
     the silhouette of the cut being tested. The calibrated threshold is held fixed across
     resamples, so what is measured is the stability of the partition, not of the calibration.
-    Passing resamples fixes the count instead of budgeting it by measured cost.
     """
     if not groups:
         return []
@@ -1249,9 +1241,7 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
     reference = [set(group.tolist()) for group in groups]
     rng = np.random.default_rng(CALIBRATION_SEED + 1)
     scores = [[] for _ in reference]
-    done, budget = 0, (resamples if resamples is not None else STABILITY_MAX_RESAMPLES)
-    started = time.perf_counter()
-    while done < budget:
+    for _ in range(resamples):
         picked = rng.choice(n, size, replace=False)
         selection = _select_subtypes(_structure_distance(features[picked], n_ep),
                                      min_cluster_size, silhouette_threshold)
@@ -1267,11 +1257,6 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
             scores[index].append(
                 max((len(shared & other) / len(shared | other) for other in resampled),
                     default=0.0))
-        done += 1
-        if done == 1 and resamples is None:
-            per_resample = max(time.perf_counter() - started, 1e-6)
-            budget = int(np.clip(CALIBRATION_BUDGET_SECONDS / per_resample,
-                                 STABILITY_MIN_RESAMPLES, STABILITY_MAX_RESAMPLES))
 
     return [float(np.mean(s)) if s else 0.0 for s in scores]
 
@@ -1307,12 +1292,15 @@ async def combination_structure_analysis(
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
     min_cluster_size: int = Query(3, ge=2, description="Minimum subtype size; the effective minimum is max(this, 5% of samples) (default: 3)"),
-    validate: bool = Query(True, description="Calibrate the silhouette threshold against this combination's null and score each subtype's resampling stability. Results are cached per combination; the first call on a large combination costs a few seconds."),
 ):
     """
     Perform structure analysis for a specific enhancer combination.
     Triggered when user clicks on a combination text (e.g., "Beads: [77] 501 (10.02%)").
     For upload mode: send multipart/form-data with distance_matrix (npz file) and body (JSON).
+
+    The silhouette threshold is calibrated against this combination's own null and each
+    subtype is scored for resampling stability. Both are cached per combination; the first
+    call on a large combination takes noticeably longer than the later ones.
     """
     try:
         # Parse request body and optional distance matrix based on content-type
@@ -1527,13 +1515,10 @@ async def combination_structure_analysis(
         # against a threshold calibrated on this combination's own null, not a constant.
         cache_key = (cell_line, chrId, start_value, end_value, resolution, regulation_threshold,
                      tuple(sorted(bead_ids)), min_cluster_size, n_samples)
-        cached = _cached_calibration(cache_key) if validate else {}
-        if validate and "threshold" not in cached:
+        cached = _cached_calibration(cache_key)
+        if "threshold" not in cached:
             cached["threshold"] = _null_threshold(ep_block, ee_block, min_cluster_size)
-        calibration = cached.get("threshold") or {
-            "silhouette_threshold": SILHOUETTE_THRESHOLD, "calibrated": False,
-            "null_quantiles": {}, "null_draws": {}, "null_cuts_found": {},
-        }
+        calibration = cached["threshold"]
 
         selection = _select_subtypes(geo_dists_norm, min_cluster_size,
                                      calibration["silhouette_threshold"])
@@ -1549,14 +1534,11 @@ async def combination_structure_analysis(
         # Step 4: how reproducible each subtype is. Silhouette says the groups are separated
         # in this sample; stability says they would still be there in another one, which is
         # the claim the view actually makes by calling them recurring configurations.
-        if validate:
-            if "stability" not in cached:
-                cached["stability"] = _subtype_stability(
-                    geo_matrix, n_ep, subtype_groups, min_cluster_size,
-                    calibration["silhouette_threshold"])
-            stability = cached["stability"]
-        else:
-            stability = [None] * len(subtype_groups)
+        if "stability" not in cached:
+            cached["stability"] = _subtype_stability(
+                geo_matrix, n_ep, subtype_groups, min_cluster_size,
+                calibration["silhouette_threshold"])
+        stability = cached["stability"]
         if len(stability) != len(subtype_groups):  # cache filled under a different threshold
             stability = [None] * len(subtype_groups)
 
@@ -1597,10 +1579,12 @@ async def combination_structure_analysis(
             "cluster_selection": {
                 "has_substructure": selection["has_substructure"],
                 "silhouette": selection["silhouette"],
-                "silhouette_threshold": calibration["silhouette_threshold"],
+                # None when no null could be estimated: no cut is accepted then
+                "silhouette_threshold": (calibration["silhouette_threshold"]
+                                         if calibration["calibrated"] else None),
                 "threshold_calibrated": calibration["calibrated"],
                 "threshold_source": ("null_quantile" if calibration["calibrated"]
-                                     else "fixed_fallback"),
+                                     else "not_estimated"),
                 "null_quantile": NULL_QUANTILE,
                 "null_quantiles": calibration["null_quantiles"],
                 "null_draws": calibration["null_draws"],

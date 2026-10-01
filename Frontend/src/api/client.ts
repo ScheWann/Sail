@@ -641,10 +641,13 @@ export interface CombinationStructureClusterCandidate {
 export interface CombinationStructureClusterSelection {
   has_substructure: boolean;
   silhouette: number | null;
-  /** Calibrated per combination against a structure-free null, not a fixed constant. */
-  silhouette_threshold: number;
+  /**
+   * Calibrated per combination against a structure-free null, not a fixed constant. Null when
+   * no null could be estimated; the combination is then reported as a single subtype.
+   */
+  silhouette_threshold: number | null;
   threshold_calibrated?: boolean;
-  threshold_source?: "null_quantile" | "fixed_fallback";
+  threshold_source?: "null_quantile" | "not_estimated";
   null_quantile?: number;
   /** Per null model; the threshold is the stricter of the two. */
   null_quantiles?: Partial<Record<NullModel, number | null>>;

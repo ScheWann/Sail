@@ -25,6 +25,8 @@ export interface UploadSession {
   sampleIds: number[];
   /** User-selected sampleId when uploading - used when URL sampleId is missing (optional for backward compat) */
   selectedSampleId?: number;
+  /** Regulation distance threshold τ entered when uploading (optional for backward compat) */
+  regulationThreshold?: number;
   // Optional tracks (bigwig) - includes processed data for viewer
   tracks: UploadedTrack[];
   // Optional chromHMM bigBed - processed bins CSV

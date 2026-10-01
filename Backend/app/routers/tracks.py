@@ -16,6 +16,11 @@ router = APIRouter()
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 TRACKS_DIR = BASE_DIR / "Data" / "Tracks"
 
+NEGATIVE_SIGNAL_MESSAGE = (
+    "Only non-negative signals are supported: this track contains negative values "
+    "in the region (minimum {lowest:g})."
+)
+
 def normalize_data(data: List[float]) -> List[float]:
     """
     Normalize data using the specified method.
@@ -46,6 +51,10 @@ def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: in
     intervals in the bin. Bases without a stored value count as zero signal, whether the bin
     is uncovered entirely or only in part. exact=True reads the stored intervals themselves;
     the default answers from the file's zoom levels, which is only an approximation.
+
+    Only non-negative signals are accepted (coverage-like tracks such as DNase or ChIP-seq).
+    The log2(x + 1) used downstream is undefined below -1, and "no stored value counts as
+    zero" has no meaning for a signed track, so a track with negative values is rejected.
     """
     bw = pyBigWig.open(bw_file)
     
@@ -67,9 +76,16 @@ def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: in
     # "sum" adds up the covered bases only, so dividing by the bin width counts the rest as 0
     bin_sums = bw.stats(chrom, start, actual_end, type="sum", nBins=num_bins, exact=True)
     bin_width = (actual_end - start) / num_bins
-    
+    lowest = bw.stats(chrom, start, actual_end, type="min", exact=True)[0]
+
     bw.close()
-    
+
+    if lowest is not None and lowest < 0:
+        raise HTTPException(
+            status_code=400,
+            detail=NEGATIVE_SIGNAL_MESSAGE.format(lowest=lowest),
+        )
+
     bin_values = [v / bin_width if v is not None else 0.0 for v in bin_sums]
     
     return bin_values
@@ -137,6 +153,11 @@ async def get_tracks_binned_data(
                         "num_bins": len(bin_values),
                         "data": bin_values
                     }
+            except HTTPException as e:
+                result["tracks"][track_name] = {
+                    "error": str(e.detail),
+                    "data": []
+                }
             except Exception as e:
                 result["tracks"][track_name] = {
                     "error": str(e),
