@@ -56,6 +56,8 @@ interface ChromHMMBin {
     center: number;
     bead_index: number;
     length: number;
+    /** Beads of the region this row stands for; the row itself is its representative bead. */
+    region_beads?: number[];
 }
 
 interface RankedSampleEntry {
@@ -275,39 +277,49 @@ function sigmoid(z: number[]): number[] {
         return 1 / (1 + Math.exp(-c));
     });
 }
-function processTrackToS(raw: number[], clampNegativeToZero = true): number[] {
+/** Relative signal score per bin, or null for a track that is constant over the region. */
+function processTrackToS(raw: number[], clampNegativeToZero = true): number[] | null {
     let x = raw.map(v => (Number.isFinite(v) ? v : 0));
     if (clampNegativeToZero) x = x.map(v => Math.max(0, v));
     const xLog = x.map(v => Math.log2(v + 1));
     const z = robustZ(xLog);
-    // No bin stands out in a constant track (all zero, typically), so the signal counts as
-    // absent everywhere: s = 0, not the 0.5 a z-score of zero would map to.
-    if (z == null) return x.map(() => 0);
+    if (z == null) return null;
     return sigmoid(z);
 }
-/** Compute formula score: Π s(must) * Π (1-s(not)), using raw track data (tracks_data.json) */
+/**
+ * Compute formula score: Π s(must) * Π (1-s(not)), using raw track data (tracks_data.json).
+ *
+ * A track that is constant over the region ranks no bin above another, so it cannot say where
+ * a signal is enriched or depleted. It is left out of the product and returned in `excluded`:
+ * any fixed score would be wrong on one side, since 0 reads as "enriched nowhere" under must
+ * but as "depleted everywhere" under not. With every track excluded there is no score.
+ */
 function computeFormulaScore(
     trackRaw: Record<string, number[]>,
     must: string[],
     not: string[],
-): number[] | null {
+): { score: number[] | null; excluded: string[] } {
     const used = [...new Set([...must, ...not])];
-    if (used.length === 0) return null;
+    if (used.length === 0) return { score: null, excluded: [] };
     const missing = used.filter(k => !trackRaw[k] || trackRaw[k].length === 0);
-    if (missing.length > 0) return null;
+    if (missing.length > 0) return { score: null, excluded: [] };
     const len = trackRaw[used[0]].length;
-    if (used.some(k => trackRaw[k].length !== len)) return null;
+    if (used.some(k => trackRaw[k].length !== len)) return { score: null, excluded: [] };
     const sByTrack: Record<string, number[]> = {};
+    const excluded: string[] = [];
     for (const k of used) {
-        sByTrack[k] = processTrackToS(trackRaw[k], true);
+        const s = processTrackToS(trackRaw[k], true);
+        if (s == null) excluded.push(k);
+        else sByTrack[k] = s;
     }
+    if (excluded.length === used.length) return { score: null, excluded };
     const score = Array.from({ length: len }, (_, i) => {
         let v = 1;
-        for (const k of must) v *= sByTrack[k][i];
-        for (const k of not) v *= 1 - sByTrack[k][i];
+        for (const k of must) if (sByTrack[k]) v *= sByTrack[k][i];
+        for (const k of not) if (sByTrack[k]) v *= 1 - sByTrack[k][i];
         return v;
     });
-    return score;
+    return { score, excluded };
 }
 
 // Helper function to match beads to track data
@@ -2752,37 +2764,51 @@ function ChromosomeViewerPanel({
 
     // Formula score (track_extraction.ipynb): when must/not have tracks, compute composite score from raw data
     // Uses tracks_data.json raw values for example data (Calu3)
-    const formulaScoreBeads = useMemo(() => {
+    const formulaResult = useMemo(() => {
         if ((trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0) || beads.length === 0) return null;
         const getTrackKey = (track: { type: string; name?: string; id: string }) =>
             track.type === 'initial' ? (track.name ?? track.id) : track.id;
         const mergedRaw: Record<string, number[]> = { ...tracksRawDataState, ...encodeTracksRawDataState };
         const must: string[] = [];
         const not: string[] = [];
-        for (const boxId of trackIdsInMustBox) {
-            const track = addedTracks.find(t => t.id === boxId);
-            if (!track) continue;
-            const key = getTrackKey(track);
-            if (!mergedRaw[key]?.length) continue;
-            must.push(key);
-        }
-        for (const boxId of trackIdsInNotBox) {
-            const track = addedTracks.find(t => t.id === boxId);
-            if (!track) continue;
-            const key = getTrackKey(track);
-            if (!mergedRaw[key]?.length) continue;
-            not.push(key);
+        const labels: Record<string, string> = {};
+        for (const [boxIds, keys] of [[trackIdsInMustBox, must], [trackIdsInNotBox, not]] as const) {
+            for (const boxId of boxIds) {
+                const track = addedTracks.find(t => t.id === boxId);
+                if (!track) continue;
+                const key = getTrackKey(track);
+                if (!mergedRaw[key]?.length) continue;
+                keys.push(key);
+                labels[key] = track.name ?? track.Target ?? key;
+            }
         }
         if (must.length === 0 && not.length === 0) return null;
-        const score = computeFormulaScore(mergedRaw, must, not);
-        if (!score || score.length !== beads.length) return null;
+        const { score, excluded } = computeFormulaScore(mergedRaw, must, not);
+        return {
+            score: score && score.length === beads.length ? score : null,
+            excluded: excluded.map(key => labels[key] ?? key),
+        };
+    }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, tracksRawDataState, encodeTracksRawDataState]);
+
+    const formulaScoreBeads = useMemo(() => {
+        if (!formulaResult?.score) return null;
         // Gamma enhancement: score^gamma to amplify contrast (high values stand out)
-        const gammaScore = score.map(s => Math.pow(s, gammaValue));
+        const gammaScore = formulaResult.score.map(s => Math.pow(s, gammaValue));
         return beads.map((bead, i) => ({
             ...bead,
             trackValues: [gammaScore[i]],
         }));
-    }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, tracksRawDataState, encodeTracksRawDataState, gammaValue]);
+    }, [formulaResult, beads, gammaValue]);
+
+    // Tell the user which tracks the composition could not use
+    const excludedFormulaTracks = formulaResult?.excluded.join(', ') ?? '';
+    useEffect(() => {
+        if (!excludedFormulaTracks) return;
+        message.warning(
+            `${excludedFormulaTracks}: constant over this region, so it cannot show where the signal is enriched or depleted and is left out of the composition.`,
+            8,
+        );
+    }, [excludedFormulaTracks]);
 
     const isFormulaMode = formulaScoreBeads != null;
 
@@ -3044,7 +3070,9 @@ function ChromosomeViewerPanel({
                 start: bin.bin_start,
                 end: bin.bin_end,
                 center: bin.center,
-                length: bin.length
+                length: bin.length,
+                // The analysis measures the whole region; start/end are where it is drawn
+                ...(bin.region_beads ? { beads: bin.region_beads } : {}),
             }));
 
         setEnhancerBinsDensity(enhancerBins);
@@ -3133,6 +3161,10 @@ function ChromosomeViewerPanel({
                         bead_index: parseInt(values[5], 10),
                         length: parseInt(values[6], 10),
                     };
+                    // Absent in files processed before regions were recorded
+                    const regionBeads = (values[7] ?? '').trim().split(/\s+/).map(Number)
+                        .filter(b => Number.isInteger(b) && b >= 0);
+                    if (values[7]?.trim() && regionBeads.length) bin.region_beads = regionBeads;
                     parsedData.push(bin);
                     statesSet.add(bin.state);
                 }
@@ -3207,22 +3239,22 @@ function ChromosomeViewerPanel({
             // Process beads data - map bead_id to the k value with highest enrichment
             const mappedEnrichmentData: { [key: number]: number } = {};
 
+            const chainBound = response.beads.filter((bead: BeadEnrichmentData) => bead.chain_bound);
+            if (chainBound.length) {
+                message.info(
+                    `Bead ${chainBound.map((bead: BeadEnrichmentData) => bead.bead_id).join(', ')}: within the distance threshold of the promoter in every structure because of chain connectivity, so left out of the combinations.`,
+                    8,
+                );
+            }
+
             response.beads.forEach((bead: BeadEnrichmentData) => {
                 const beadId = bead.bead_id;
-                // Too few contacts for the largest enrichment to mean anything: assign no k
-                if (bead.low_support) return;
-                // Find the k value with the highest enrichment
-                let maxK = 0;
-                let maxEnrichment = 0;
-
-                Object.entries(bead.enrichment).forEach(([k, enrichmentValue]) => {
-                    if (enrichmentValue > maxEnrichment) {
-                        maxEnrichment = enrichmentValue;
-                        maxK = parseInt(k);
-                    }
-                });
-
-                mappedEnrichmentData[beadId] = maxK; // Store the k value, not the enrichment value
+                // Proximity fixed by the chain: not part of any combination, so no k
+                if (bead.chain_bound) return;
+                // The backend assigns the most enriched size among those with enough supporting
+                // structures; with none, the enrichment is too noisy to show a size.
+                if (bead.low_support || bead.k_star == null) return;
+                mappedEnrichmentData[beadId] = bead.k_star;
             });
 
             // Update analysis result rendering data
@@ -5305,10 +5337,18 @@ function ChromosomeViewerPanel({
                                                     >
                                                         {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
                                                             const isCustomBin = customEnhancerBinKeys.has(`${bin.start}:${bin.end}`);
+                                                            // The analysis measures the whole region, so that is what the list names;
+                                                            // bin.start/end are only the representative bead where it is drawn.
+                                                            const regionBeads = bin.beads?.length ? bin.beads : null;
+                                                            const regionStart = regionBeads ? startValue + regionBeads[0] * effectiveResolution : bin.start;
+                                                            const regionEnd = regionBeads ? startValue + (regionBeads[regionBeads.length - 1] + 1) * effectiveResolution : bin.end;
                                                             return (
                                                                 <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
-                                                                    <span style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}>
-                                                                        {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
+                                                                    <span
+                                                                        title={regionBeads && regionBeads.length > 1 ? `Region of ${regionBeads.length} beads; drawn at ${bin.start.toLocaleString()} - ${bin.end.toLocaleString()}` : undefined}
+                                                                        style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}
+                                                                    >
+                                                                        {regionStart.toLocaleString()} - {regionEnd.toLocaleString()}
                                                                         {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
                                                                     </span>
                                                                 </Checkbox>

@@ -318,9 +318,56 @@ async def process_track_file(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# Beads carrying the same state are merged into one region when at most this many beads without
-# the state lie between them. Scripts/chromhmm_gap_sensitivity.ipynb sweeps this value.
-MERGE_GAP_BEADS = 1
+# Beads carrying the same state form one region when at most this many beads without the
+# state lie between them. The default joins only beads that are directly adjacent, so a region
+# is a maximal run of consecutive beads carrying the state and no gap has to be chosen.
+# Scripts/chromhmm_gap_sensitivity.ipynb sweeps this value.
+MERGE_GAP_BEADS = 0
+
+
+def _state_regions(
+    segments: list,
+    start_value: int,
+    end_value: int,
+    resolution: int,
+    merge_gap_beads: int = MERGE_GAP_BEADS,
+) -> list:
+    """
+    The regions one state forms on the beads, as dicts with:
+
+    - beads: the beads of the region that carry the state. This is the region itself and is
+      what an analysis of the region should measure;
+    - bin_start, bin_end: its representative bead, the one with the most bases covered by the
+      state (ties go upstream). This is where the region is drawn; one glyph per region keeps
+      a fragmented state from covering the whole chain.
+
+    Segments differ in length (200 bp to tens of kb), so a bead is scored by the bases its
+    state covers, not by the number of segments touching it.
+    """
+    coverage = []
+    for bin_start in range(start_value, end_value, resolution):
+        bin_end = bin_start + resolution
+        coverage.append(sum(
+            max(0, min(s["end"], bin_end) - max(s["start"], bin_start)) for s in segments
+        ))
+
+    runs, current = [], []
+    for bead, covered in enumerate(coverage):
+        if covered <= 0:
+            continue
+        if current and bead - current[-1] - 1 > merge_gap_beads:
+            runs.append(current)
+            current = []
+        current.append(bead)
+    if current:
+        runs.append(current)
+
+    regions = []
+    for beads in runs:
+        representative = max(beads, key=lambda b: (coverage[b], -b))
+        bin_start = start_value + representative * resolution
+        regions.append({"bin_start": bin_start, "bin_end": bin_start + resolution, "beads": beads})
+    return regions
 
 
 def _process_chromhmm_bigbed(
@@ -333,20 +380,14 @@ def _process_chromhmm_bigbed(
 ) -> str:
     """
     Process a ChromHMM bigBed file and generate bins CSV.
-    Returns CSV text: state,rgb,bin_start,bin_end,center,bead_index,length
+    Returns CSV text: state,rgb,bin_start,bin_end,center,bead_index,length,region_beads
+    One row per region of a state: its representative bead, then the beads of the region
+    separated by spaces.
     """
     from collections import defaultdict
 
     def position_to_bead_index(pos: int) -> int:
         return (pos - start_value) // resolution
-
-    # Segments differ in length (200 bp to tens of kb), so a bin is scored by the bases its
-    # state covers, not by the number of segments touching it.
-    def covered_bp(bin_start: int, bin_end: int, regions: list) -> int:
-        return sum(
-            max(0, min(e["end"], bin_end) - max(e["start"], bin_start))
-            for e in regions
-        )
 
     def normalize_state_name(states: list) -> str:
         base_states = set()
@@ -395,64 +436,26 @@ def _process_chromhmm_bigbed(
         if not regions:
             continue
 
-        window_has_region = []
-        for pos in range(start_value, end_value, resolution):
-            start_w, end_w = pos, pos + resolution
-            has_region = any((r["start"] < end_w and r["end"] > start_w) for r in regions)
-            window_has_region.append((start_w, end_w, has_region))
-
-        active_windows = [w for w in window_has_region if w[2]]
-        merged = []
-        if active_windows:
-            curr_s, curr_e, _ = active_windows[0]
-            for i in range(1, len(active_windows)):
-                next_s, next_e, _ = active_windows[i]
-                if next_s - curr_e <= merge_gap_beads * resolution:
-                    curr_e = next_e
-                else:
-                    merged.append((curr_s, curr_e))
-                    curr_s, curr_e = next_s, next_e
-            merged.append((curr_s, curr_e))
-
-        final_bins = []
-        for s, e in merged:
-            bin_indices = range(
-                int((s - start_value) // resolution),
-                int((e - start_value) // resolution) + 1,
-            )
-            best_bin = None
-            best_score = 0
-            for idx in bin_indices:
-                bin_start = start_value + idx * resolution
-                bin_end = bin_start + resolution
-                if bin_end <= s or bin_start >= e:
-                    continue
-                score = covered_bp(bin_start, bin_end, regions)
-                if score > best_score:  # ties keep the upstream-most bin
-                    best_score = score
-                    best_bin = (bin_start, bin_end)
-            if best_bin is not None and best_score > 0:
-                final_bins.append(best_bin)
-
-        for bin_start, bin_end in final_bins:
+        for region in _state_regions(regions, start_value, end_value, resolution, merge_gap_beads):
+            bin_start, bin_end = region["bin_start"], region["bin_end"]
             center = (bin_start + bin_end) // 2
-            bead_index = position_to_bead_index(center)
             all_results.append({
                 "state": unified_state,
                 "rgb": rgb,
                 "bin_start": bin_start,
                 "bin_end": bin_end,
                 "center": center,
-                "bead_index": bead_index,
+                "bead_index": position_to_bead_index(center),
                 "length": bin_end - bin_start,
+                "region_beads": " ".join(str(b) for b in region["beads"]),
             })
 
     bb.close()
 
     all_results.sort(key=lambda r: r["bead_index"])
-    lines = ["state,rgb,bin_start,bin_end,center,bead_index,length"]
+    lines = ["state,rgb,bin_start,bin_end,center,bead_index,length,region_beads"]
     for r in all_results:
-        lines.append(f'{r["state"]},"{r["rgb"]}",{r["bin_start"]},{r["bin_end"]},{r["center"]},{r["bead_index"]},{r["length"]}')
+        lines.append(f'{r["state"]},"{r["rgb"]}",{r["bin_start"]},{r["bin_end"]},{r["center"]},{r["bead_index"]},{r["length"]},{r["region_beads"]}')
     return "\n".join(lines)
 
 

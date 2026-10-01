@@ -7,6 +7,7 @@ import scipy.sparse as sp
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import pdist, squareform
 import pyBigWig
+from .tracks import _state_regions
 from typing import List, Dict, Any, Optional
 from collections import Counter, defaultdict
 import io
@@ -18,6 +19,9 @@ class EnhancerBinData(BaseModel):
     end: int
     center: int
     length: int
+    # The beads the enhancer region covers. start/end/center describe its representative
+    # bead only; absent for a bead added by hand, which is its own region.
+    beads: Optional[List[int]] = None
 
 class EnhancerPromoterRequest(BaseModel):
     enhancer_bins: Optional[List[EnhancerBinData]] = None
@@ -40,9 +44,11 @@ DATA_DIR = BASE_DIR / "Data" / "Example"
 TRACKS_DIR = BASE_DIR / "Data" / "Tracks"
 GENE_LIST_FILE = BASE_DIR / "Data" / "gene_list.csv"
 
-# An enhancer's enrichment over k is a ratio of proportions taken over the structures in which
-# it is in contact. Below this many structures one or two rare events decide the largest ratio,
-# so the enrichment is still returned but flagged, and no k is assigned to the bead.
+# An enhancer's enrichment at a combination size k is a ratio of proportions. Where only one or
+# two structures put the enhancer in a combination of that size, those few decide the ratio, and
+# the rare sizes are exactly where the ratio is largest. A size therefore counts for an
+# enhancer only if at least this many structures support it. The validation notebook sweeps
+# this value.
 MIN_ENRICHMENT_SUPPORT = 10
 
 @router.get("/sample")
@@ -425,8 +431,8 @@ async def get_enhancer_bins_density(
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)")
 ):
     """
-    Calculate enhancer bins using density method.
-    Based on the logic from enhancer_process.ipynb.
+    The enhancer regions of the ChromHMM annotation on the beads: for each, its representative
+    bead (start, end, center) and the beads it covers (beads).
     """
     try:
         # First get enhancer regions
@@ -445,73 +451,22 @@ async def get_enhancer_bins_density(
                 "message": "No enhancer regions found"
             }
         
-        # Helper function for the bases of a bin covered by enhancer segments. Segments
-        # differ in length, so coverage is used rather than the number of segments.
-        def covered_bp(bin_start, bin_end, enhancers):
-            return sum(
-                max(0, min(e['end'], bin_end) - max(e['start'], bin_start))
-                for e in enhancers
-            )
-        
-        # Generate 5kb grid windows and mark enhancer coverage
-        window_has_enh = []
-        for pos in range(start_value, end_value, resolution):
-            start_pos, end_pos = pos, pos + resolution
-            has_enh = any((e['start'] < end_pos and e['end'] > start_pos) for e in potential_enhs)
-            window_has_enh.append((start_pos, end_pos, has_enh))
-        
-        # Merge close windows if gap <= resolution
-        active_windows = [w for w in window_has_enh if w[2]]
-        merged = []
-        if active_windows:
-            curr_s, curr_e, _ = active_windows[0]
-            for i in range(1, len(active_windows)):
-                next_s, next_e, _ = active_windows[i]
-                if next_s - curr_e <= resolution:
-                    curr_e = next_e
-                else:
-                    merged.append((curr_s, curr_e))
-                    curr_s, curr_e = next_s, next_e
-            merged.append((curr_s, curr_e))
-        
-        # Use density method to select final bins
-        final_bins = []
-        
-        for s, e in merged:
-            bin_indices = range(
-                int((s - start_value) // resolution),
-                int((e - start_value) // resolution) + 1
-            )
-            
-            best_bin = None
-            best_score = 0
-            
-            for idx in bin_indices:
-                bin_start = start_value + idx * resolution
-                bin_end = bin_start + resolution
-                
-                if bin_end <= s or bin_start >= e:
-                    continue
-                
-                score = covered_bp(bin_start, bin_end, potential_enhs)
-                
-                if score > best_score:
-                    best_score = score
-                    best_bin = (bin_start, bin_end)
-            
-            if best_bin is not None and best_score > 0:
-                final_bins.append(best_bin)
-        
+        # One region per run of beads carrying the enhancer state; the same rule as for
+        # every other state.
+        regions = _state_regions(potential_enhs, start_value, end_value, resolution)
+
         # Convert bins to the format expected by frontend
         bins_density = []
-        for start_pos, end_pos in final_bins:
+        for region in regions:
+            start_pos, end_pos = region["bin_start"], region["bin_end"]
             bins_density.append({
                 "start": int(start_pos),
                 "end": int(end_pos),
                 "center": int((start_pos + end_pos) / 2),
-                "length": int(end_pos - start_pos)
+                "length": int(end_pos - start_pos),
+                "beads": [int(b) for b in region["beads"]],
             })
-        
+
         return {
             "success": True,
             "cell_line": cell_line,
@@ -519,11 +474,15 @@ async def get_enhancer_bins_density(
             "region": f"{start_value}-{end_value}",
             "resolution": resolution,
             "enhancer_regions_count": len(potential_enhs),
-            "merged_regions": [{"start": int(s), "end": int(e)} for s, e in merged],
+            "merged_regions": [
+                {"start": int(start_value + r["beads"][0] * resolution),
+                 "end": int(start_value + (r["beads"][-1] + 1) * resolution)}
+                for r in regions
+            ],
             "bins_density": bins_density,
             "bins_count": len(bins_density)
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -535,6 +494,147 @@ def _load_distance_matrix(distance_data: np.lib.npyio.NpzFile) -> pd.DataFrame:
     matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
                           shape=distance_data["shape"])
     return pd.DataFrame(matrix.toarray())
+
+
+def _pair_columns(n_beads: int) -> Dict[tuple, int]:
+    """Column of every bead pair (i < j) in the condensed distance matrix."""
+    columns, col = {}, 0
+    for i in range(n_beads):
+        for j in range(i + 1, n_beads):
+            columns[(i, j)] = col
+            col += 1
+    return columns
+
+
+def _region_distance(distances: np.ndarray, pair_to_col: Dict[tuple, int],
+                     beads_a: List[int], beads_b: List[int]) -> np.ndarray:
+    """
+    Per structure, the smallest distance between any bead of one region and any bead of the
+    other.
+
+    An enhancer is a genomic region and can span several beads; it is close to something
+    when any part of it is. Its representative bead is where it is drawn, not what is
+    measured: measuring only that bead misses every contact made by the rest of the region.
+    """
+    cols = [pair_to_col[(min(a, b), max(a, b))] for a in beads_a for b in beads_b if a != b]
+    if len(cols) < len(beads_a) * len(beads_b):
+        return np.zeros(distances.shape[0])  # the two regions share a bead
+    return distances[:, cols].min(axis=1)
+
+
+def _expected_contact_rate(distances: np.ndarray, pair_to_col: Dict[tuple, int], n_beads: int,
+                           offsets: List[int], threshold: float) -> float:
+    """
+    How often a region of this shape, this far along the chain from a bead, is within the
+    threshold of that bead - over every position of the region where it fits and every
+    structure. offsets are the region's beads relative to the anchor bead.
+
+    This is the baseline an enhancer's own contact rate is read against. Beads close along
+    the chain are close in space whatever the fold, and a region of several beads has
+    several chances to be close, so neither says anything about the fold by itself; the
+    baseline is the contact rate that genomic position and size alone explain.
+    """
+    lowest, highest = min(min(offsets), 0), max(max(offsets), 0)
+    hits = cases = 0
+    for anchor in range(-lowest, n_beads - highest):
+        close = _region_distance(distances, pair_to_col, [anchor],
+                                 [anchor + o for o in offsets]) <= threshold
+        hits += int(close.sum())
+        cases += close.size
+    return hits / cases if cases else 0.0
+
+
+def _enhancer_candidates(selected_bins: List[Dict[str, Any]], start_value: int, resolution: int,
+                         n_beads: int, target_index: int, distances: np.ndarray,
+                         pair_to_col: Dict[tuple, int], threshold: float) -> List[Dict[str, Any]]:
+    """
+    The selected enhancers as they enter the analysis, one entry per bin that has a bead
+    other than the promoter's:
+
+    - idx: position among the selected bins;
+    - bead_index: the representative bead, used to name and draw the enhancer;
+    - beads: the beads the enhancer covers, used to measure it (the representative alone
+      when the bin carries no region, as for a bead added by hand);
+    - ep: per structure, the distance from the promoter to the nearest bead of the region;
+    - contact_rate and expected_contact_rate: how often it is within the threshold, and how
+      often a region of its size at its genomic separation is, see _expected_contact_rate;
+    - chain_bound: the expected rate is 1, i.e. chain connectivity alone puts a region like
+      this within the threshold in every structure. The contact is then a property of the
+      polymer model and not of the fold, and the enhancer is left out of the proximity
+      test: it would otherwise be a member of every combination.
+    """
+    expected_for: Dict[tuple, float] = {}
+    candidates = []
+    for idx, bin_data in enumerate(selected_bins):
+        bead_index = int((bin_data["center"] - start_value) // resolution)
+        beads = sorted({int(b) for b in (bin_data.get("beads") or [bead_index])
+                        if 0 <= int(b) < n_beads and int(b) != target_index})
+        if not beads:
+            continue
+        ep = _region_distance(distances, pair_to_col, [target_index], beads)
+        offsets = tuple(b - target_index for b in beads)
+        if offsets not in expected_for:
+            expected_for[offsets] = _expected_contact_rate(
+                distances, pair_to_col, n_beads, list(offsets), threshold)
+        expected = expected_for[offsets]
+        candidates.append({
+            "idx": idx,
+            "bead_index": bead_index,
+            "beads": beads,
+            "ep": ep,
+            "separation": min(abs(o) for o in offsets),
+            "contact_rate": float((ep <= threshold).mean()),
+            "expected_contact_rate": expected,
+            "chain_bound": bool(expected >= 1.0),
+        })
+    return candidates
+
+
+
+def _size_enrichment(proximal: np.ndarray) -> Dict[str, Any]:
+    """
+    For each enhancer, how its contacts are distributed over the number k of enhancers in
+    contact at the same time, relative to the average enhancer.
+
+    proximal has one row per structure and one column per enhancer. Returns
+
+    - sizes: the values of k that occur;
+    - counts[e, j]: structures in which enhancer e is in contact and k == sizes[j];
+    - support[e]: structures in which e is in contact at all;
+    - baseline[j]: the share of k == sizes[j], averaged over the enhancers that are in
+      contact at least once. One that never is has no distribution over k; counting it as
+      zero would lower the baseline and inflate every enrichment by the same factor;
+    - enrichment[e, j]: e's own share of k == sizes[j] divided by the baseline.
+    """
+    k_per_structure = proximal.sum(axis=1)
+    sizes = sorted(int(k) for k in np.unique(k_per_structure) if k > 0)
+    counts = np.array([[int((proximal[:, e] & (k_per_structure == k)).sum()) for k in sizes]
+                       for e in range(proximal.shape[1])], dtype=float).reshape(proximal.shape[1], len(sizes))
+    support = counts.sum(axis=1)
+    proportions = np.divide(counts, support[:, None], out=np.zeros_like(counts),
+                            where=support[:, None] > 0)
+    contacting = support > 0
+    baseline = proportions[contacting].mean(axis=0) if contacting.any() else np.zeros(len(sizes))
+    enrichment = np.divide(proportions, baseline[None, :], out=np.zeros_like(proportions),
+                           where=baseline[None, :] > 0)
+    return {"sizes": sizes, "counts": counts, "support": support, "baseline": baseline,
+            "enrichment": enrichment, "k_per_structure": k_per_structure}
+
+
+def _most_enriched_sizes(sizes: Dict[str, Any], min_support: int) -> List[Optional[int]]:
+    """
+    Per enhancer, the combination size k at which it is most enriched, taken over the sizes
+    that at least min_support of its structures support; None if no size has that support.
+
+    Without the floor the answer is unstable: the rarest sizes have the smallest baseline, so
+    one structure is enough to give an enhancer its largest enrichment there.
+    """
+    result = []
+    for counts, enrichment in zip(sizes["counts"], sizes["enrichment"]):
+        supported = [j for j in range(len(sizes["sizes"])) if counts[j] >= min_support]
+        result.append(sizes["sizes"][max(supported, key=lambda j: enrichment[j])]
+                      if supported else None)
+    return result
 
 
 def _rank_samples_by_pearson(distance_df: pd.DataFrame, sample_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
@@ -658,7 +758,7 @@ async def enhancer_promoter_analysis(
     promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
-    min_support: int = Query(MIN_ENRICHMENT_SUPPORT, ge=1, description="Minimum number of structures in which an enhancer must be in contact for its enrichment to be interpreted (default: 10)"),
+    min_support: int = Query(MIN_ENRICHMENT_SUPPORT, ge=1, description="Minimum number of structures that must put an enhancer in a combination of size k for its enrichment at that k to count (default: 10)"),
 ):
     """
     Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
@@ -743,202 +843,76 @@ async def enhancer_promoter_analysis(
         
         # Calculate genomic parameters
         n_beads = int((end_value - start_value) // resolution)
-        
-        def position_to_bead_index(pos):
-            return int((pos - start_value) // resolution)
-        
-        def build_pair_index_map(n_beads):
-            col = 0
-            pair_map = {}
-            for i in range(n_beads):
-                for j in range(i + 1, n_beads):
-                    pair_map[(i, j)] = col
-                    col += 1
-            return pair_map
-        
-        pair_to_col = build_pair_index_map(n_beads)
-        
-        # Create enhancer DataFrame
-        enhancer_data = []
-        for idx, bin_data in enumerate(selected_enhancer_bins):
-            center = bin_data["center"]
-            bead_index = position_to_bead_index(center)
-            
-            # Find the target promoter bead (assume first one for now)
-            if promoter_bead_indices:
-                target_index = int(promoter_bead_indices[0])  # Use first promoter bead as target
-            else:
-                # Default to MYC position if no promoter specified
-                target_index = position_to_bead_index(127735000)
-            
-            # Calculate pair_col index
-            pair_col = pair_to_col.get((min(bead_index, target_index), max(bead_index, target_index)))
-            
-            if pair_col is not None:
-                enhancer_data.append({
-                    "idx": int(idx),
-                    "start": int(bin_data["start"]),
-                    "end": int(bin_data["end"]),
-                    "center": int(center),
-                    "bead_index": int(bead_index),
-                    "pair_col": int(pair_col)
-                })
-        
-        enhancer_df = pd.DataFrame(enhancer_data)
-        
-        if enhancer_df.empty:
-            target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else position_to_bead_index(127735000)
+        target_index = (int(promoter_bead_indices[0]) if promoter_bead_indices
+                        else int((127735000 - start_value) // resolution))
+        distances = distance_df.to_numpy()
+        total_samples = distances.shape[0]
+
+        candidates = _enhancer_candidates(
+            selected_enhancer_bins, start_value, resolution, n_beads, target_index,
+            distances, _pair_columns(n_beads), regulation_threshold)
+
+        if not candidates:
             return {
                 "beads": [],
                 "significant_combinations": [],
                 "target_index": target_index
             }
-        
-        # Analysis calculations (matching notebook logic)
-        category_counter = Counter()
-        enhancer_category_counter = defaultdict(Counter)
-        
-        for sample_idx in range(distance_df.shape[0]):
-            regulated_enhancers = []
-            
-            for _, row in enhancer_df.iterrows():
-                dist = distance_df.iloc[sample_idx, row["pair_col"]]
-                if dist <= regulation_threshold:
-                    regulated_enhancers.append(row["idx"])
-            
-            k = len(regulated_enhancers)
-            
-            if k == 0:
-                continue
-                
-            category_counter[k] += 1
-            
-            for e in regulated_enhancers:
-                enhancer_category_counter[e][k] += 1
-        
-        # Calculate proportions and enrichment
-        enhancer_proportions = {}
-        for e_idx in range(len(selected_enhancer_bins)):
-            counter = enhancer_category_counter[e_idx]
-            total_e_active = sum(counter.values())
-            
-            if total_e_active > 0:
-                enhancer_proportions[e_idx] = {k: v / total_e_active for k, v in counter.items()}
-            else:
-                enhancer_proportions[e_idx] = {}
-        
-        all_k = sorted(category_counter.keys()) if category_counter else []
-        avg_proportions = {}
-        num_total_enhancers = len(selected_enhancer_bins)
-        # The baseline is the average over the enhancers that are in contact at least once.
-        # One that never is has no distribution over k; counting it as zero would lower the
-        # baseline and inflate every enrichment by the same factor.
-        num_contacting_enhancers = sum(1 for p in enhancer_proportions.values() if p)
 
-        for k in all_k:
-            sum_p = sum(enhancer_proportions[e_idx].get(k, 0) for e_idx in range(num_total_enhancers))
-            avg_proportions[k] = sum_p / num_contacting_enhancers if num_contacting_enhancers > 0 else 0
-        
-        # Calculate enrichment
-        enrichment = defaultdict(dict)
-        for e_idx in range(num_total_enhancers):
-            for k in all_k:
-                p_e_k = enhancer_proportions[e_idx].get(k, 0)
-                avg_p_k = avg_proportions[k]
-                
-                if avg_p_k > 0:
-                    enrichment[e_idx][k] = p_e_k / avg_p_k
-                else:
-                    enrichment[e_idx][k] = 0.0
-        
-        # Calculate joint combinations
-        joint_combinations = defaultdict(Counter)
-        
-        for sample_idx in range(distance_df.shape[0]):
-            regulated_enhancers = []
-            
-            for _, row in enhancer_df.iterrows():
-                dist = float(distance_df.iloc[sample_idx, row["pair_col"]])
-                if dist <= regulation_threshold:
-                    regulated_enhancers.append(int(row["idx"]))
-            
-            k = len(regulated_enhancers)
-            
-            if k < 1:
-                continue
-            
-            combo = tuple(sorted(regulated_enhancers))
-            joint_combinations[k][combo] += 1
-        
-        # Prepare joint combinations result
-        joint_records = []
-        for k, combo_counter in joint_combinations.items():
-            total_k = sum(combo_counter.values())
-            
-            for combo, cnt in combo_counter.items():
-                enhancer_coords = [selected_enhancer_bins[i] for i in combo]
-                enhancer_bead_indices = [int(enhancer_df.iloc[i]["bead_index"]) for i in combo if i < len(enhancer_df)]
-                
-                joint_records.append({
-                    "regulation_k": int(k),
-                    "enhancer_indices": list(combo),
-                    "enhancer_bead_indices": enhancer_bead_indices,
-                    "enhancers": enhancer_coords,
-                    "count": int(cnt),
-                    "percentage": float(cnt / total_k * 100) if total_k > 0 else 0.0
-                })
-        
-        # Sort combinations
-        joint_records.sort(key=lambda x: (x["regulation_k"], -x["percentage"]))
-        
-        # Prepare target index
-        target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else position_to_bead_index(127735000)
-        
-        # Prepare beads data in new format
+        # Chain-bound enhancers are reported but not tested: they would join every combination.
+        tested = [c for c in candidates if not c["chain_bound"]]
+        # One row per structure, one column per tested enhancer
+        proximal = (np.column_stack([c["ep"] for c in tested]) <= regulation_threshold
+                    if tested else np.zeros((total_samples, 0), dtype=bool))
+        # How each enhancer's contacts are distributed over the number of enhancers in
+        # contact at the same time, relative to the average enhancer
+        sizes = _size_enrichment(proximal)
+        k_per_structure = sizes["k_per_structure"]
+        category_counter = Counter(int(k) for k in k_per_structure if k > 0)
+        column_of = {c["idx"]: col for col, c in enumerate(tested)}
+        k_star = _most_enriched_sizes(sizes, min_support)
+
+        # A structure's combination is the exact set of tested enhancers in contact
+        combination_counter = Counter(
+            tuple(int(i) for i in np.flatnonzero(row)) for row in proximal[k_per_structure > 0])
+
         beads_data = []
-        for e_idx in range(num_total_enhancers):
-            # Get bead index for this enhancer
-            bead_index = int(enhancer_df.iloc[e_idx]["bead_index"]) if e_idx < len(enhancer_df) else e_idx
-            
-            # Get enrichment data for all k categories
-            enrichment_dict = {str(k): float(v) for k, v in enrichment[e_idx].items()} if enrichment[e_idx] else {}
-            
-            # Get total active events (total count across all k categories)
-            total_active_events = sum(enhancer_category_counter[e_idx].values()) if enhancer_category_counter[e_idx] else 0
-            
+        for c in candidates:
+            col = column_of.get(c["idx"])  # None for a chain-bound enhancer, which is not tested
+            total_active_events = 0 if col is None else int(sizes["support"][col])
             beads_data.append({
-                "bead_id": bead_index,
-                "enrichment": enrichment_dict,
+                "bead_id": c["bead_index"],
+                "enrichment": ({} if col is None else
+                               {str(k): float(v) for k, v in zip(sizes["sizes"], sizes["enrichment"][col])}),
                 "total_active_events": int(total_active_events),
-                "low_support": bool(total_active_events < min_support),
+                # The size the enhancer is most enriched at, among the sizes that enough of its
+                # structures support; None, and low_support, when no size has that support.
+                "k_star": None if col is None else k_star[col],
+                "low_support": bool(col is None or k_star[col] is None),
+                # The beads the enhancer covers; its distance to the promoter is the
+                # smallest over them. bead_id is only where it is drawn.
+                "region_beads": c["beads"],
+                # Contact rate over all structures, and the rate a region of this size this
+                # far along the chain reaches on average: the part the chain alone explains.
+                "bead_separation": c["separation"],
+                "contact_rate": c["contact_rate"],
+                "expected_contact_rate": c["expected_contact_rate"],
+                "chain_bound": c["chain_bound"],
             })
-        
-        # Prepare significant combinations in new format
-        # Calculate total samples for global percentage
-        total_samples = distance_df.shape[0]
-        
+
         significant_combinations_data = []
-        for record in joint_records:
-            k = record["regulation_k"]
-            # Include all combinations (k >= 1)
-            # k=1: single enhancer working alone (frontend should not show loops for this case)
-            # k>=2: multiple enhancers co-regulating (frontend shows loops between enhancers)
-                
-            bead_ids = record.get("enhancer_bead_indices", [])
-            count = record["count"]
+        for combo, count in combination_counter.items():
+            k = len(combo)
             k_category_total = category_counter.get(k, 0)
-            proportion = count / k_category_total if k_category_total > 0 else 0.0
-            global_percentage = count / total_samples * 100 if total_samples > 0 else 0.0
-            
             significant_combinations_data.append({
-                "bead_ids": bead_ids,
-                "count": count,
+                "bead_ids": [tested[i]["bead_index"] for i in combo],
+                "count": int(count),
                 "k_category_total": k_category_total,
-                "proportion": float(proportion),
-                "global_percentage": float(global_percentage),
+                "proportion": float(count / k_category_total) if k_category_total > 0 else 0.0,
+                "global_percentage": float(count / total_samples * 100) if total_samples > 0 else 0.0,
                 "k": int(k)
             })
-        
+
         # Sort by k first, then by global_percentage descending within each k
         significant_combinations_data.sort(key=lambda x: (x["k"], -x["global_percentage"]))
         
@@ -966,7 +940,10 @@ NULL_QUANTILE = 95.0  # a cut must beat this percentile of what the null reaches
 # Fixed counts, with a fixed seed, so a combination gets the same threshold and the same
 # stability on every machine.
 NULL_DRAWS = 200
-NULL_MIN_CUTS = 20  # admissible cuts a null must yield before a quantile is placed on it
+# Share of the draws of a null that must yield an admissible cut before a quantile is placed
+# on it. A share, not a count, so that whether a null can be estimated does not depend on
+# how many draws were made.
+NULL_MIN_CUT_SHARE = 0.1
 STABILITY_RESAMPLES = 100
 STABILITY_FRACTION = 0.8
 STABILITY_STABLE, STABILITY_BORDERLINE = 0.75, 0.60  # Hennig (2007) reading of the Jaccard
@@ -1051,8 +1028,15 @@ def _silhouette_samples(dist: np.ndarray, labels: np.ndarray) -> np.ndarray:
 
 
 def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
-    """Samples whose m-th nearest neighbour lies beyond Tukey's far-out fence (Q3 + 3*IQR)."""
-    neighbour_rank = min(min_subtype_size, dist.shape[0] - 1)
+    """
+    Samples whose (m-1)-th nearest neighbour lies beyond Tukey's far-out fence (Q3 + 3*IQR).
+
+    A subtype of m samples gives each member m-1 companions, so the (m-1)-th neighbour is
+    the farthest sample a member of the smallest admissible subtype has to reach. Each row
+    of dist holds the sample itself at distance 0, which is rank 0 of the partition, so
+    rank m-1 is the (m-1)-th neighbour other than the sample.
+    """
+    neighbour_rank = min(min_subtype_size - 1, dist.shape[0] - 1)
     knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
     q1, q3 = np.percentile(knn_dist, [25, 75])
     return knn_dist > q3 + OUTLIER_FENCE_IQR * (q3 - q1)
@@ -1091,7 +1075,7 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     Split one combination's samples into outliers and subtypes, in that order.
 
     1. Outliers: with m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), a sample is an
-       outlier if its distance to its m-th nearest neighbour is above Tukey's far-out fence,
+       outlier if its distance to its (m-1)-th nearest neighbour is above Tukey's far-out fence,
        i.e. too few samples resemble it to form a recurring configuration. This runs first
        because one remote sample otherwise absorbs a whole branch and the first cut splits
        it off instead of the real structure.
@@ -1148,7 +1132,7 @@ def _null_quantile(draw_one, n_ep: int, min_subtype_size: int, draws: int = NULL
         best = _best_cut(dist[np.ix_(inliers, inliers)], min_subtype_size)
         if best is not None:
             reached.append(best[1])
-    if len(reached) < NULL_MIN_CUTS:
+    if len(reached) < max(1, int(np.ceil(NULL_MIN_CUT_SHARE * draws))):
         return None, draws, len(reached)  # too few cuts to place a quantile
     return float(np.percentile(reached, NULL_QUANTILE)), draws, len(reached)
 
@@ -1225,14 +1209,16 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
     """
     Cluster-wise Jaccard stability (Hennig 2007): would this subtype survive a different draw?
 
-    Each resample reruns the whole pipeline and every reported subtype is scored against its
-    best match in the resampled partition. Samples are subsampled without replacement rather
+    Each resample reruns outlier removal and the selection of the cut, and every reported
+    subtype is scored against its best match in the resampled partition. Samples are subsampled without replacement rather
     than bootstrapped, because duplicated samples sit at distance exactly zero and inflate
     the silhouette of the cut being tested. The calibrated threshold is held fixed across
     resamples, so what is measured is the stability of the partition, not of the calibration.
     """
     if not groups:
         return []
+    if len(groups) < 2:
+        return [None]  # a single subtype is the absence of a finding; there is nothing to lose
     n = features.shape[0]
     size = int(round(STABILITY_FRACTION * n))
     if size < MIN_SAMPLES_FOR_CLUSTERING:
@@ -1247,8 +1233,12 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
                                      min_cluster_size, silhouette_threshold)
         labels = selection["labels"]
         labels[selection["outlier_mask"]] = 0
-        resampled = [set(picked[np.where(labels == lbl)[0]].tolist())
-                     for lbl in np.unique(labels[labels > 0])]
+        # A resample in which no cut is accepted has dissolved every subtype: they score 0,
+        # not their overlap with the one group that is left, which would credit a large
+        # subtype with its own share of the samples.
+        resampled = ([set(picked[np.where(labels == lbl)[0]].tolist())
+                      for lbl in np.unique(labels[labels > 0])]
+                     if selection["has_substructure"] else [])
         kept = set(picked.tolist())
         for index, members in enumerate(reference):
             shared = members & kept
@@ -1367,97 +1357,56 @@ async def combination_structure_analysis(
         
         n_beads = int((end_value - start_value) // resolution)
         target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else int((127735000 - start_value) // resolution)
-        
-        def position_to_bead_index(pos):
-            return int((pos - start_value) // resolution)
-        
-        def build_pair_index_map(n_beads):
-            col = 0
-            pair_map = {}
-            for i in range(n_beads):
-                for j in range(i + 1, n_beads):
-                    pair_map[(i, j)] = col
-                    col += 1
-            return pair_map
-        
-        pair_to_col = build_pair_index_map(n_beads)
-        
-        # Build enhancer_df: idx -> bead_index, pair_col
-        enhancer_data = []
-        bead_id_to_enhancer_idx = {}
-        for idx, bin_data in enumerate(selected_enhancer_bins):
-            center = bin_data["center"]
-            bead_index = position_to_bead_index(center)
-            pair_col = pair_to_col.get((min(bead_index, target_index), max(bead_index, target_index)))
-            if pair_col is not None:
-                enhancer_data.append({
-                    "idx": int(idx),
-                    "bead_index": int(bead_index),
-                    "pair_col": int(pair_col)
-                })
-                bead_id_to_enhancer_idx[bead_index] = idx
-        
-        enhancer_df = pd.DataFrame(enhancer_data)
-        if enhancer_df.empty:
+        distances = distance_df.to_numpy()
+        pair_to_col = _pair_columns(n_beads)
+
+        # The same candidates, measured the same way, as in the enhancer-promoter analysis,
+        # so a combination holds the same structures here as it does there.
+        candidates = _enhancer_candidates(
+            selected_enhancer_bins, start_value, resolution, n_beads, target_index,
+            distances, pair_to_col, regulation_threshold)
+        if not candidates:
             raise HTTPException(status_code=400, detail="No valid enhancer-promoter pairs")
-        
-        # Map bead_ids to enhancer indices (idx in enhancer_df)
-        combo_enhancer_indices = []
-        for bid in bead_ids:
-            if bid in bead_id_to_enhancer_idx:
-                combo_enhancer_indices.append(bead_id_to_enhancer_idx[bid])
-        combo_enhancer_indices = sorted(set(combo_enhancer_indices))
-        
-        if len(combo_enhancer_indices) != len(bead_ids):
+
+        by_bead = {c["bead_index"]: c for c in candidates}
+        missing = [bid for bid in bead_ids if bid not in by_bead]
+        if missing:
             raise HTTPException(
                 status_code=400,
-                detail=f"Some bead_ids {bead_ids} do not match enhancer beads. Found: {combo_enhancer_indices}"
+                detail=f"Some bead_ids {missing} do not match the selected enhancer beads."
             )
-        
-        combo_set = frozenset(combo_enhancer_indices)
-        
-        # Get bead indices and enhancer-enhancer pair columns for combo
-        combo_rows = enhancer_df[enhancer_df["idx"].isin(combo_enhancer_indices)]
-        combo_bead_indices = combo_rows["bead_index"].tolist()
-        
-        # Enhancer-enhancer pair columns
-        ee_pair_cols = []
-        for i, bi in enumerate(combo_bead_indices):
-            for bj in combo_bead_indices[i + 1:]:
-                pc = pair_to_col.get((min(bi, bj), max(bi, bj)))
-                if pc is not None:
-                    ee_pair_cols.append(pc)
-        
-        # Step 1: Find samples belonging to this combination and build structure representation
-        sample_indices_in_combo = []
-        structure_data = []
-        
-        for sample_idx in range(distance_df.shape[0]):
-            regulated = []
-            ep_distances = []
-            for _, row in enhancer_df.iterrows():
-                dist = float(distance_df.iloc[sample_idx, row["pair_col"]])
-                if dist <= regulation_threshold:
-                    regulated.append(int(row["idx"]))
-                    if row["idx"] in combo_enhancer_indices:
-                        ep_distances.append(dist)
-            
-            if frozenset(regulated) != combo_set:
+        members = sorted((by_bead[bid] for bid in set(bead_ids)), key=lambda c: c["idx"])
+        if any(c["chain_bound"] for c in members):
+            raise HTTPException(
+                status_code=400,
+                detail="The combination contains a bead whose contact with the promoter is fixed by chain connectivity; such beads are not part of any combination."
+            )
+
+        # Step 1: the structures in which exactly this set of tested enhancers is in contact
+        member_idx = {c["idx"] for c in members}
+        in_combo = np.ones(distances.shape[0], dtype=bool)
+        for c in candidates:
+            if c["chain_bound"]:
                 continue
-            
-            sample_indices_in_combo.append(sample_idx)
-            
-            # The pairwise distances that describe this sample: every enhancer to the
-            # promoter, and every enhancer to every other enhancer of the combination.
-            ee_dists = [float(distance_df.iloc[sample_idx, pc]) for pc in ee_pair_cols]
-            structure_data.append({
-                "sample_idx": sample_idx,
-                "E_s": list(combo_enhancer_indices),
-                "ep_distances": ep_distances,
-                "ee_distances": ee_dists,
-            })
-        
+            close = c["ep"] <= regulation_threshold
+            in_combo &= close if c["idx"] in member_idx else ~close
+        sample_indices_in_combo = [int(i) for i in np.flatnonzero(in_combo)]
         n_samples = len(sample_indices_in_combo)
+
+        # The pairwise distances that describe a structure: every enhancer to the promoter,
+        # and every enhancer to every other enhancer of the combination. Between regions the
+        # distance is the smallest over their beads. Every structure here realises the same
+        # enhancer set, so the columns line up across structures.
+        ep_block = np.column_stack([c["ep"][in_combo] for c in members]).reshape(n_samples, -1)
+        ee_columns = [
+            _region_distance(distances, pair_to_col, a["beads"], b["beads"])[in_combo]
+            for i, a in enumerate(members) for b in members[i + 1:]
+        ]
+        ee_block = (np.column_stack(ee_columns) if ee_columns
+                    else np.zeros((n_samples, 0))).reshape(n_samples, -1)
+        n_ep = ep_block.shape[1]
+        geo_matrix = _pairwise_features(ep_block, ee_block)
+
         if n_samples == 0:
             return {
                 "success": True,
@@ -1468,7 +1417,7 @@ async def combination_structure_analysis(
                 "medoids": [],
                 "outlier_sample_indices": [],
             }
-        
+
         if n_samples == 1:
             return {
                 "success": True,
@@ -1476,10 +1425,9 @@ async def combination_structure_analysis(
                 "sample_count": 1,
                 "sample_indices": sample_indices_in_combo,
                 "structure_features": {
-                    "n_ep": len(structure_data[0]["ep_distances"]),
-                    "distance_mean": structure_data[0]["ep_distances"] + structure_data[0]["ee_distances"],
-                    "distance_std": [0.0] * (len(structure_data[0]["ep_distances"])
-                                             + len(structure_data[0]["ee_distances"])),
+                    "n_ep": n_ep,
+                    "distance_mean": geo_matrix[0].tolist(),
+                    "distance_std": [0.0] * geo_matrix.shape[1],
                 },
                 "subtypes": [{
                     "subtype_id": 1,
@@ -1494,18 +1442,10 @@ async def combination_structure_analysis(
                 "outlier_sample_indices": [],
                 "total_samples_in_dataset": distance_df.shape[0],
             }
-        
-        # Every sample here realises the same enhancer set, so both blocks are rectangular
-        # and their columns line up across samples.
-        ep_block = np.asarray([s["ep_distances"] for s in structure_data], dtype=float)
-        ep_block = ep_block.reshape(n_samples, -1)
-        ee_block = np.asarray([s["ee_distances"] for s in structure_data], dtype=float)
-        ee_block = ee_block.reshape(n_samples, -1)
-        n_ep = ep_block.shape[1]
-        geo_matrix = _pairwise_features(ep_block, ee_block)
+
         geo_mean = np.mean(geo_matrix, axis=0)
         geo_std = np.std(geo_matrix, axis=0)
-        
+
         # Step 2: Structure distances (Euclidean on the standardized pairwise distances, with
         # the EP and EE blocks weighted equally, scaled to [0, 1]). All samples here share
         # the same enhancer set, so no set-distance term is needed.
@@ -1545,11 +1485,13 @@ async def combination_structure_analysis(
         subtype_info = []
         for subtype_id, local_indices in enumerate(subtype_groups, start=1):
             sub_dists = geo_dists_norm[np.ix_(local_indices, local_indices)]
-            medoid_local_idx = int(np.argmin(np.sum(sub_dists, axis=1)))
-            # Distances are heavily quantised, so many samples tie for medoid and the pick
-            # among them is arbitrary. Safe to render, unsafe to treat as a stable id.
-            medoid_ties = int(np.sum(np.isclose(sub_dists.sum(axis=1),
-                                                sub_dists.sum(axis=1)[medoid_local_idx])))
+            # Distances are heavily quantised, so many samples tie for medoid. The tie goes
+            # to the lowest sample index, so the pick is the same on every run; it is still
+            # one of several identical geometries, not a distinguished structure.
+            sums = sub_dists.sum(axis=1)
+            tied = np.flatnonzero(np.isclose(sums, sums.min()))
+            medoid_local_idx = int(tied[0])
+            medoid_ties = int(len(tied))
             score = stability[subtype_id - 1]
             subtype_info.append({
                 "subtype_id": subtype_id,
