@@ -19,9 +19,6 @@ class EnhancerBinData(BaseModel):
     end: int
     center: int
     length: int
-    # The beads the enhancer region covers. start/end/center describe its representative
-    # bead only; absent for a bead added by hand, which is its own region.
-    beads: Optional[List[int]] = None
 
 class EnhancerPromoterRequest(BaseModel):
     enhancer_bins: Optional[List[EnhancerBinData]] = None
@@ -464,7 +461,6 @@ async def get_enhancer_bins_density(
                 "end": int(end_pos),
                 "center": int((start_pos + end_pos) / 2),
                 "length": int(end_pos - start_pos),
-                "beads": [int(b) for b in region["beads"]],
             })
 
         return {
@@ -506,39 +502,28 @@ def _pair_columns(n_beads: int) -> Dict[tuple, int]:
     return columns
 
 
-def _region_distance(distances: np.ndarray, pair_to_col: Dict[tuple, int],
-                     beads_a: List[int], beads_b: List[int]) -> np.ndarray:
-    """
-    Per structure, the smallest distance between any bead of one region and any bead of the
-    other.
-
-    An enhancer is a genomic region and can span several beads; it is close to something
-    when any part of it is. Its representative bead is where it is drawn, not what is
-    measured: measuring only that bead misses every contact made by the rest of the region.
-    """
-    cols = [pair_to_col[(min(a, b), max(a, b))] for a in beads_a for b in beads_b if a != b]
-    if len(cols) < len(beads_a) * len(beads_b):
-        return np.zeros(distances.shape[0])  # the two regions share a bead
-    return distances[:, cols].min(axis=1)
+def _bead_distance(distances: np.ndarray, pair_to_col: Dict[tuple, int],
+                   bead_a: int, bead_b: int) -> np.ndarray:
+    """Per structure, the distance between two beads."""
+    if bead_a == bead_b:
+        return np.zeros(distances.shape[0])
+    return distances[:, pair_to_col[(min(bead_a, bead_b), max(bead_a, bead_b))]]
 
 
 def _expected_contact_rate(distances: np.ndarray, pair_to_col: Dict[tuple, int], n_beads: int,
-                           offsets: List[int], threshold: float) -> float:
+                           offset: int, threshold: float) -> float:
     """
-    How often a region of this shape, this far along the chain from a bead, is within the
-    threshold of that bead - over every position of the region where it fits and every
-    structure. offsets are the region's beads relative to the anchor bead.
+    How often two beads this far apart along the chain are within the threshold of each
+    other - over every pair at that separation and every structure.
 
     This is the baseline an enhancer's own contact rate is read against. Beads close along
-    the chain are close in space whatever the fold, and a region of several beads has
-    several chances to be close, so neither says anything about the fold by itself; the
-    baseline is the contact rate that genomic position and size alone explain.
+    the chain are close in space whatever the fold, so that says nothing about the fold by
+    itself; the baseline is the contact rate that genomic separation alone explains.
     """
-    lowest, highest = min(min(offsets), 0), max(max(offsets), 0)
+    separation = abs(offset)
     hits = cases = 0
-    for anchor in range(-lowest, n_beads - highest):
-        close = _region_distance(distances, pair_to_col, [anchor],
-                                 [anchor + o for o in offsets]) <= threshold
+    for anchor in range(n_beads - separation):
+        close = _bead_distance(distances, pair_to_col, anchor, anchor + separation) <= threshold
         hits += int(close.sum())
         cases += close.size
     return hits / cases if cases else 0.0
@@ -548,41 +533,36 @@ def _enhancer_candidates(selected_bins: List[Dict[str, Any]], start_value: int, 
                          n_beads: int, target_index: int, distances: np.ndarray,
                          pair_to_col: Dict[tuple, int], threshold: float) -> List[Dict[str, Any]]:
     """
-    The selected enhancers as they enter the analysis, one entry per bin that has a bead
-    other than the promoter's:
+    The selected enhancers as they enter the analysis, one entry per bin whose bead is not
+    the promoter's:
 
     - idx: position among the selected bins;
-    - bead_index: the representative bead, used to name and draw the enhancer;
-    - beads: the beads the enhancer covers, used to measure it (the representative alone
-      when the bin carries no region, as for a bead added by hand);
-    - ep: per structure, the distance from the promoter to the nearest bead of the region;
+    - bead_index: the selected bead; the only bead the enhancer is measured on;
+    - ep: per structure, the distance from the promoter to that bead;
     - contact_rate and expected_contact_rate: how often it is within the threshold, and how
-      often a region of its size at its genomic separation is, see _expected_contact_rate;
-    - chain_bound: the expected rate is 1, i.e. chain connectivity alone puts a region like
-      this within the threshold in every structure. The contact is then a property of the
-      polymer model and not of the fold, and the enhancer is left out of the proximity
+      often a bead at its genomic separation is, see _expected_contact_rate;
+    - chain_bound: the expected rate is 1, i.e. chain connectivity alone puts a bead this
+      far apart within the threshold in every structure. The contact is then a property of
+      the polymer model and not of the fold, and the enhancer is left out of the proximity
       test: it would otherwise be a member of every combination.
     """
-    expected_for: Dict[tuple, float] = {}
+    expected_for: Dict[int, float] = {}
     candidates = []
     for idx, bin_data in enumerate(selected_bins):
         bead_index = int((bin_data["center"] - start_value) // resolution)
-        beads = sorted({int(b) for b in (bin_data.get("beads") or [bead_index])
-                        if 0 <= int(b) < n_beads and int(b) != target_index})
-        if not beads:
+        if not 0 <= bead_index < n_beads or bead_index == target_index:
             continue
-        ep = _region_distance(distances, pair_to_col, [target_index], beads)
-        offsets = tuple(b - target_index for b in beads)
-        if offsets not in expected_for:
-            expected_for[offsets] = _expected_contact_rate(
-                distances, pair_to_col, n_beads, list(offsets), threshold)
-        expected = expected_for[offsets]
+        ep = _bead_distance(distances, pair_to_col, target_index, bead_index)
+        separation = abs(bead_index - target_index)
+        if separation not in expected_for:
+            expected_for[separation] = _expected_contact_rate(
+                distances, pair_to_col, n_beads, separation, threshold)
+        expected = expected_for[separation]
         candidates.append({
             "idx": idx,
             "bead_index": bead_index,
-            "beads": beads,
             "ep": ep,
-            "separation": min(abs(o) for o in offsets),
+            "separation": separation,
             "contact_rate": float((ep <= threshold).mean()),
             "expected_contact_rate": expected,
             "chain_bound": bool(expected >= 1.0),
@@ -889,11 +869,8 @@ async def enhancer_promoter_analysis(
                 # structures support; None, and low_support, when no size has that support.
                 "k_star": None if col is None else k_star[col],
                 "low_support": bool(col is None or k_star[col] is None),
-                # The beads the enhancer covers; its distance to the promoter is the
-                # smallest over them. bead_id is only where it is drawn.
-                "region_beads": c["beads"],
-                # Contact rate over all structures, and the rate a region of this size this
-                # far along the chain reaches on average: the part the chain alone explains.
+                # Contact rate over all structures, and the rate a bead this far along the
+                # chain reaches on average: the part the chain alone explains.
                 "bead_separation": c["separation"],
                 "contact_rate": c["contact_rate"],
                 "expected_contact_rate": c["expected_contact_rate"],
@@ -1394,12 +1371,11 @@ async def combination_structure_analysis(
         n_samples = len(sample_indices_in_combo)
 
         # The pairwise distances that describe a structure: every enhancer to the promoter,
-        # and every enhancer to every other enhancer of the combination. Between regions the
-        # distance is the smallest over their beads. Every structure here realises the same
-        # enhancer set, so the columns line up across structures.
+        # and every enhancer to every other enhancer of the combination. Every structure
+        # here realises the same enhancer set, so the columns line up across structures.
         ep_block = np.column_stack([c["ep"][in_combo] for c in members]).reshape(n_samples, -1)
         ee_columns = [
-            _region_distance(distances, pair_to_col, a["beads"], b["beads"])[in_combo]
+            _bead_distance(distances, pair_to_col, a["bead_index"], b["bead_index"])[in_combo]
             for i, a in enumerate(members) for b in members[i + 1:]
         ]
         ee_block = (np.column_stack(ee_columns) if ee_columns

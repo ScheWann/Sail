@@ -56,8 +56,6 @@ interface ChromHMMBin {
     center: number;
     bead_index: number;
     length: number;
-    /** Beads of the region this row stands for; the row itself is its representative bead. */
-    region_beads?: number[];
 }
 
 interface RankedSampleEntry {
@@ -3100,8 +3098,6 @@ function ChromosomeViewerPanel({
                 end: bin.bin_end,
                 center: bin.center,
                 length: bin.length,
-                // The analysis measures the whole region; start/end are where it is drawn
-                ...(bin.region_beads ? { beads: bin.region_beads } : {}),
             }));
 
         setEnhancerBinsDensity(enhancerBins);
@@ -3190,10 +3186,6 @@ function ChromosomeViewerPanel({
                         bead_index: parseInt(values[5], 10),
                         length: parseInt(values[6], 10),
                     };
-                    // Absent in files processed before regions were recorded
-                    const regionBeads = (values[7] ?? '').trim().split(/\s+/).map(Number)
-                        .filter(b => Number.isInteger(b) && b >= 0);
-                    if (values[7]?.trim() && regionBeads.length) bin.region_beads = regionBeads;
                     parsedData.push(bin);
                     statesSet.add(bin.state);
                 }
@@ -5371,18 +5363,12 @@ function ChromosomeViewerPanel({
                                                     >
                                                         {filteredEnhancerBins.map(({ bin, originalIndex }: { bin: EnhancerBin; originalIndex: number }) => {
                                                             const isCustomBin = customEnhancerBinKeys.has(`${bin.start}:${bin.end}`);
-                                                            // The analysis measures the whole region, so that is what the list names;
-                                                            // bin.start/end are only the representative bead where it is drawn.
-                                                            const regionBeads = bin.beads?.length ? bin.beads : null;
-                                                            const regionStart = regionBeads ? startValue + regionBeads[0] * effectiveResolution : bin.start;
-                                                            const regionEnd = regionBeads ? startValue + (regionBeads[regionBeads.length - 1] + 1) * effectiveResolution : bin.end;
                                                             return (
                                                                 <Checkbox key={originalIndex} value={originalIndex} style={{ alignItems: 'center', color: "rgba(255,255,255,0.85)", width: '100%' }}>
                                                                     <span
-                                                                        title={regionBeads && regionBeads.length > 1 ? `Region of ${regionBeads.length} beads; drawn at ${bin.start.toLocaleString()} - ${bin.end.toLocaleString()}` : undefined}
                                                                         style={{ fontSize: "11px", lineHeight: '1', color: isCustomBin ? "#D8A865" : "rgba(255,255,255,0.85)", whiteSpace: 'nowrap' }}
                                                                     >
-                                                                        {regionStart.toLocaleString()} - {regionEnd.toLocaleString()}
+                                                                        {bin.start.toLocaleString()} - {bin.end.toLocaleString()}
                                                                         {isCustomBin && <span style={{ marginLeft: '4px', fontSize: '9px', color: '#D8A865' }}></span>}
                                                                     </span>
                                                                 </Checkbox>

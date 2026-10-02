@@ -562,11 +562,6 @@ export interface EnhancerBin {
   end: number;
   center: number;
   length: number;
-  /**
-   * Beads the enhancer region covers. start/end/center are its representative bead; the
-   * analysis measures the region. Absent for a bead added by hand, which is its own region.
-   */
-  beads?: number[];
 }
 
 export interface MergedRegion {
@@ -607,16 +602,14 @@ export interface BeadEnrichmentData {
   k_star?: number | null;
   /** No size has enough supporting structures: the enrichment is too noisy to assign a k. */
   low_support?: boolean;
-  /** Beads of the enhancer region; bead_id is its representative, used to draw it. */
-  region_beads?: number[];
-  /** Positions along the chain between the promoter and the nearest bead of the region. */
+  /** Positions along the chain between the promoter and the bead. */
   bead_separation?: number | null;
-  /** Share of structures in which the region is within the threshold of the promoter. */
+  /** Share of structures in which the bead is within the threshold of the promoter. */
   contact_rate?: number | null;
-  /** The same share for any region of this size this far apart: what the chain alone explains. */
+  /** The same share for any pair of beads this far apart: what the chain alone explains. */
   expected_contact_rate?: number | null;
   /**
-   * A region of this size this far apart is within the threshold in every structure, so the
+   * Any pair of beads this far apart is within the threshold in every structure, so the
    * contact is fixed by chain connectivity. The enhancer is left out of all combinations.
    */
   chain_bound?: boolean;
