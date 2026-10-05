@@ -1,485 +1,141 @@
-// API Configuration
 const API_BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
-// API Client
-class ApiClient {
-  private baseUrl: string;
+type Region = {
+  chrId: string;
+  start_value: number;
+  end_value: number;
+};
 
-  constructor(baseUrl: string = API_BASE_URL) {
-    this.baseUrl = baseUrl;
-  }
+type CellLineRegion = Region & { cell_line: string };
 
-  private async request<T>(
-    endpoint: string,
-    options?: RequestInit,
-  ): Promise<T> {
-    const url = `${this.baseUrl}${endpoint}`;
+type QueryValue = string | number | boolean | number[];
 
-    try {
-      const response = await fetch(url, {
-        ...options,
-        headers: {
-          "Content-Type": "application/json",
-          ...options?.headers,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error("API request failed:", error);
-      throw error;
+function toQuery(params: Record<string, QueryValue>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      query.append(key, String(item));
     }
   }
+  return query.toString();
+}
 
-  // Health check
-  async healthCheck() {
-    return this.request("/api/health");
+async function request<T>(endpoint: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, init);
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.detail === "string" ? error.detail : `HTTP ${response.status}`);
   }
+  return response.json();
+}
 
-  // Tracks endpoints
-  async getTracksBinnedData(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    tracks: string[];
-    normalize?: boolean;
-  }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
+function postFile<T>(endpoint: string, file: Blob, filename: string): Promise<T> {
+  const form = new FormData();
+  form.append("file", file, filename);
+  return request<T>(endpoint, { method: "POST", body: form });
+}
 
-    // Add optional normalization parameters
-    if (params.normalize !== undefined) {
-      queryParams.append("normalize", params.normalize.toString());
-    }
-
-    // Add array parameters
-    params.tracks.forEach((track) => {
-      queryParams.append("tracks", track);
-    });
-    return this.request<TracksBinnedDataResponse>(
-      `/api/tracks/binned-data?${queryParams}`,
-    );
+/** POST as JSON, or as multipart/form-data when an uploaded distance matrix goes with it. */
+function postAnalysis<T>(endpoint: string, body: object | undefined, distanceMatrix?: Blob | null): Promise<T> {
+  if (distanceMatrix) {
+    const form = new FormData();
+    form.append("distance_matrix", distanceMatrix, "distance.npz");
+    if (body) form.append("body", JSON.stringify(body));
+    return request<T>(endpoint, { method: "POST", body: form });
   }
+  return request<T>(endpoint, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
 
-  /**
-   * Process an uploaded bigWig track file (e.g., from ENCODE, cached in IndexedDB).
-   * Returns binned data for the given genomic region.
-   * resolution: bin size in bp, must match bead (end_value - start_value).
-   */
-  async processTrackFile(params: {
-    chrId: string;
-    start_value: number;
-    end_value: number;
+const apiClient = {
+  /** Binned data of one region of an uploaded bigWig. */
+  processTrackFile({ file, ...query }: Region & {
     track_name: string;
-    resolution?: number;
-    normalize?: boolean;
-    file: Blob;
-  }) {
-    const formData = new FormData();
-    formData.append("file", params.file, "track.bigWig");
-    const queryParams = new URLSearchParams({
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      track_name: params.track_name,
-      resolution: (params.resolution ?? 5000).toString(),
-      normalize: (params.normalize ?? false).toString(),
-    });
-    const url = `${this.baseUrl}/api/tracks/process-file?${queryParams}`;
-    const response = await fetch(url, {
-      method: "POST",
-      body: formData,
-      headers: {}, // Let browser set Content-Type for FormData
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: response.statusText }));
-      throw new Error(err.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  }
-
-  /**
-   * Binned data for one region of a remote ENCODE bigWig. The backend reads only the blocks it
-   * needs over HTTP range requests (and caches the result), so nothing is downloaded here.
-   */
-  async processRemoteTrack(params: {
-    url: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    track_name: string;
-    resolution?: number;
-    normalize?: boolean;
-  }) {
-    const queryParams = new URLSearchParams({
-      url: params.url,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      track_name: params.track_name,
-      resolution: (params.resolution ?? 5000).toString(),
-      normalize: (params.normalize ?? false).toString(),
-    });
-    const response = await fetch(`${this.baseUrl}/api/tracks/process-remote?${queryParams}`);
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: response.statusText }));
-      throw new Error(err.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  }
-
-  /**
-   * Process an uploaded ChromHMM bigBed file and return bins CSV.
-   */
-  async processChromHMMFile(params: {
-    chrId: string;
-    start_value: number;
-    end_value: number;
     resolution: number;
+    normalize: boolean;
     file: Blob;
   }) {
-    const formData = new FormData();
-    formData.append("file", params.file, "chromhmm.bigBed");
-    const queryParams = new URLSearchParams({
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      resolution: params.resolution.toString(),
-    });
-    const url = `${this.baseUrl}/api/tracks/process-chromhmm?${queryParams}`;
-    const response = await fetch(url, {
-      method: "POST",
-      body: formData,
-      headers: {},
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: response.statusText }));
-      throw new Error(err.detail || `HTTP ${response.status}`);
-    }
-    return response.json() as Promise<{ csv: string }>;
-  }
+    return postFile<BinnedTrackResponse>(`/api/tracks/process-file?${toQuery(query)}`, file, "track.bigWig");
+  },
 
-  /**
-   * Process a track file from URL (fallback when not in IndexedDB).
-   */
-  async processTrackUrl(params: {
-    track_url: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
+  /** Binned data of one region of a remote ENCODE bigWig; the backend reads only the blocks it needs. */
+  processRemoteTrack(query: Region & {
+    url: string;
     track_name: string;
-    normalize?: boolean;
+    resolution: number;
+    normalize: boolean;
   }) {
-    const queryParams = new URLSearchParams({
-      track_url: params.track_url,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      track_name: params.track_name,
-      normalize: (params.normalize ?? false).toString(),
-    });
-    return this.request<{ tracks: Record<string, { data: number[]; num_bins: number }> }>(
-      `/api/tracks/process-url?${queryParams}`,
-    );
-  }
+    return request<BinnedTrackResponse>(`/api/tracks/process-remote?${toQuery(query)}`);
+  },
 
-  // Data endpoints
-  async getSampleData(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    sampleId: number;
-  }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      sampleId: params.sampleId.toString(),
-    });
-    return this.request<SampleDataResponse>(`/api/data/sample?${queryParams}`);
-  }
+  /** ChromHMM bins CSV of one region of an uploaded bigBed. */
+  processChromHMMFile({ file, ...query }: Region & { resolution: number; file: Blob }) {
+    return postFile<{ csv: string }>(`/api/tracks/process-chromhmm?${toQuery(query)}`, file, "chromhmm.bigBed");
+  },
 
-  // Genes endpoints  
-  async getGenesList(params: {
-    chrId: string;
-    start_value: number;
-    end_value: number;
-  }) {
-    const queryParams = new URLSearchParams({
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
-    return this.request<GenesListResponse>(`/api/data/genes?${queryParams}`);
-  }
-
-  // Gene position mapping
-  async getGenePosition(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    sampleId: number;
-    gene_name: string;
-    tss_mode: boolean;
-    resolution?: number;
-  }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      sampleId: params.sampleId.toString(),
-      gene_name: params.gene_name,
-      tss_mode: params.tss_mode.toString(),
-    });
-    
-    if (params.resolution) {
-      queryParams.append("resolution", params.resolution.toString());
-    }
-    
-    return this.request<GenePositionResponse>(`/api/data/gene-position?${queryParams}`);
-  }
-
-  // Enhancer endpoints
-  async getEnhancerRegions(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-  }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
-    return this.request<EnhancerRegionsResponse>(`/api/data/enhancer-regions?${queryParams}`);
-  }
-
-  async getEnhancerBinsDensity(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    resolution?: number;
-  }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
-    
-    if (params.resolution) {
-      queryParams.append("resolution", params.resolution.toString());
-    }
-    
-    return this.request<EnhancerBinsDensityResponse>(`/api/data/enhancer-bins-density?${queryParams}`);
-  }
-
-  async getSampleCorrelationRanking(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
+  getSampleCorrelationRanking({ sample_ids, distanceMatrixBlob, ...query }: CellLineRegion & {
     sample_ids?: number[];
     distanceMatrixBlob?: Blob | null;
   }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
+    return postAnalysis<SampleCorrelationRankingResponse>(
+      `/api/data/sample-correlation-ranking?${toQuery(query)}`,
+      sample_ids?.length ? { sample_ids } : undefined,
+      distanceMatrixBlob,
+    );
+  },
 
-    const endpoint = `/api/data/sample-correlation-ranking?${queryParams}`;
-    const url = `${this.baseUrl}${endpoint}`;
-
-    if (params.distanceMatrixBlob) {
-      const formData = new FormData();
-      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
-      if (params.sample_ids && params.sample_ids.length > 0) {
-        formData.append("body", JSON.stringify({ sample_ids: params.sample_ids }));
-      }
-      const response = await fetch(url, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      return response.json() as Promise<SampleCorrelationRankingResponse>;
-    }
-
-    const body = params.sample_ids ? { sample_ids: params.sample_ids } : undefined;
-    return this.request<SampleCorrelationRankingResponse>(endpoint, {
-      method: "POST",
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  }
-
-  async enhancerPromoterAnalysis(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
-    sampleId: number;
+  enhancerPromoterAnalysis({ enhancer_bins, distanceMatrixBlob, ...query }: CellLineRegion & {
     enhancer_indices: number[];
     promoter_bead_indices: number[];
-    resolution?: number;
-    regulation_threshold?: number;
-    enhancer_bins?: EnhancerBin[];
+    resolution: number;
+    regulation_threshold: number;
+    enhancer_bins: EnhancerBin[];
     distanceMatrixBlob?: Blob | null;
   }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-      sampleId: params.sampleId.toString(),
-    });
+    return postAnalysis<EnhancerPromoterAnalysisResponse>(
+      `/api/data/enhancer-promoter-analysis?${toQuery(query)}`,
+      { enhancer_bins },
+      distanceMatrixBlob,
+    );
+  },
 
-    params.enhancer_indices.forEach((index) => {
-      queryParams.append("enhancer_indices", index.toString());
-    });
-
-    params.promoter_bead_indices.forEach((index) => {
-      queryParams.append("promoter_bead_indices", index.toString());
-    });
-
-    if (params.resolution) {
-      queryParams.append("resolution", params.resolution.toString());
-    }
-
-    if (params.regulation_threshold) {
-      queryParams.append("regulation_threshold", params.regulation_threshold.toString());
-    }
-
-    const endpoint = `/api/data/enhancer-promoter-analysis?${queryParams}`;
-    const url = `${this.baseUrl}${endpoint}`;
-
-    if (params.distanceMatrixBlob) {
-      const formData = new FormData();
-      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
-      if (params.enhancer_bins) {
-        formData.append("body", JSON.stringify({ enhancer_bins: params.enhancer_bins }));
-      }
-      const response = await fetch(url, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      return response.json();
-    }
-
-    const body = params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : undefined;
-    return this.request<EnhancerPromoterAnalysisResponse>(endpoint, {
-      method: "POST",
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  }
-
-  async combinationStructureAnalysis(params: {
-    cell_line: string;
-    chrId: string;
-    start_value: number;
-    end_value: number;
+  combinationStructureAnalysis({
+    bead_ids,
+    promoter_bead_indices,
+    enhancer_indices,
+    enhancer_bins,
+    distanceMatrixBlob,
+    ...query
+  }: CellLineRegion & {
+    resolution: number;
+    regulation_threshold: number;
     bead_ids: number[];
     promoter_bead_indices: number[];
     enhancer_indices: number[];
-    enhancer_bins?: EnhancerBin[];
-    resolution?: number;
-    regulation_threshold?: number;
+    enhancer_bins: EnhancerBin[];
     distanceMatrixBlob?: Blob | null;
   }) {
-    const queryParams = new URLSearchParams({
-      cell_line: params.cell_line,
-      chrId: params.chrId,
-      start_value: params.start_value.toString(),
-      end_value: params.end_value.toString(),
-    });
-    if (params.resolution) {
-      queryParams.append("resolution", params.resolution.toString());
-    }
-    if (params.regulation_threshold) {
-      queryParams.append("regulation_threshold", params.regulation_threshold.toString());
-    }
-    const body = {
-      bead_ids: params.bead_ids,
-      promoter_bead_indices: params.promoter_bead_indices,
-      enhancer_indices: params.enhancer_indices,
-      ...(params.enhancer_bins ? { enhancer_bins: params.enhancer_bins } : {}),
-    };
-    const endpoint = `/api/data/combination-structure-analysis?${queryParams}`;
-    const url = `${this.baseUrl}${endpoint}`;
+    return postAnalysis<CombinationStructureAnalysisResponse>(
+      `/api/data/combination-structure-analysis?${toQuery(query)}`,
+      { bead_ids, promoter_bead_indices, enhancer_indices, enhancer_bins },
+      distanceMatrixBlob,
+    );
+  },
+};
 
-    if (params.distanceMatrixBlob) {
-      const formData = new FormData();
-      formData.append("distance_matrix", params.distanceMatrixBlob, "distance.npz");
-      formData.append("body", JSON.stringify(body));
-      const response = await fetch(url, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      return response.json();
-    }
+export default apiClient;
 
-    return this.request<CombinationStructureAnalysisResponse>(endpoint, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  }
-}
-
-// Types
-export interface TrackData {
-  filename?: string;
-  num_bins?: number;
-  data: number[];
-  error?: string;
-}
-
-export interface TracksBinnedDataResponse {
-  cell_line: string;
+export interface BinnedTrackResponse {
+  track_name: string;
   chrId: string;
   start_value: number;
   end_value: number;
   bin_size: number;
   normalized: boolean;
-  tracks: {
-    [trackName: string]: TrackData;
-  };
-}
-
-export interface SampleData {
-  pid: number | string;
-  cell_line: string;
-  chrId: string;
-  sampleId: number;
-  start_value: number;
-  end_value: number;
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface SampleDataResponse {
-  success: boolean;
-  filename: string;
-  sampleId: number;
-  count: number;
-  data: SampleData[];
+  tracks: Record<string, { data: number[]; num_bins: number }>;
 }
 
 export interface RankedSampleItem {
@@ -498,65 +154,6 @@ export interface SampleCorrelationRankingResponse {
   ranked_samples: RankedSampleItem[];
 }
 
-export interface Gene {
-  symbol: string;
-  chromosome: string;
-  start: number;
-  end: number;
-  orientation: string;
-  length: number;
-}
-
-export interface GenesListResponse {
-  success: boolean;
-  chromosome: string;
-  region: string;
-  count: number;
-  genes: Gene[];
-}
-
-export interface GenePosition {
-  bin_idx: number;
-  x: number;
-  y: number;
-  z: number;
-  genomic_start: number;
-  genomic_end: number;
-}
-
-export interface GenePositionResponse {
-  success: boolean;
-  gene_name: string;
-  chromosome: string;
-  tss_mode: boolean;
-  gene_start: number;
-  gene_end: number;
-  orientation: string;
-  bin_indices: number[];
-  positions: GenePosition[];
-  count: number;
-  message?: string; 
-}
-
-// Enhancer types
-export interface EnhancerRegion {
-  chrom: string;
-  start: number;
-  end: number;
-  state: string;
-  rgb: string;
-}
-
-export interface EnhancerRegionsResponse {
-  success: boolean;
-  cell_line: string;
-  chromosome: string;
-  region: string;
-  chromhmm_file: string;
-  enhancer_count: number;
-  enhancer_regions: EnhancerRegion[];
-}
-
 export interface EnhancerBin {
   start: number;
   end: number;
@@ -564,55 +161,22 @@ export interface EnhancerBin {
   length: number;
 }
 
-export interface MergedRegion {
-  start: number;
-  end: number;
-}
-
-export interface EnhancerBinsDensityResponse {
-  success: boolean;
-  cell_line: string;
-  chromosome: string;
-  region: string;
-  resolution: number;
-  enhancer_regions_count: number;
-  merged_regions: MergedRegion[];
-  bins_density: EnhancerBin[];
-  bins_count: number;
-  message?: string;
-}
-
-export interface EnhancerPair {
-  enhancer_index: number;
-  enhancer_bead_index: number;
-  promoter_bead_index: number;
-  genomic_start: number;
-  genomic_end: number;
-  distance_threshold: number;
-}
-
 export interface BeadEnrichmentData {
   bead_id: number;
-  enrichment: { [key: string]: number };
+  /** Enrichment per combination size k, relative to the average enhancer. */
+  enrichment: Record<string, number>;
   total_active_events: number;
-  /**
-   * The combination size the enhancer is most enriched at, among the sizes that at least
-   * min_support of its structures support. Null when no size has that support.
-   */
-  k_star?: number | null;
-  /** No size has enough supporting structures: the enrichment is too noisy to assign a k. */
-  low_support?: boolean;
-  /** Positions along the chain between the promoter and the bead. */
-  bead_separation?: number | null;
+  /** Most enriched size among those at least min_support structures support; null if none. */
+  k_star: number | null;
+  low_support: boolean;
+  /** Beads along the chain between the promoter and the enhancer. */
+  bead_separation: number;
   /** Share of structures in which the bead is within the threshold of the promoter. */
-  contact_rate?: number | null;
-  /** The same share for any pair of beads this far apart: what the chain alone explains. */
-  expected_contact_rate?: number | null;
-  /**
-   * Any pair of beads this far apart is within the threshold in every structure, so the
-   * contact is fixed by chain connectivity. The enhancer is left out of all combinations.
-   */
-  chain_bound?: boolean;
+  contact_rate: number;
+  /** The same share for any bead pair this far apart: what the chain alone explains. */
+  expected_contact_rate: number;
+  /** Contact fixed by chain connectivity; the enhancer is left out of every combination. */
+  chain_bound: boolean;
 }
 
 export interface SignificantCombination {
@@ -628,7 +192,8 @@ export interface EnhancerPromoterAnalysisResponse {
   beads: BeadEnrichmentData[];
   significant_combinations: SignificantCombination[];
   target_index: number;
-  total_samples: number;
+  /** Absent when no selected enhancer could be tested. */
+  total_samples?: number;
   min_support?: number;
 }
 
@@ -642,11 +207,11 @@ export interface CombinationStructureSubtype {
   sample_indices: number[];
   /** Safe to render, but not a stable identifier: see medoid_tied_candidates. */
   medoid_sample_index: number;
-  /** How many members tie for medoid. Above 1 the pick among them is arbitrary. */
-  medoid_tied_candidates?: number;
+  /** Members tying for medoid; above 1 the pick among them is arbitrary. */
+  medoid_tied_candidates: number;
   /** Mean Jaccard overlap with the matching subtype under 80% subsampling. */
-  stability?: number | null;
-  stability_label?: SubtypeStabilityLabel;
+  stability: number | null;
+  stability_label: SubtypeStabilityLabel;
 }
 
 export interface CombinationStructureClusterCandidate {
@@ -657,21 +222,18 @@ export interface CombinationStructureClusterCandidate {
 export interface CombinationStructureClusterSelection {
   has_substructure: boolean;
   silhouette: number | null;
-  /**
-   * Calibrated per combination against a structure-free null, not a fixed constant. Null when
-   * no null could be estimated; the combination is then reported as a single subtype.
-   */
+  /** Calibrated per combination against a structure-free null; null when none could be estimated. */
   silhouette_threshold: number | null;
-  threshold_calibrated?: boolean;
-  threshold_source?: "null_quantile" | "not_estimated";
-  null_quantile?: number;
+  threshold_calibrated: boolean;
+  threshold_source: "null_quantile" | "not_estimated";
+  null_quantile: number;
   /** Per null model; the threshold is the stricter of the two. */
-  null_quantiles?: Partial<Record<NullModel, number | null>>;
-  null_draws?: Partial<Record<NullModel, number>>;
-  null_cuts_found?: Partial<Record<NullModel, number>>;
+  null_quantiles: Partial<Record<NullModel, number | null>>;
+  null_draws: Partial<Record<NullModel, number>>;
+  null_cuts_found: Partial<Record<NullModel, number>>;
   min_subtype_size: number;
   candidates: CombinationStructureClusterCandidate[];
-  stability_thresholds?: { stable: number; borderline: number };
+  stability_thresholds: { stable: number; borderline: number };
 }
 
 export interface CombinationStructureAnalysisResponse {
@@ -688,11 +250,7 @@ export interface CombinationStructureAnalysisResponse {
   };
   subtypes: CombinationStructureSubtype[];
   medoids: number[];
-  outlier_sample_indices?: number[];
+  outlier_sample_indices: number[];
   cluster_selection?: CombinationStructureClusterSelection;
   total_samples_in_dataset?: number;
 }
-
-// Export singleton instance
-export const apiClient = new ApiClient();
-export default apiClient;

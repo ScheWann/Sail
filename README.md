@@ -26,7 +26,7 @@ Siyuan Zhao, Nafiul Nipu, Hossein Fathollahian, Lin Du, Min Chen, Saeed Boorboor
 - Resolution-Aware Signal Alignment
 - Compositional Signal Analysis
 - Interactive Visual Analytics
--Enhanced Spatial Pattern Encoding
+- Enhanced Spatial Pattern Encoding
 
 
 ## Quick Start

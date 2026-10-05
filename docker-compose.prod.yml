@@ -1,9 +1,7 @@
-# ── Production mode ───────────────────────────────────────────────────────────
-# Start: docker compose -f docker-compose.prod.yml up --build
-#
-# - Nginx (port 80) serves the pre-built React app and proxies /api/* to backend
-# - Backend is internal-only (no host port exposed)
-# - Data/ is mounted read-only from the host
+# Production: docker compose -f docker-compose.prod.yml up --build
+#   Nginx (port 80) serves the built frontend and proxies /api/* to the backend
+#   The backend is reachable only on the internal network
+#   Data/ is mounted read-only into the backend
 
 services:
   backend:
@@ -14,7 +12,6 @@ services:
     volumes:
       - ./Data:/chromvis/Data:ro
     restart: unless-stopped
-    # Not exposed to the host; Nginx reaches it via the internal Docker network
 
   frontend:
     build:
@@ -22,7 +19,7 @@ services:
       dockerfile: Dockerfile
       target: prod
       args:
-        # Empty string → relative URLs → Nginx proxies /api/* to backend
+        # Empty: relative /api URLs, proxied by Nginx
         VITE_API_URL: ""
     ports:
       - "80:80"

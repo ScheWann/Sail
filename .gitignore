@@ -1,13 +1,5 @@
 .DS_Store
+__pycache__/
 
 /Data
-
-/Frontend/node_modules
-/Frontend/.env
-
 /Backend/venv
-/Backend/app/__pycache__
-/Backend/app/routers/__pycache__
-
-# /Scripts/plots_resolution_bp_reference
-# /Scripts/usability_result

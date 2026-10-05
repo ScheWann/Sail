@@ -4,55 +4,50 @@ import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { DatabaseOutlined, UploadOutlined } from '@ant-design/icons';
 import { useLoading } from '../contexts/LoadingContext';
-import { EXAMPLE_DATA_OPTIONS, parseExampleDataOption, buildDataPaths } from '../utils/exampleData';
+import {
+  EXAMPLE_DATASETS,
+  GENE_LIST_PATH,
+  exampleDataPaths,
+  exampleLabel,
+  type DatasetParams,
+} from '../utils/exampleData';
 import UploadModal from '../components/UploadModal';
 
 const { Title, Text } = Typography;
+
+/** Progress per prefetched file; the viewer continues from where the prefetch stops. */
+const PREFETCH_PROGRESS_STEP = 17;
 
 const HomePage = () => {
   const navigate = useNavigate();
   const { startLoading, updateProgress, finishLoading } = useLoading();
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
 
-  const handleExampleDataClick = async (option: string) => {
-    const params = parseExampleDataOption(option);
-    if (!params) return;
-
+  const openExample = async (dataset: DatasetParams) => {
     startLoading();
-
     try {
-      const paths = buildDataPaths(params);
+      const paths = exampleDataPaths(dataset);
+      const files = [
+        { label: '3D structure data', path: paths.position },
+        { label: 'tracks data', path: paths.tracks },
+        { label: 'ChromHMM data', path: paths.chromHMM },
+        { label: 'gene annotations', path: GENE_LIST_PATH },
+      ];
+      for (const [index, { label, path }] of files.entries()) {
+        updateProgress(index * PREFETCH_PROGRESS_STEP, `Loading ${label}...`);
+        const response = await fetch(path);
+        if (!response.ok) throw new Error(`Failed to load ${label}`);
+      }
+      updateProgress(files.length * PREFETCH_PROGRESS_STEP, 'Initializing 3D viewer...');
 
-      // Pre-fetch position data (3D structure) - 0% to 17%
-      updateProgress(0, 'Loading 3D structure data...');
-      const positionResponse = await fetch(paths.positionPath);
-      if (!positionResponse.ok) throw new Error('Failed to load 3D structure data');
-      updateProgress(17, 'Loading tracks data...');
-
-      // Pre-fetch tracks data - 17% to 34%
-      const tracksResponse = await fetch(paths.tracksPath);
-      if (!tracksResponse.ok) throw new Error('Failed to load tracks data');
-      updateProgress(34, 'Loading ChromHMM data...');
-
-      // Pre-fetch ChromHMM data - 34% to 51%
-      const chromHMMResponse = await fetch(paths.chromHMMPath);
-      if (!chromHMMResponse.ok) throw new Error('Failed to load ChromHMM data');
-      updateProgress(51, 'Loading gene annotations...');
-
-      // Pre-fetch genes data - 51% to 68%
-      const genesResponse = await fetch(paths.genesPath);
-      if (!genesResponse.ok) throw new Error('Failed to load gene annotations');
-      updateProgress(68, 'Initializing 3D viewer...');
-
-      // Navigate to viewer (loading continues until 3D rendering completes)
       const searchParams = new URLSearchParams({
-        cellLine: params.cellLine,
-        chrId: params.chrId,
-        startValue: params.startValue.toString(),
-        endValue: params.endValue.toString(),
-        sampleId: params.sampleId.toString(),
+        cellLine: dataset.cellLine,
+        chrId: dataset.chrId,
+        startValue: dataset.startValue.toString(),
+        endValue: dataset.endValue.toString(),
+        sampleId: dataset.sampleId.toString(),
       });
-      navigate(`/viewer?${searchParams.toString()}`);
+      navigate(`/viewer?${searchParams}`);
     } catch (error) {
       console.error('Error loading data:', error);
       message.error(`Failed to load data: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -60,14 +55,14 @@ const HomePage = () => {
     }
   };
 
-  const items: MenuProps['items'] = Object.keys(EXAMPLE_DATA_OPTIONS).map((option, index) => ({
-    key: `example-${index}`,
+  const items: MenuProps['items'] = EXAMPLE_DATASETS.map((dataset) => ({
+    key: exampleLabel(dataset),
     label: (
       <span style={{ padding: '4px 8px', display: 'block', color: 'rgba(255, 255, 255, 0.85)' }}>
-        {option}
+        {exampleLabel(dataset)}
       </span>
     ),
-    onClick: () => handleExampleDataClick(option),
+    onClick: () => openExample(dataset),
   }));
 
   return (
@@ -83,7 +78,6 @@ const HomePage = () => {
         overflow: 'hidden',
       }}
     >
-      {/* Header */}
       <div style={{ textAlign: 'center', marginBottom: '50px' }}>
         <Title
           level={1}
@@ -118,11 +112,10 @@ const HomePage = () => {
             lineHeight: 1.6,
           }}
         >
-           Interactive Visual Analytics for Multi-Omics 3D Chromatin
+          Interactive Visual Analytics for Multi-Omics 3D Chromatin
         </Text>
       </div>
 
-      {/* Card Container */}
       <div
         style={{
           background: 'rgba(30, 41, 59, 0.95)',
@@ -219,7 +212,6 @@ const HomePage = () => {
 
       <UploadModal open={uploadModalOpen} onClose={() => setUploadModalOpen(false)} />
 
-      {/* Footer hint */}
       <Text
         style={{
           fontSize: '13px',

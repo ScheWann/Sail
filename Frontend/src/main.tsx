@@ -4,9 +4,8 @@ import { ConfigProvider, theme } from 'antd'
 import './index.css'
 import App from './App.tsx'
 
-// Static message.* calls render outside the app tree, so no in-app ConfigProvider reaches them.
-// holderRender wraps their holder instead, giving every toast the viewer's dark panel look and
-// the project accents: cyan success, teal info, amber warning, rose error.
+// Static message.* toasts render outside the app tree, so their holder gets the dark panel theme
+// here: cyan success, teal info, amber warning, rose error.
 ConfigProvider.config({
   holderRender: (children) => (
     <ConfigProvider
@@ -33,8 +32,7 @@ ConfigProvider.config({
   ),
 })
 
-// antd's click wave is a primary-blue ring that spreads out from the button; on the dark panels it
-// read as a white flash (the upload button already hid it by hand). Off for the whole app.
+// antd's click wave reads as a white flash on the dark panels.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ConfigProvider wave={{ disabled: true }}>

@@ -1,495 +1,120 @@
-from fastapi import APIRouter, HTTPException, Query, Request, File, UploadFile
-from pydantic import BaseModel
+import io
+from collections import Counter
 from pathlib import Path
-import pandas as pd
+from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
+
 import numpy as np
 import scipy.sparse as sp
-from scipy.cluster.hierarchy import linkage, fcluster
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ValidationError
+from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import pdist, squareform
-import pyBigWig
-from .tracks import _state_regions
-from typing import List, Dict, Any, Optional
-from collections import Counter, defaultdict
-import io
-import json
 
 router = APIRouter()
+
+DATA_DIR = Path(__file__).resolve().parents[3] / "Data" / "Example"
+
+# Minimum structures that must put an enhancer in a combination of size k for its enrichment at k
+# to count; below it, one or two structures decide the ratio exactly where it is largest.
+# Swept in Scripts/structure_clustering_validation.ipynb, as are the subtype constants below.
+MIN_ENRICHMENT_SUPPORT = 10
+
+MIN_SAMPLES_FOR_CLUSTERING = 10
+MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the samples
+OUTLIER_FENCE_IQR = 3.0  # Tukey's (1977) "far out" fence
+NULL_QUANTILE = 95.0  # a cut must beat this percentile of the silhouette the null reaches
+# Fixed counts and seed, so a combination gets the same threshold and stability on every machine.
+NULL_DRAWS = 200
+# Share of a null's draws that must yield an admissible cut before a quantile is placed on them.
+NULL_MIN_CUT_SHARE = 0.1
+STABILITY_RESAMPLES = 100
+STABILITY_FRACTION = 0.8
+STABILITY_STABLE, STABILITY_BORDERLINE = 0.75, 0.60  # Hennig (2007) reading of the Jaccard
+# Threshold when no null can be estimated: no cut is accepted. A fixed cut-off is no substitute,
+# since structure-free data reaches a silhouette of 0.17 to 0.69 under this search.
+NO_THRESHOLD = float("inf")
+CALIBRATION_SEED = 20260917
+_CALIBRATION_CACHE: Dict[Any, Dict[str, Any]] = {}
+_CALIBRATION_CACHE_LIMIT = 256
+
+
 class EnhancerBinData(BaseModel):
     start: int
     end: int
     center: int
     length: int
 
+
 class EnhancerPromoterRequest(BaseModel):
-    enhancer_bins: Optional[List[EnhancerBinData]] = None
+    enhancer_bins: List[EnhancerBinData]
 
 
 class CombinationStructureRequest(BaseModel):
-    """Request body for combination structure analysis (triggered by clicking a combination)."""
-    bead_ids: List[int]  # The enhancer bead indices of the clicked combination
+    bead_ids: List[int]  # enhancer beads of the combination
     promoter_bead_indices: List[int]
     enhancer_indices: List[int]
-    enhancer_bins: Optional[List[EnhancerBinData]] = None  # Optional, for example data mode
+    enhancer_bins: List[EnhancerBinData]
 
 
 class SampleCorrelationRequest(BaseModel):
     sample_ids: Optional[List[int]] = None
 
-# Get the base directory
-BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
-DATA_DIR = BASE_DIR / "Data" / "Example"
-TRACKS_DIR = BASE_DIR / "Data" / "Tracks"
-GENE_LIST_FILE = BASE_DIR / "Data" / "gene_list.csv"
 
-# An enhancer's enrichment at a combination size k is a ratio of proportions. Where only one or
-# two structures put the enhancer in a combination of that size, those few decide the ratio, and
-# the rare sizes are exactly where the ratio is largest. A size therefore counts for an
-# enhancer only if at least this many structures support it. The validation notebook sweeps
-# this value.
-MIN_ENRICHMENT_SUPPORT = 10
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
-@router.get("/sample")
-async def get_sample_data(
-    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
-    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
-    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
-    end_value: int = Query(..., description="End position (e.g., 127750000)"),
-    sampleId: int = Query(..., description="Sample ID to filter the data")
-):
+
+def _load_distance_matrix(npz) -> np.ndarray:
+    """Dense (structures x bead pairs) matrix of a CSR matrix stored as data/indices/indptr/shape."""
+    return sp.csr_matrix((npz["data"], npz["indices"], npz["indptr"]), shape=npz["shape"]).toarray()
+
+
+async def _read_request(request: Request, model: Type[ModelT]) -> Tuple[Optional[ModelT], Optional[np.ndarray]]:
     """
-    Get sample data by matching cell line, chromosome, and position range.
-    Returns data for the specified sampleId.
+    Body and uploaded distance matrix of a request sent as JSON, or as multipart/form-data with a
+    distance_matrix (.npz) file and a JSON "body" field.
     """
+    distances = None
+    if "multipart/form-data" in request.headers.get("content-type", ""):
+        form = await request.form()
+        upload = form.get("distance_matrix")
+        if upload is not None and hasattr(upload, "read"):
+            with np.load(io.BytesIO(await upload.read())) as npz:
+                distances = _load_distance_matrix(npz)
+        raw_body = form.get("body")
+    else:
+        raw_body = await request.body()
+    if not raw_body:
+        return None, distances
     try:
-        # Construct filename from parameters
-        # Format: {cell_line}_{chrId}_{start_value}_{end_value}_original_position.csv
-        filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_original_position.csv"
-        file_path = DATA_DIR / filename
-        
-        # Check if file exists
-        if not file_path.exists():
-            raise HTTPException(
-                status_code=404, 
-                detail=f"Data file not found: {filename}"
-            )
-        
-        # Read CSV file
-        df = pd.read_csv(file_path)
-        
-        sample_data = df[df['sampleid'] == sampleId]
-        
-        if sample_data.empty:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No data found for sampleId: {sampleId}"
-            )
-        
-        columns_to_return = ['pid', 'cell_line', 'chrid', 'sampleid', 
-                            'start_value', 'end_value', 'x', 'y', 'z']
-        
-        # Filter only existing columns
-        available_columns = [col for col in columns_to_return if col in sample_data.columns]
-        result_df = sample_data[available_columns]
-        
-        # Rename columns to camelCase for frontend
-        result_df = result_df.rename(columns={
-            'chrid': 'chrId',
-            'sampleid': 'sampleId'
-        })
-        
-        result_data = result_df.to_dict(orient='records')
-        
-        return {
-            "success": True,
-            "filename": filename,
-            "sampleId": sampleId,
-            "count": len(result_data),
-            "data": result_data
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return model.model_validate_json(raw_body), distances
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
-@router.get("/genes")
-async def get_genes_list(
-    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
-    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
-    end_value: int = Query(..., description="End position (e.g., 127750000)")
-):
-    """
-    Get list of genes that overlap with the specified genomic region.
-    Returns genes whose positions intersect with the given chromosome region.
-    """
-    try:
-        # Check if gene list file exists
-        if not GENE_LIST_FILE.exists():
-            raise HTTPException(
-                status_code=404,
-                detail="Gene list file not found"
-            )
-        
-        # Read gene list CSV file
-        df = pd.read_csv(GENE_LIST_FILE, sep="\t")
-        
-        # Convert chrId format (remove 'chr' prefix for matching)
-        chr_number = chrId.replace('chr', '') if chrId.startswith('chr') else chrId
-        
-        # Filter by chromosome
-        chr_filtered = df[df['Chromosome'].astype(str) == chr_number]
-        
-        if chr_filtered.empty:
-            return {
-                "success": True,
-                "chromosome": chrId,
-                "region": f"{start_value}-{end_value}",
-                "count": 0,
-                "genes": []
-            }
-        
-        # Filter genes that overlap with the specified region
-        # A gene overlaps if: gene_start <= region_end and gene_end >= region_start
-        overlapping_genes = chr_filtered[
-            (chr_filtered['Begin'] <= end_value) & 
-            (chr_filtered['End'] >= start_value)
-        ]
-        
-        # Prepare response data
-        genes_list = []
-        for _, gene in overlapping_genes.iterrows():
-            genes_list.append({
-                "symbol": str(gene['Symbol']),
-                "chromosome": f"chr{gene['Chromosome']}",
-                "start": int(gene['Begin']),
-                "end": int(gene['End']),
-                "orientation": str(gene['Orientation']),
-                "length": int(gene['End']) - int(gene['Begin'])
-            })
-        
-        # Sort by start position
-        genes_list.sort(key=lambda x: x['start'])
-        
-        return {
-            "success": True,
-            "chromosome": chrId,
-            "region": f"{start_value}-{end_value}",
-            "count": len(genes_list),
-            "genes": genes_list
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+def _example_distance_matrix(cell_line: str, chrId: str, start_value: int, end_value: int) -> np.ndarray:
+    filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
+    path = DATA_DIR / filename
+    if not path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Distance data file not found: {filename}. "
+                   "For upload mode, please provide distance_matrix in the request.",
+        )
+    with np.load(path) as npz:
+        return _load_distance_matrix(npz)
 
 
-@router.get("/gene-position")
-async def get_gene_position(
-    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
-    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
-    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
-    end_value: int = Query(..., description="End position (e.g., 127750000)"),
-    sampleId: int = Query(..., description="Sample ID to filter the data"),
-    gene_name: str = Query(..., description="Gene symbol to locate"), 
-    tss_mode: bool = Query(False, description="If true, only show TSS position; if false, show full gene region"),
-    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)")
-):
-    """
-    Get bead indices that correspond to a specific gene's position.
-    Based on the logic from gene_location.ipynb.
-    """
-    try:
-        # 1. Load position data
-        filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_original_position.csv"
-        file_path = DATA_DIR / filename
-        
-        if not file_path.exists():
-            raise HTTPException(
-                status_code=404,
-                detail=f"Position data file not found: {filename}"
-            )
-        
-        df_pos = pd.read_csv(file_path)
-        
-        # Filter by sample
-        sample_data = df_pos[
-            (df_pos["cell_line"] == cell_line) &
-            (df_pos["chrid"] == chrId) &
-            (df_pos["sampleid"] == sampleId)
-        ][["start_value", "end_value", "x", "y", "z"]].copy()
-        
-        if sample_data.empty:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No position data found for sample {sampleId}"
-            )
-        
-        # Sort by genomic position and add bin index
-        sample_data = sample_data.sort_values("start_value").reset_index(drop=True)
-        sample_data["bin_idx"] = sample_data.index
-        
-        # 2. Load gene annotation
-        if not GENE_LIST_FILE.exists():
-            raise HTTPException(
-                status_code=404,
-                detail="Gene list file not found"
-            )
-        
-        df_gene = pd.read_csv(GENE_LIST_FILE, sep="\t")
-        df_gene.columns = df_gene.columns.str.strip()
-        
-        # Convert chromosome format
-        chr_clean = chrId.replace("chr", "")
-        df_gene["Chromosome"] = df_gene["Chromosome"].astype(str)
-        
-        # Find the gene
-        gene_row = df_gene[
-            (df_gene["Chromosome"] == chr_clean) &
-            (df_gene["Symbol"] == gene_name)
-        ]
-        
-        if gene_row.empty:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Gene '{gene_name}' not found in chromosome {chrId}"
-            )
-        
-        gene_row = gene_row.iloc[0]
-        gene_begin = int(gene_row["Begin"])
-        gene_end = int(gene_row["End"])
-        orientation = str(gene_row["Orientation"])
-        
-        # 3. Calculate gene bin indices
-        relative_begin = gene_begin - start_value
-        relative_end = gene_end - start_value
-        
-        bin_start = int(np.floor(max(relative_begin, 0) / resolution))
-        # For end position, use floor but ensure we extend to cover the full gene range
-        bin_end = int(np.floor(max(relative_end, 0) / resolution)) + 1
-        
-        if tss_mode:
-            # TSS mode: get only the TSS position
-            if orientation == "plus":
-                gene_bins = [bin_start]
-            elif orientation == "minus":
-                # For minus strand, TSS is at the end position
-                tss_bin = int(np.floor(max(relative_end, 0) / resolution))
-                gene_bins = [tss_bin]
-            else:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Unknown gene orientation: {orientation}"
-                )
-        else:
-            # Full gene mode: get all bins in gene region  
-            gene_bins = list(range(bin_start, bin_end + 1))
-        
-        # Filter bins that exist in the data
-        valid_bins = [int(b) for b in gene_bins if b in sample_data["bin_idx"].values]
-        
-        if len(valid_bins) == 0:
-            return {
-                "success": True,
-                "gene_name": gene_name,
-                "chromosome": chrId,
-                "tss_mode": tss_mode,
-                "gene_start": gene_begin,
-                "gene_end": gene_end,
-                "orientation": orientation,
-                "bin_indices": [],
-                "positions": [],
-                "message": "Gene does not overlap with the selected genomic region"
-            }
-        
-        # Get 3D positions for valid bins
-        gene_positions = sample_data[sample_data["bin_idx"].isin(valid_bins)]
-        
-        positions_list = []
-        for _, pos in gene_positions.iterrows():
-            positions_list.append({
-                "bin_idx": int(pos["bin_idx"]),
-                "x": float(pos["x"]),
-                "y": float(pos["y"]),
-                "z": float(pos["z"]),
-                "genomic_start": int(pos["start_value"]),
-                "genomic_end": int(pos["end_value"])
-            })
-        
-        return {
-            "success": True,
-            "gene_name": str(gene_name),
-            "chromosome": str(chrId),
-            "tss_mode": bool(tss_mode),
-            "gene_start": int(gene_begin),
-            "gene_end": int(gene_end),
-            "orientation": str(orientation),
-            "bin_indices": valid_bins,
-            "positions": positions_list,
-            "count": int(len(valid_bins))
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+def _selected_bins(enhancer_bins: List[EnhancerBinData], enhancer_indices: List[int]) -> List[Dict[str, Any]]:
+    selected = [enhancer_bins[i].model_dump() for i in enhancer_indices if i < len(enhancer_bins)]
+    if not selected:
+        raise HTTPException(status_code=400, detail="Invalid enhancer indices")
+    return selected
 
 
-@router.get("/enhancer-regions")
-async def get_enhancer_regions(
-    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
-    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
-    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
-    end_value: int = Query(..., description="End position (e.g., 127750000)")
-):
-    """
-    Extract enhancer regions from ChromHMM BigBed data.
-    Based on the logic from enhancer_process.ipynb.
-    """
-    try:
-        # Constants from notebook (matching notebook values)
-        ENHANCER_RGB = ["255,223,0"]  # RGB color for enhancer states
-        
-        # Find ChromHMM bigBed file
-        pattern = f"{cell_line}_ChromHMM_"
-        matching_files = [
-            f for f in TRACKS_DIR.iterdir() 
-            if f.is_file() and f.name.startswith(pattern) and f.suffix == '.bigBed'
-        ]
-        
-        if not matching_files:
-            raise HTTPException(
-                status_code=404,
-                detail=f"ChromHMM file not found for {cell_line}"
-            )
-        
-        chromhmm_file = str(matching_files[0])
-        
-        # Query enhancers using pyBigWig
-        bb = pyBigWig.open(chromhmm_file)
-        
-        if chrId not in bb.chroms():
-            bb.close()
-            raise HTTPException(
-                status_code=404,
-                detail=f"Chromosome {chrId} not found in ChromHMM file"
-            )
-        
-        intervals = bb.entries(chrId, start_value, end_value)
-        results = []
-        
-        if intervals:
-            for iv in intervals:
-                if len(iv) == 3:
-                    s, e, name = iv
-                else:
-                    s, e = iv
-                    name = None
-                
-                if name:
-                    fields = name.split("\t")
-                    rgb = fields[5] if len(fields) >= 6 else None
-                    state = fields[0] if len(fields) >= 1 else None
-                    
-                    if rgb in ENHANCER_RGB:
-                        results.append({
-                            "chrom": chrId,
-                            "start": int(s),
-                            "end": int(e),
-                            "state": str(state),
-                            "rgb": str(rgb)
-                        })
-        
-        bb.close()
-        
-        return {
-            "success": True,
-            "cell_line": cell_line,
-            "chromosome": chrId,
-            "region": f"{start_value}-{end_value}",
-            "chromhmm_file": matching_files[0].name,
-            "enhancer_count": len(results),
-            "enhancer_regions": results
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/enhancer-bins-density")
-async def get_enhancer_bins_density(
-    cell_line: str = Query(..., description="Cell line name (e.g., Calu3)"),
-    chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
-    start_value: int = Query(..., description="Start position (e.g., 127200000)"),
-    end_value: int = Query(..., description="End position (e.g., 127750000)"),
-    resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)")
-):
-    """
-    The enhancer regions of the ChromHMM annotation on the beads: for each, its representative
-    bead (start, end, center) and the beads it covers (beads).
-    """
-    try:
-        # First get enhancer regions
-        enhancer_response = await get_enhancer_regions(cell_line, chrId, start_value, end_value)
-        potential_enhs = enhancer_response["enhancer_regions"]
-        
-        if not potential_enhs:
-            return {
-                "success": True,
-                "cell_line": cell_line,
-                "chromosome": chrId,
-                "region": f"{start_value}-{end_value}",
-                "resolution": resolution,
-                "merged_regions": [],
-                "bins_density": [],
-                "message": "No enhancer regions found"
-            }
-        
-        # One region per run of beads carrying the enhancer state; the same rule as for
-        # every other state.
-        regions = _state_regions(potential_enhs, start_value, end_value, resolution)
-
-        # Convert bins to the format expected by frontend
-        bins_density = []
-        for region in regions:
-            start_pos, end_pos = region["bin_start"], region["bin_end"]
-            bins_density.append({
-                "start": int(start_pos),
-                "end": int(end_pos),
-                "center": int((start_pos + end_pos) / 2),
-                "length": int(end_pos - start_pos),
-            })
-
-        return {
-            "success": True,
-            "cell_line": cell_line,
-            "chromosome": chrId,
-            "region": f"{start_value}-{end_value}",
-            "resolution": resolution,
-            "enhancer_regions_count": len(potential_enhs),
-            "merged_regions": [
-                {"start": int(start_value + r["beads"][0] * resolution),
-                 "end": int(start_value + (r["beads"][-1] + 1) * resolution)}
-                for r in regions
-            ],
-            "bins_density": bins_density,
-            "bins_count": len(bins_density)
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-def _load_distance_matrix(distance_data: np.lib.npyio.NpzFile) -> pd.DataFrame:
-    """Load distance DataFrame from npz data (from file path or bytes)."""
-    matrix = sp.csr_matrix((distance_data["data"], distance_data["indices"], distance_data["indptr"]),
-                          shape=distance_data["shape"])
-    return pd.DataFrame(matrix.toarray())
+def _promoter_bead(promoter_bead_indices: List[int]) -> int:
+    if not promoter_bead_indices:
+        raise HTTPException(status_code=400, detail="promoter_bead_indices must not be empty")
+    return int(promoter_bead_indices[0])
 
 
 def _pair_columns(n_beads: int) -> Dict[tuple, int]:
@@ -513,12 +138,8 @@ def _bead_distance(distances: np.ndarray, pair_to_col: Dict[tuple, int],
 def _expected_contact_rate(distances: np.ndarray, pair_to_col: Dict[tuple, int], n_beads: int,
                            offset: int, threshold: float) -> float:
     """
-    How often two beads this far apart along the chain are within the threshold of each
-    other - over every pair at that separation and every structure.
-
-    This is the baseline an enhancer's own contact rate is read against. Beads close along
-    the chain are close in space whatever the fold, so that says nothing about the fold by
-    itself; the baseline is the contact rate that genomic separation alone explains.
+    Share of bead pairs this far apart along the chain, over all structures, that lie within the
+    threshold: the contact rate that genomic separation alone explains.
     """
     separation = abs(offset)
     hits = cases = 0
@@ -533,18 +154,15 @@ def _enhancer_candidates(selected_bins: List[Dict[str, Any]], start_value: int, 
                          n_beads: int, target_index: int, distances: np.ndarray,
                          pair_to_col: Dict[tuple, int], threshold: float) -> List[Dict[str, Any]]:
     """
-    The selected enhancers as they enter the analysis, one entry per bin whose bead is not
-    the promoter's:
+    The selected enhancers whose bead is not the promoter's, each a dict with:
 
     - idx: position among the selected bins;
-    - bead_index: the selected bead; the only bead the enhancer is measured on;
-    - ep: per structure, the distance from the promoter to that bead;
-    - contact_rate and expected_contact_rate: how often it is within the threshold, and how
-      often a bead at its genomic separation is, see _expected_contact_rate;
-    - chain_bound: the expected rate is 1, i.e. chain connectivity alone puts a bead this
-      far apart within the threshold in every structure. The contact is then a property of
-      the polymer model and not of the fold, and the enhancer is left out of the proximity
-      test: it would otherwise be a member of every combination.
+    - bead_index: the bead the enhancer is measured on;
+    - ep: per structure, its distance to the promoter;
+    - separation, contact_rate, expected_contact_rate: distance along the chain, share of
+      structures in contact, and the share at that separation (see _expected_contact_rate);
+    - chain_bound: the expected rate is 1, so chain connectivity alone keeps the bead in contact.
+      Such an enhancer is left out of the proximity test, where it would join every combination.
     """
     expected_for: Dict[int, float] = {}
     candidates = []
@@ -570,26 +188,24 @@ def _enhancer_candidates(selected_bins: List[Dict[str, Any]], start_value: int, 
     return candidates
 
 
-
 def _size_enrichment(proximal: np.ndarray) -> Dict[str, Any]:
     """
-    For each enhancer, how its contacts are distributed over the number k of enhancers in
-    contact at the same time, relative to the average enhancer.
-
-    proximal has one row per structure and one column per enhancer. Returns
+    How each enhancer's contacts spread over k, the number of enhancers in contact in the same
+    structure, relative to the average enhancer. proximal is structures x enhancers. Returns:
 
     - sizes: the values of k that occur;
-    - counts[e, j]: structures in which enhancer e is in contact and k == sizes[j];
+    - counts[e, j]: structures in which e is in contact and k == sizes[j];
     - support[e]: structures in which e is in contact at all;
-    - baseline[j]: the share of k == sizes[j], averaged over the enhancers that are in
-      contact at least once. One that never is has no distribution over k; counting it as
-      zero would lower the baseline and inflate every enrichment by the same factor;
-    - enrichment[e, j]: e's own share of k == sizes[j] divided by the baseline.
+    - baseline[j]: share of k == sizes[j], averaged over the enhancers in contact at least once
+      (counting the others as zero would inflate every enrichment by the same factor);
+    - enrichment[e, j]: e's own share of k == sizes[j] divided by the baseline;
+    - k_per_structure: k of every structure.
     """
     k_per_structure = proximal.sum(axis=1)
     sizes = sorted(int(k) for k in np.unique(k_per_structure) if k > 0)
     counts = np.array([[int((proximal[:, e] & (k_per_structure == k)).sum()) for k in sizes]
-                       for e in range(proximal.shape[1])], dtype=float).reshape(proximal.shape[1], len(sizes))
+                       for e in range(proximal.shape[1])],
+                      dtype=float).reshape(proximal.shape[1], len(sizes))
     support = counts.sum(axis=1)
     proportions = np.divide(counts, support[:, None], out=np.zeros_like(counts),
                             where=support[:, None] > 0)
@@ -603,11 +219,8 @@ def _size_enrichment(proximal: np.ndarray) -> Dict[str, Any]:
 
 def _most_enriched_sizes(sizes: Dict[str, Any], min_support: int) -> List[Optional[int]]:
     """
-    Per enhancer, the combination size k at which it is most enriched, taken over the sizes
-    that at least min_support of its structures support; None if no size has that support.
-
-    Without the floor the answer is unstable: the rarest sizes have the smallest baseline, so
-    one structure is enough to give an enhancer its largest enrichment there.
+    Per enhancer, the size k it is most enriched at among the sizes at least min_support of its
+    structures support, or None. Without the floor, the rarest sizes win on a single structure.
     """
     result = []
     for counts, enrichment in zip(sizes["counts"], sizes["enrichment"]):
@@ -617,17 +230,14 @@ def _most_enriched_sizes(sizes: Dict[str, Any], min_support: int) -> List[Option
     return result
 
 
-def _rank_samples_by_pearson(distance_df: pd.DataFrame, sample_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
-    """Compute Pearson(sample_vector, avg_vector) and return sorted ranking."""
-    matrix = distance_df.to_numpy(dtype=np.float64, copy=False)
-    if matrix.ndim != 2:
-        raise HTTPException(status_code=400, detail=f"Distance matrix must be 2D, got shape={matrix.shape}")
+def _rank_samples_by_pearson(distances: np.ndarray,
+                             sample_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
+    """Samples sorted by the Pearson correlation of their distance vector with the average one."""
+    matrix = np.asarray(distances, dtype=np.float64)
     n_samples, n_features = matrix.shape
     if n_samples < 2 or n_features < 2:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Distance matrix too small for correlation: shape={matrix.shape}"
-        )
+        raise HTTPException(status_code=400,
+                            detail=f"Distance matrix too small for correlation: shape={matrix.shape}")
 
     avg_vector = matrix.mean(axis=0)
     avg_centered = avg_vector - avg_vector.mean()
@@ -645,16 +255,9 @@ def _rank_samples_by_pearson(distance_df: pd.DataFrame, sample_ids: Optional[Lis
         ids = np.asarray(sample_ids, dtype=np.int64)
     else:
         ids = np.arange(n_samples, dtype=np.int64)
-
     order = np.argsort(-pearson_scores)
-    ranked: List[Dict[str, Any]] = []
-    for rank, idx in enumerate(order, start=1):
-        ranked.append({
-            "rank": int(rank),
-            "sample_id": int(ids[idx]),
-            "pearson": float(pearson_scores[idx]),
-        })
-    return ranked
+    return [{"rank": rank, "sample_id": int(ids[i]), "pearson": float(pearson_scores[i])}
+            for rank, i in enumerate(order, start=1)]
 
 
 @router.post("/sample-correlation-ranking")
@@ -666,51 +269,15 @@ async def sample_correlation_ranking(
     end_value: int = Query(..., description="End position (e.g., 127750000)"),
 ):
     """
-    Compute sample ranking by Pearson(sample distance vector, average distance vector).
-
-    Upload mode:
-    - Send multipart/form-data with distance_matrix (.npz sparse matrix) and optional body JSON: {"sample_ids":[...]}
-
-    Example mode:
-    - If distance_matrix is not provided, load {cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz from Data/Example.
+    Samples ranked by Pearson(sample distance vector, average distance vector). Upload mode sends
+    the matrix as multipart/form-data with an optional body {"sample_ids": [...]}; otherwise the
+    example matrix of the region is used.
     """
     try:
-        request_body: Optional[SampleCorrelationRequest] = None
-        content_type = request.headers.get("content-type", "")
-
-        if "multipart/form-data" in content_type:
-            form = await request.form()
-            distance_file = form.get("distance_matrix")
-            if distance_file and hasattr(distance_file, "read"):
-                content = await distance_file.read()
-                distance_data = np.load(io.BytesIO(content))
-                distance_df = _load_distance_matrix(distance_data)
-            else:
-                distance_df = None
-            body_str = form.get("body")
-            if body_str:
-                request_body = SampleCorrelationRequest(**json.loads(body_str))
-        else:
-            body_bytes = await request.body()
-            if body_bytes:
-                request_body = SampleCorrelationRequest(**json.loads(body_bytes))
-            distance_df = None
-
-        if distance_df is None:
-            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
-            distance_file_path = DATA_DIR / distance_filename
-            if not distance_file_path.exists():
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
-                )
-            distance_data = np.load(distance_file_path)
-            distance_df = _load_distance_matrix(distance_data)
-
-        ranked = _rank_samples_by_pearson(
-            distance_df=distance_df,
-            sample_ids=request_body.sample_ids if request_body else None,
-        )
+        body, distances = await _read_request(request, SampleCorrelationRequest)
+        if distances is None:
+            distances = _example_distance_matrix(cell_line, chrId, start_value, end_value)
+        ranked = _rank_samples_by_pearson(distances, body.sample_ids if body else None)
         return {
             "success": True,
             "cell_line": cell_line,
@@ -733,218 +300,97 @@ async def enhancer_promoter_analysis(
     chrId: str = Query(..., description="Chromosome ID (e.g., chr8)"),
     start_value: int = Query(..., description="Start position (e.g., 127200000)"),
     end_value: int = Query(..., description="End position (e.g., 127750000)"),
-    sampleId: int = Query(..., description="Sample ID to filter the data"),
-    enhancer_indices: List[int] = Query(..., description="List of selected enhancer indices"),
-    promoter_bead_indices: List[int] = Query(..., description="List of promoter bead indices"),
+    enhancer_indices: List[int] = Query(..., description="Indices of the selected enhancer bins"),
+    promoter_bead_indices: List[int] = Query(..., description="Promoter bead indices; the first is used"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
-    min_support: int = Query(MIN_ENRICHMENT_SUPPORT, ge=1, description="Minimum number of structures that must put an enhancer in a combination of size k for its enrichment at that k to count (default: 10)"),
+    min_support: int = Query(MIN_ENRICHMENT_SUPPORT, ge=1, description="Minimum structures supporting a "
+                             "combination size for it to count toward an enhancer's enrichment (default: 10)"),
 ):
     """
-    Perform enhancer-promoter analysis including enrichment calculation and combination analysis.
-    Based on the logic from enhancer_process.ipynb.
-    
-    If enhancer_bins is provided in the request body, it will be used directly.
-    Otherwise, the endpoint will try to fetch enhancer bins from the backend data.
-    For upload mode: send multipart/form-data with distance_matrix (npz file) and body (JSON with enhancer_bins).
+    Per selected enhancer, its enrichment over combination sizes; across all structures, the
+    combinations of enhancers in contact with the promoter. Body: {"enhancer_bins": [...]}, sent
+    as JSON or, with an uploaded distance matrix, as multipart/form-data.
     """
     try:
-        # Parse request body and optional distance matrix based on content-type
-        request_body: Optional[EnhancerPromoterRequest] = None
-        content_type = request.headers.get("content-type", "")
+        body, distances = await _read_request(request, EnhancerPromoterRequest)
+        if body is None:
+            raise HTTPException(status_code=400, detail="Request body is required")
+        if distances is None:
+            distances = _example_distance_matrix(cell_line, chrId, start_value, end_value)
 
-        if "multipart/form-data" in content_type:
-            form = await request.form()
-            distance_file = form.get("distance_matrix")
-            if distance_file and hasattr(distance_file, "read"):
-                content = await distance_file.read()
-                distance_data = np.load(io.BytesIO(content))
-                distance_df = _load_distance_matrix(distance_data)
-            else:
-                distance_df = None
-            body_str = form.get("body")
-            if body_str:
-                request_body = EnhancerPromoterRequest(**json.loads(body_str))
-        else:
-            body_bytes = await request.body()
-            if body_bytes:
-                request_body = EnhancerPromoterRequest(**json.loads(body_bytes))
-            distance_df = None
-
-        # Load distance data from disk if not provided in request
-        if distance_df is None:
-            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
-            distance_file_path = DATA_DIR / distance_filename
-
-            if not distance_file_path.exists():
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
-                )
-
-            distance_data = np.load(distance_file_path)
-            distance_df = _load_distance_matrix(distance_data)
-        
-        # Get enhancer bins - either from request body or from backend
-        all_bins_density = None
-        if request_body and request_body.enhancer_bins:
-            # Use enhancer bins from request body (example data mode)
-            all_bins_density = [bin.model_dump() for bin in request_body.enhancer_bins]
-        else:
-            # Try to fetch from backend (normal mode)
-            try:
-                bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
-                all_bins_density = bins_response["bins_density"]
-            except HTTPException:
-                # If backend data not found, return error
-                raise HTTPException(
-                    status_code=400,
-                    detail="Enhancer bins data not provided and not found on server. Please provide enhancer_bins in request body."
-                )
-        
-        if not all_bins_density or not enhancer_indices:
-            return {
-                "success": True,
-                "message": "No enhancer data or indices provided",
-                "enrichment_data": {},
-                "percentage_data": {},
-                "enhancer_pairs": [],
-                "significant_combinations": []
-            }
-        
-        # Filter selected enhancer bins
-        selected_enhancer_bins = [all_bins_density[i] for i in enhancer_indices if i < len(all_bins_density)]
-        
-        if not selected_enhancer_bins:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid enhancer indices provided"
-            )
-        
-        # Calculate genomic parameters
-        n_beads = int((end_value - start_value) // resolution)
-        target_index = (int(promoter_bead_indices[0]) if promoter_bead_indices
-                        else int((127735000 - start_value) // resolution))
-        distances = distance_df.to_numpy()
+        n_beads = (end_value - start_value) // resolution
+        target_index = _promoter_bead(promoter_bead_indices)
         total_samples = distances.shape[0]
-
         candidates = _enhancer_candidates(
-            selected_enhancer_bins, start_value, resolution, n_beads, target_index,
-            distances, _pair_columns(n_beads), regulation_threshold)
-
+            _selected_bins(body.enhancer_bins, enhancer_indices), start_value, resolution, n_beads,
+            target_index, distances, _pair_columns(n_beads), regulation_threshold)
         if not candidates:
-            return {
-                "beads": [],
-                "significant_combinations": [],
-                "target_index": target_index
-            }
+            return {"beads": [], "significant_combinations": [], "target_index": target_index}
 
         # Chain-bound enhancers are reported but not tested: they would join every combination.
         tested = [c for c in candidates if not c["chain_bound"]]
         # One row per structure, one column per tested enhancer
         proximal = (np.column_stack([c["ep"] for c in tested]) <= regulation_threshold
                     if tested else np.zeros((total_samples, 0), dtype=bool))
-        # How each enhancer's contacts are distributed over the number of enhancers in
-        # contact at the same time, relative to the average enhancer
         sizes = _size_enrichment(proximal)
         k_per_structure = sizes["k_per_structure"]
-        category_counter = Counter(int(k) for k in k_per_structure if k > 0)
+        structures_per_k = Counter(int(k) for k in k_per_structure if k > 0)
         column_of = {c["idx"]: col for col, c in enumerate(tested)}
         k_star = _most_enriched_sizes(sizes, min_support)
-
         # A structure's combination is the exact set of tested enhancers in contact
-        combination_counter = Counter(
+        combination_counts = Counter(
             tuple(int(i) for i in np.flatnonzero(row)) for row in proximal[k_per_structure > 0])
 
-        beads_data = []
+        beads = []
         for c in candidates:
-            col = column_of.get(c["idx"])  # None for a chain-bound enhancer, which is not tested
-            total_active_events = 0 if col is None else int(sizes["support"][col])
-            beads_data.append({
+            col = column_of.get(c["idx"])  # None for a chain-bound enhancer
+            beads.append({
                 "bead_id": c["bead_index"],
                 "enrichment": ({} if col is None else
                                {str(k): float(v) for k, v in zip(sizes["sizes"], sizes["enrichment"][col])}),
-                "total_active_events": int(total_active_events),
-                # The size the enhancer is most enriched at, among the sizes that enough of its
-                # structures support; None, and low_support, when no size has that support.
+                "total_active_events": 0 if col is None else int(sizes["support"][col]),
+                # Most enriched size among those with enough supporting structures, else None
                 "k_star": None if col is None else k_star[col],
-                "low_support": bool(col is None or k_star[col] is None),
-                # Contact rate over all structures, and the rate a bead this far along the
-                # chain reaches on average: the part the chain alone explains.
+                "low_support": col is None or k_star[col] is None,
                 "bead_separation": c["separation"],
                 "contact_rate": c["contact_rate"],
                 "expected_contact_rate": c["expected_contact_rate"],
                 "chain_bound": c["chain_bound"],
             })
 
-        significant_combinations_data = []
-        for combo, count in combination_counter.items():
-            k = len(combo)
-            k_category_total = category_counter.get(k, 0)
-            significant_combinations_data.append({
+        combinations = sorted(
+            ({
                 "bead_ids": [tested[i]["bead_index"] for i in combo],
-                "count": int(count),
-                "k_category_total": k_category_total,
-                "proportion": float(count / k_category_total) if k_category_total > 0 else 0.0,
-                "global_percentage": float(count / total_samples * 100) if total_samples > 0 else 0.0,
-                "k": int(k)
-            })
-
-        # Sort by k first, then by global_percentage descending within each k
-        significant_combinations_data.sort(key=lambda x: (x["k"], -x["global_percentage"]))
-        
+                "count": count,
+                "k_category_total": structures_per_k[len(combo)],
+                "proportion": count / structures_per_k[len(combo)],
+                "global_percentage": count / total_samples * 100,
+                "k": len(combo),
+            } for combo, count in combination_counts.items()),
+            key=lambda c: (c["k"], -c["global_percentage"]),
+        )
         return {
-            "beads": beads_data,
-            "significant_combinations": significant_combinations_data,
+            "beads": beads,
+            "significant_combinations": combinations,
             "target_index": target_index,
             "total_samples": total_samples,
-            "min_support": min_support
+            "min_support": min_support,
         }
-        
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# Subtype selection for combination structure analysis
-MIN_SAMPLES_FOR_CLUSTERING = 10
-MIN_SUBTYPE_FRACTION = 0.05  # a subtype must hold at least this share of the samples
-# Tukey's (1977) "far out" fence. The validation notebook sweeps this multiplier.
-OUTLIER_FENCE_IQR = 3.0
-
-NULL_QUANTILE = 95.0  # a cut must beat this percentile of what the null reaches
-# Fixed counts, with a fixed seed, so a combination gets the same threshold and the same
-# stability on every machine.
-NULL_DRAWS = 200
-# Share of the draws of a null that must yield an admissible cut before a quantile is placed
-# on it. A share, not a count, so that whether a null can be estimated does not depend on
-# how many draws were made.
-NULL_MIN_CUT_SHARE = 0.1
-STABILITY_RESAMPLES = 100
-STABILITY_FRACTION = 0.8
-STABILITY_STABLE, STABILITY_BORDERLINE = 0.75, 0.60  # Hennig (2007) reading of the Jaccard
-# The threshold when no null can be estimated: no cut is accepted and the combination is
-# reported as a single subtype. A fixed cut-off is not a substitute, because structure-free
-# data reaches a silhouette of 0.17 to 0.69 under this same search, depending on the
-# combination.
-NO_THRESHOLD = float("inf")
-CALIBRATION_SEED = 20260917
-_CALIBRATION_CACHE: Dict[Any, Dict[str, Any]] = {}
-_CALIBRATION_CACHE_LIMIT = 256
-
-
 def _pairwise_features(ep: np.ndarray, ee: np.ndarray) -> np.ndarray:
     """
-    The geometry of one combination, for a whole block of samples at once: every
-    enhancer-promoter distance followed by every enhancer-enhancer distance.
+    Geometry of one combination for a block of samples: every enhancer-promoter distance, then
+    every enhancer-enhancer distance.
 
-    Samples of one combination share the same enhancer set, so the columns line up and each
-    one keeps its identity - which enhancer is close to the promoter, and which pair of
-    enhancers is close to each other. A summary of the distances (min, mean, quantiles)
-    would not: "A close, B far" and "A far, B close" have the same order statistics.
-    Shared by the endpoint and by the permutation null below, so the null cannot drift away
-    from the features it is meant to be a null for.
+    Samples of a combination share its enhancer set, so each column keeps its identity; summary
+    statistics would not ("A close, B far" and "A far, B close" have the same order statistics).
+    Shared with the permutation null so the two cannot drift apart.
     """
     return np.hstack([ep, ee])
 
@@ -956,14 +402,9 @@ def _standardize(features: np.ndarray) -> np.ndarray:
 
 def _block_weights(features: np.ndarray, n_ep: int) -> np.ndarray:
     """
-    Column weights that give the enhancer-promoter block and the enhancer-enhancer block the
-    same total weight.
-
-    With k enhancers there are k EP columns and k(k-1)/2 EE columns, so unweighted columns
-    would let the EE block dominate as k grows and the balance between the two would depend
-    on the size of the combination. A column that is constant across the samples (a bead
-    held at a fixed distance from the promoter, say) carries no information and gets no
-    weight.
+    Column weights giving the enhancer-promoter and enhancer-enhancer blocks equal total weight;
+    otherwise the k(k-1)/2 EE columns would outweigh the k EP columns as k grows. Constant columns
+    carry no information and get no weight.
     """
     live = features.std(axis=0) >= 1e-10
     weights = np.zeros(features.shape[1])
@@ -976,8 +417,8 @@ def _block_weights(features: np.ndarray, n_ep: int) -> np.ndarray:
 
 def _structure_distance(features: np.ndarray, n_ep: int) -> np.ndarray:
     """
-    Euclidean distance on standardized, block-weighted features, scaled so the largest
-    distance is 1. n_ep is the number of leading enhancer-promoter columns.
+    Euclidean distance on standardized, block-weighted features (n_ep leading EP columns), scaled
+    so the largest distance is 1.
     """
     embedded = _standardize(features) * _block_weights(features, n_ep)
     dist = squareform(pdist(embedded, "euclidean"))
@@ -1006,12 +447,9 @@ def _silhouette_samples(dist: np.ndarray, labels: np.ndarray) -> np.ndarray:
 
 def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
     """
-    Samples whose (m-1)-th nearest neighbour lies beyond Tukey's far-out fence (Q3 + 3*IQR).
-
-    A subtype of m samples gives each member m-1 companions, so the (m-1)-th neighbour is
-    the farthest sample a member of the smallest admissible subtype has to reach. Each row
-    of dist holds the sample itself at distance 0, which is rank 0 of the partition, so
-    rank m-1 is the (m-1)-th neighbour other than the sample.
+    Samples whose (m-1)-th nearest neighbour lies beyond the far-out fence (Q3 + OUTLIER_FENCE_IQR
+    * IQR): a member of the smallest admissible subtype of m samples must reach m-1 companions.
+    Rank 0 of each row is the sample itself, so rank m-1 is its (m-1)-th neighbour.
     """
     neighbour_rank = min(min_subtype_size - 1, dist.shape[0] - 1)
     knn_dist = np.partition(dist, neighbour_rank, axis=1)[:, neighbour_rank]
@@ -1021,11 +459,9 @@ def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
 
 def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:
     """
-    Highest-silhouette cut keeping every group at min_subtype_size or above.
-
-    Cuts from one tree are nested, so once a group is too small every finer cut is too and
-    the search stops there. Returns (labels, silhouette, candidates), or None if no cut is
-    admissible.
+    Highest-silhouette average-linkage cut keeping every group at min_subtype_size or above, as
+    (labels, silhouette, candidates), or None if no cut is admissible. Cuts of one tree are nested,
+    so the search stops at the first too-small group.
     """
     n = dist.shape[0]
     if n < 2 * min_subtype_size or dist.max() <= 0:
@@ -1051,14 +487,10 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     """
     Split one combination's samples into outliers and subtypes, in that order.
 
-    1. Outliers: with m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), a sample is an
-       outlier if its distance to its (m-1)-th nearest neighbour is above Tukey's far-out fence,
-       i.e. too few samples resemble it to form a recurring configuration. This runs first
-       because one remote sample otherwise absorbs a whole branch and the first cut splits
-       it off instead of the real structure.
-    2. Subtypes: the remaining samples are clustered with average linkage and the cut with
-       the highest average silhouette is kept if it exceeds silhouette_threshold, which is
-       the one calibrated for this combination by _null_threshold.
+    With m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), outliers are flagged first (see
+    _flag_outliers), since one remote sample would otherwise take the first cut. The remaining
+    samples are then cut at the best silhouette (_best_cut), kept only above silhouette_threshold,
+    the threshold _null_threshold calibrated for this combination.
     """
     n = dist.shape[0]
     min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
@@ -1094,13 +526,9 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
 
 def _null_quantile(draw_one, n_ep: int, min_subtype_size: int, draws: int = NULL_DRAWS):
     """
-    NULL_QUANTILE of the best silhouette reached over structure-free draws from draw_one().
-
-    Every draw runs the whole selection - outlier removal, linkage, the size-constrained k
-    search, the maximum over k - so the quantile absorbs the optimism of maximising over k,
-    which is most of what makes a fixed cut-off too low.
-
-    Returns (quantile or None, draws, draws that yielded an admissible cut).
+    NULL_QUANTILE of the best silhouette reached on structure-free draws from draw_one(), as
+    (quantile or None, draws, draws with an admissible cut). Each draw runs the whole selection,
+    so the quantile absorbs the optimism of maximising over k.
     """
     reached = []
     for _ in range(draws):
@@ -1117,28 +545,18 @@ def _null_quantile(draw_one, n_ep: int, min_subtype_size: int, draws: int = NULL
 def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size: int,
                     draws: int = NULL_DRAWS) -> Dict[str, Any]:
     """
-    The silhouette structure-free data reaches under this same search, at NULL_QUANTILE.
+    Silhouette threshold for one combination: the stricter NULL_QUANTILE of two structure-free
+    references, each covering a hole in the other.
 
-    Two references are used and the stricter wins, because each leaves a hole the other
-    covers:
+    - unimodal: a Gaussian with the mean and covariance of the standardized features; is the cut
+      real multimodality or a slice through one elongated cloud?
+    - independent_contacts: every distance column permuted independently, keeping each marginal
+      and its heavy quantisation; do the subtypes reflect contacts that vary together? Duplicate
+      samples alone drive the silhouette to 1.0, and only this null reproduces them.
 
-    - unimodal: a Gaussian matched to the mean and covariance of the standardized features.
-      It keeps the correlation between features and has a single mode, so it asks whether an
-      accepted cut reflects real multimodality or is just a cut through one elongated cloud.
-    - independent_contacts: each distance column permuted independently across samples. It
-      keeps every marginal exactly, including the
-      ensemble's heavy quantisation, so it asks whether the subtypes reflect contacts that
-      vary together. The Gaussian cannot ask this: it produces no duplicate samples, while
-      the real data has many, and duplicates alone drive the silhouette to 1.0.
-
-    The permutation null is skipped for a combination with only one distance column - a
-    single enhancer and no enhancer-enhancer pair. Permuting one column only reorders the
-    samples, so the "null" is the observed data again, its quantile equals the observed
-    silhouette, and the strict comparison below would reject every such combination.
-
-    When neither null yields enough admissible cuts to place a quantile, which happens when
-    the samples collapse onto one geometry, there is nothing to test a cut against. The
-    threshold is then NO_THRESHOLD and the combination is reported as a single subtype.
+    The permutation null is skipped with a single distance column, where permuting merely
+    reorders the samples and would reject every cut. When neither null yields enough cuts (the
+    samples collapse onto one geometry), the threshold is NO_THRESHOLD.
     """
     features = _pairwise_features(ep_block, ee_block)
     n, n_ep = features.shape[0], ep_block.shape[1]
@@ -1154,11 +572,11 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
     def unimodal():
         return rng.standard_normal(features.shape) @ factor.T
 
+    def shuffled(block):
+        return np.column_stack([rng.permutation(block[:, j]) for j in range(block.shape[1])])
+
     def independent_contacts():
-        shuffle = lambda block: np.column_stack(
-            [rng.permutation(block[:, j]) for j in range(block.shape[1])])
-        return _pairwise_features(shuffle(ep_block),
-                                  shuffle(ee_block) if ee_block.shape[1] else ee_block)
+        return _pairwise_features(shuffled(ep_block), shuffled(ee_block) if ee_block.shape[1] else ee_block)
 
     samplers = [("unimodal", unimodal)]
     if permutable >= 2:
@@ -1184,13 +602,11 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
                        min_cluster_size: int, silhouette_threshold: float,
                        resamples: int = STABILITY_RESAMPLES) -> List[Optional[float]]:
     """
-    Cluster-wise Jaccard stability (Hennig 2007): would this subtype survive a different draw?
+    Cluster-wise Jaccard stability (Hennig 2007) of each subtype.
 
-    Each resample reruns outlier removal and the selection of the cut, and every reported
-    subtype is scored against its best match in the resampled partition. Samples are subsampled without replacement rather
-    than bootstrapped, because duplicated samples sit at distance exactly zero and inflate
-    the silhouette of the cut being tested. The calibrated threshold is held fixed across
-    resamples, so what is measured is the stability of the partition, not of the calibration.
+    Each resample reruns outlier removal and cut selection on a subsample drawn without
+    replacement (duplicates would sit at distance zero and inflate the silhouette), with the
+    calibrated threshold held fixed; every subtype is scored against its best match.
     """
     if not groups:
         return []
@@ -1210,9 +626,7 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
                                      min_cluster_size, silhouette_threshold)
         labels = selection["labels"]
         labels[selection["outlier_mask"]] = 0
-        # A resample in which no cut is accepted has dissolved every subtype: they score 0,
-        # not their overlap with the one group that is left, which would credit a large
-        # subtype with its own share of the samples.
+        # A resample without an accepted cut dissolves every subtype, so they all score 0
         resampled = ([set(picked[np.where(labels == lbl)[0]].tolist())
                       for lbl in np.unique(labels[labels > 0])]
                      if selection["has_substructure"] else [])
@@ -1229,7 +643,6 @@ def _subtype_stability(features: np.ndarray, n_ep: int, groups: List[np.ndarray]
 
 
 def _stability_label(score: Optional[float]) -> str:
-    """How a subtype's Jaccard should be read; the front-end can key its styling off this."""
     if score is None:
         return "not_estimated"
     if score >= STABILITY_STABLE:
@@ -1258,90 +671,30 @@ async def combination_structure_analysis(
     end_value: int = Query(..., description="End position (e.g., 127750000)"),
     resolution: int = Query(5000, description="Genomic resolution in bp (default: 5000)"),
     regulation_threshold: float = Query(114.292, description="Distance threshold for regulation (default: 114.292)"),
-    min_cluster_size: int = Query(3, ge=2, description="Minimum subtype size; the effective minimum is max(this, 5% of samples) (default: 3)"),
+    min_cluster_size: int = Query(3, ge=2, description="Minimum subtype size; the effective minimum is "
+                                  "max(this, 5% of samples) (default: 3)"),
 ):
     """
-    Perform structure analysis for a specific enhancer combination.
-    Triggered when user clicks on a combination text (e.g., "Beads: [77] 501 (10.02%)").
-    For upload mode: send multipart/form-data with distance_matrix (npz file) and body (JSON).
-
-    The silhouette threshold is calibrated against this combination's own null and each
-    subtype is scored for resampling stability. Both are cached per combination; the first
-    call on a large combination takes noticeably longer than the later ones.
+    Recurring configurations of the structures that realise one enhancer combination: outliers,
+    subtypes and their resampling stability. The silhouette threshold is calibrated against the
+    combination's own null; calibration and stability are cached, so the first call on a large
+    combination is the slow one.
     """
     try:
-        # Parse request body and optional distance matrix based on content-type
-        content_type = request.headers.get("content-type", "")
+        body, distances = await _read_request(request, CombinationStructureRequest)
+        if body is None:
+            raise HTTPException(status_code=400, detail="Request body is required")
+        if distances is None:
+            distances = _example_distance_matrix(cell_line, chrId, start_value, end_value)
 
-        if "multipart/form-data" in content_type:
-            form = await request.form()
-            distance_file = form.get("distance_matrix")
-            if distance_file and hasattr(distance_file, "read"):
-                content = await distance_file.read()
-                distance_data = np.load(io.BytesIO(content))
-                distance_df = _load_distance_matrix(distance_data)
-            else:
-                distance_df = None
-            body_str = form.get("body")
-            if not body_str:
-                raise HTTPException(status_code=400, detail="Request body (body field) is required")
-            request_body = CombinationStructureRequest(**json.loads(body_str))
-        else:
-            body_bytes = await request.body()
-            if not body_bytes:
-                raise HTTPException(status_code=400, detail="Request body is required")
-            request_body = CombinationStructureRequest(**json.loads(body_bytes))
-            distance_df = None
-
-        bead_ids = request_body.bead_ids
-        promoter_bead_indices = request_body.promoter_bead_indices
-        enhancer_indices = request_body.enhancer_indices
-
-        # Load distance data from disk if not provided in request
-        if distance_df is None:
-            distance_filename = f"{cell_line}_{chrId}_{start_value}_{end_value}_converted_distance.npz"
-            distance_file_path = DATA_DIR / distance_filename
-
-            if not distance_file_path.exists():
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Distance data file not found: {distance_filename}. For upload mode, please provide distance_matrix in the request."
-                )
-
-            distance_data = np.load(distance_file_path)
-            distance_df = _load_distance_matrix(distance_data)
-        
-        # Get enhancer bins
-        all_bins_density = None
-        if request_body.enhancer_bins:
-            all_bins_density = [b.model_dump() for b in request_body.enhancer_bins]
-        else:
-            try:
-                bins_response = await get_enhancer_bins_density(cell_line, chrId, start_value, end_value, resolution)
-                all_bins_density = bins_response["bins_density"]
-            except HTTPException:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Enhancer bins not provided and not found on server."
-                )
-        
-        if not all_bins_density or not enhancer_indices:
-            raise HTTPException(status_code=400, detail="Missing enhancer bins or indices")
-        
-        selected_enhancer_bins = [all_bins_density[i] for i in enhancer_indices if i < len(all_bins_density)]
-        if not selected_enhancer_bins:
-            raise HTTPException(status_code=400, detail="Invalid enhancer indices")
-        
-        n_beads = int((end_value - start_value) // resolution)
-        target_index = int(promoter_bead_indices[0]) if promoter_bead_indices else int((127735000 - start_value) // resolution)
-        distances = distance_df.to_numpy()
+        bead_ids = body.bead_ids
+        n_beads = (end_value - start_value) // resolution
+        target_index = _promoter_bead(body.promoter_bead_indices)
         pair_to_col = _pair_columns(n_beads)
-
-        # The same candidates, measured the same way, as in the enhancer-promoter analysis,
-        # so a combination holds the same structures here as it does there.
+        # Same candidates as the enhancer-promoter analysis, so a combination holds the same structures
         candidates = _enhancer_candidates(
-            selected_enhancer_bins, start_value, resolution, n_beads, target_index,
-            distances, pair_to_col, regulation_threshold)
+            _selected_bins(body.enhancer_bins, body.enhancer_indices), start_value, resolution,
+            n_beads, target_index, distances, pair_to_col, regulation_threshold)
         if not candidates:
             raise HTTPException(status_code=400, detail="No valid enhancer-promoter pairs")
 
@@ -1356,10 +709,11 @@ async def combination_structure_analysis(
         if any(c["chain_bound"] for c in members):
             raise HTTPException(
                 status_code=400,
-                detail="The combination contains a bead whose contact with the promoter is fixed by chain connectivity; such beads are not part of any combination."
+                detail="The combination contains a bead whose contact with the promoter is fixed by "
+                       "chain connectivity; such beads are not part of any combination."
             )
 
-        # Step 1: the structures in which exactly this set of tested enhancers is in contact
+        # Structures in which exactly this set of tested enhancers is in contact
         member_idx = {c["idx"] for c in members}
         in_combo = np.ones(distances.shape[0], dtype=bool)
         for c in candidates:
@@ -1370,9 +724,8 @@ async def combination_structure_analysis(
         sample_indices_in_combo = [int(i) for i in np.flatnonzero(in_combo)]
         n_samples = len(sample_indices_in_combo)
 
-        # The pairwise distances that describe a structure: every enhancer to the promoter,
-        # and every enhancer to every other enhancer of the combination. Every structure
-        # here realises the same enhancer set, so the columns line up across structures.
+        # Every enhancer-promoter distance, then every enhancer-enhancer distance; all structures
+        # here realise the same enhancer set, so the columns line up.
         ep_block = np.column_stack([c["ep"][in_combo] for c in members]).reshape(n_samples, -1)
         ee_columns = [
             _bead_distance(distances, pair_to_col, a["bead_index"], b["bead_index"])[in_combo]
@@ -1416,19 +769,13 @@ async def combination_structure_analysis(
                 }],
                 "medoids": [sample_indices_in_combo[0]],
                 "outlier_sample_indices": [],
-                "total_samples_in_dataset": distance_df.shape[0],
+                "total_samples_in_dataset": distances.shape[0],
             }
 
         geo_mean = np.mean(geo_matrix, axis=0)
         geo_std = np.std(geo_matrix, axis=0)
-
-        # Step 2: Structure distances (Euclidean on the standardized pairwise distances, with
-        # the EP and EE blocks weighted equally, scaled to [0, 1]). All samples here share
-        # the same enhancer set, so no set-distance term is needed.
         geo_dists_norm = _structure_distance(geo_matrix, n_ep)
-        
-        # Step 3: Outliers first, then subtypes by average linkage. The cut is accepted
-        # against a threshold calibrated on this combination's own null, not a constant.
+
         cache_key = (cell_line, chrId, start_value, end_value, resolution, regulation_threshold,
                      tuple(sorted(bead_ids)), min_cluster_size, n_samples)
         cached = _cached_calibration(cache_key)
@@ -1447,9 +794,8 @@ async def combination_structure_analysis(
             reverse=True,
         )
 
-        # Step 4: how reproducible each subtype is. Silhouette says the groups are separated
-        # in this sample; stability says they would still be there in another one, which is
-        # the claim the view actually makes by calling them recurring configurations.
+        # Silhouette says the groups are separated in this sample; stability says they would
+        # recur in another, which is what calling them recurring configurations claims.
         if "stability" not in cached:
             cached["stability"] = _subtype_stability(
                 geo_matrix, n_ep, subtype_groups, min_cluster_size,
@@ -1461,31 +807,28 @@ async def combination_structure_analysis(
         subtype_info = []
         for subtype_id, local_indices in enumerate(subtype_groups, start=1):
             sub_dists = geo_dists_norm[np.ix_(local_indices, local_indices)]
-            # Distances are heavily quantised, so many samples tie for medoid. The tie goes
-            # to the lowest sample index, so the pick is the same on every run; it is still
-            # one of several identical geometries, not a distinguished structure.
+            # Quantised distances make many samples tie for medoid; the lowest index wins, so the
+            # pick is reproducible but still only one of several identical geometries.
             sums = sub_dists.sum(axis=1)
             tied = np.flatnonzero(np.isclose(sums, sums.min()))
-            medoid_local_idx = int(tied[0])
-            medoid_ties = int(len(tied))
             score = stability[subtype_id - 1]
             subtype_info.append({
                 "subtype_id": subtype_id,
                 "sample_count": int(len(local_indices)),
                 "sample_indices": [int(sample_indices_in_combo[i]) for i in local_indices],
-                "medoid_sample_index": int(sample_indices_in_combo[local_indices[medoid_local_idx]]),
-                "medoid_tied_candidates": medoid_ties,
+                "medoid_sample_index": int(sample_indices_in_combo[local_indices[int(tied[0])]]),
+                "medoid_tied_candidates": int(len(tied)),
                 "stability": None if score is None else round(float(score), 4),
                 "stability_label": _stability_label(score),
             })
-        
+
         return {
             "success": True,
             "bead_ids": bead_ids,
             "sample_count": n_samples,
             "sample_indices": sample_indices_in_combo[:100],
-            # Mean and spread of each pairwise distance: n_ep enhancer-promoter distances
-            # first, then the enhancer-enhancer distances.
+            # Mean and spread of each pairwise distance: n_ep enhancer-promoter distances, then
+            # the enhancer-enhancer distances
             "structure_features": {
                 "n_ep": n_ep,
                 "distance_mean": geo_mean.tolist(),
@@ -1512,9 +855,8 @@ async def combination_structure_analysis(
                 "stability_thresholds": {"stable": STABILITY_STABLE,
                                          "borderline": STABILITY_BORDERLINE},
             },
-            "total_samples_in_dataset": distance_df.shape[0],
+            "total_samples_in_dataset": distances.shape[0],
         }
-        
     except HTTPException:
         raise
     except Exception as e:

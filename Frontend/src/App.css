@@ -3,60 +3,12 @@
   text-align: center;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: filter 300ms;
-}
-.logo:hover {
-  filter: drop-shadow(0 0 2em #646cffaa);
-}
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafbaa);
-}
-
-@keyframes logo-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  a:nth-of-type(2) .logo {
-    animation: logo-spin infinite 20s linear;
-  }
-}
-
-.card {
-  padding: 2em;
-}
-
-.read-the-docs {
-  color: #888;
-}
-
-/* Remove focus ring from antd switches and checkboxes */
+/* No focus rings on the dark panels */
 .ant-switch:focus,
 .ant-switch:focus-visible,
 .ant-switch-checked:focus,
-.ant-switch-checked:focus-visible {
-  box-shadow: none !important;
-  outline: none !important;
-}
-
+.ant-switch-checked:focus-visible,
 .ant-switch:focus-within {
-  box-shadow: none !important;
-  outline: none !important;
-}
-
-.ant-checkbox-wrapper:focus-within .ant-checkbox-inner,
-.ant-checkbox-input:focus + .ant-checkbox-inner,
-.ant-checkbox-input:focus-visible + .ant-checkbox-inner {
-  border-color: rgba(71, 85, 105, 0.6) !important;
   box-shadow: none !important;
   outline: none !important;
 }
@@ -68,7 +20,7 @@
   outline: none !important;
 }
 
-/* Tree checkbox checked state - match Enhancer Bins style */
+/* Combination tree checkboxes, in the slate of the enhancer bin checkboxes */
 .ant-tree-checkbox-checked .ant-tree-checkbox-inner,
 .ant-tree .ant-tree-checkbox-checked .ant-tree-checkbox-inner,
 [class*="ant-tree"] [class*="checkbox-checked"] [class*="checkbox-inner"] {
@@ -82,14 +34,12 @@
   border-color: rgba(148, 163, 184, 0.9) !important;
 }
 
-/* Tree checkbox indeterminate state */
 .ant-tree-checkbox-indeterminate .ant-tree-checkbox-inner::after,
 .ant-tree .ant-tree-checkbox-indeterminate .ant-tree-checkbox-inner::after,
 [class*="ant-tree"] [class*="checkbox-indeterminate"] [class*="checkbox-inner"]::after {
   background-color: rgba(100, 116, 139, 0.9) !important;
 }
 
-/* Tree checkbox unchecked state */
 .ant-tree-checkbox .ant-tree-checkbox-inner,
 .ant-tree .ant-tree-checkbox .ant-tree-checkbox-inner {
   background-color: rgba(55, 65, 81, 0.6) !important;
@@ -101,7 +51,7 @@
   border-color: rgba(148, 163, 184, 0.9) !important;
 }
 
-/* Subtype nodes: force full width so checkmarks align right */
+/* Subtype rows span the full width, so their check marks align right */
 .ant-tree-treenode.subtype-selectable-node .ant-tree-node-content-wrapper {
   flex: 1 !important;
   min-width: 0 !important;
@@ -115,41 +65,28 @@
 .subtype-row-wrapper {
   box-sizing: border-box !important;
 }
-/* Ensure tree fills container for consistent column widths */
 .ant-tree.subtype-tree-container .ant-tree-list,
 .ant-tree.subtype-tree-container .ant-tree-list-holder {
   width: 100% !important;
 }
 
-/* Remove focus ring from antd buttons (but keep hover blue border) */
 .ant-btn:focus,
 .ant-btn:focus-visible {
   box-shadow: none !important;
   outline: none !important;
 }
 
-/* Reset border on focus when not hovering */
+/* A focused button keeps its resting border unless hovered */
 .ant-btn:focus:not(:hover),
 .ant-btn:focus-visible:not(:hover) {
   border-color: rgba(100, 116, 139, 0.6) !important;
 }
 
-/* Keep blue border on hover */
 .ant-btn:hover {
   border-color: #1677ff !important;
 }
 
-/* Table checkbox (ENCODE tracks) - softer color, fix hover reverting to antd default */
-.ant-checkbox-checked .ant-checkbox-inner {
-  background-color: rgba(100, 116, 139, 0.9) !important;
-  border-color: rgba(100, 116, 139, 0.9) !important;
-}
-.ant-checkbox-checked:hover .ant-checkbox-inner {
-  background-color: rgba(148, 163, 184, 0.9) !important;
-  border-color: rgba(148, 163, 184, 0.9) !important;
-}
-
-/* Pagination ellipsis - ensure enough width for "..." */
+/* Room for the "..." of the pagination ellipsis */
 .ant-pagination-item-ellipsis {
   display: inline-flex !important;
   align-items: center !important;

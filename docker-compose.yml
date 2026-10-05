@@ -1,9 +1,7 @@
-# ── Development mode ─────────────────────────────────────────────────────────
-# Start: docker compose up --build
-#
-# - Backend  → http://localhost:8000  (hot-reload, source mounted)
-# - Frontend → http://localhost:5173  (Vite HMR, source mounted)
-# - Data/    → mounted read-only from the host into the backend container
+# Development: docker compose up --build
+#   Backend  → http://localhost:8000 (hot reload, source mounted)
+#   Frontend → http://localhost:5173 (Vite HMR, source mounted)
+#   Data/ is mounted read-only into the backend
 
 services:
   backend:
@@ -12,9 +10,7 @@ services:
       dockerfile: Backend/Dockerfile
       target: dev
     volumes:
-      # Hot-reload: changes to Backend/app are reflected without rebuilding
       - ./Backend/app:/chromvis/Backend/app
-      # Data directory: mount from host (not baked into the image)
       - ./Data:/chromvis/Data:ro
     ports:
       - "8000:8000"
@@ -24,21 +20,16 @@ services:
       context: ./Frontend
       dockerfile: Dockerfile
       target: dev
-    # If /app/node_modules volume is empty on first run, install once; then start Vite.
-    command: sh -c "test -d node_modules/react || npm ci; exec npm run dev -- --host 0.0.0.0"
+    # The node_modules volume is empty on the first run
+    command: sh -c "test -d node_modules/react || npm ci; exec npm run dev"
     volumes:
-      # Mount the whole Frontend tree so *any* file change on the host is visible immediately
-      # (src-only mounts miss nothing in theory, but Windows+Docker often fails to sync or
-      # invalidate Vite; full mount matches https://vitejs.dev/guide/server.html#docker).
+      # The whole tree, so every host change reaches Vite (see server.watch in vite.config.ts)
       - ./Frontend:/app
-      # Keep Linux node_modules from the image; do not use host Windows node_modules here.
+      # Linux node_modules from the image, never the host's
       - /app/node_modules
     ports:
       - "5173:5173"
     environment:
-      # Vite dev server reads VITE_* env vars at startup
       - VITE_API_URL=http://localhost:8000
-      # Helps file watchers on Windows + Docker bind mounts (see vite.config server.watch)
-      - CHOKIDAR_USEPOLLING=true
     depends_on:
       - backend

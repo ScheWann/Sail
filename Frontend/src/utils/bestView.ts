@@ -3,9 +3,8 @@
  *
  * Looks along the structure's thinnest principal axis (the direction that folds the fewest beads
  * onto each other on screen), lays the longest axis horizontally and pulls the camera back until
- * every bead fits the viewport. On the example structures this cut on-screen bead overlap by
- * about a third against the fixed front view, landing close to the best of a brute-force sphere
- * search, for the cost of one 3x3 eigen-decomposition.
+ * every bead fits the viewport: close to the best view of a brute-force sphere search, for the cost
+ * of one 3x3 eigen-decomposition.
  */
 
 export type Vec3 = [number, number, number];

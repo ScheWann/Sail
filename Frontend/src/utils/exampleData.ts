@@ -1,11 +1,4 @@
-// Example data definitions - key is display name, value is sampleId
-export const EXAMPLE_DATA_OPTIONS: Record<string, number> = {
-  'Calu3-Chr8-127200000-127750000': 1422,
-  'GM12878-Chr8-127200000-127750000': 4193,
-  'Monocytes-Chr8-127200000-127750000': 2805,
-};
-
-export interface ExampleDataParams {
+export interface DatasetParams {
   cellLine: string;
   chrId: string;
   startValue: number;
@@ -13,46 +6,34 @@ export interface ExampleDataParams {
   sampleId: number;
 }
 
-// Parse example data option string to extract parameters
-export function parseExampleDataOption(option: string): ExampleDataParams | null {
-  const parts = option.split('-');
-  if (parts.length !== 4) {
-    console.error('Invalid example data format:', option);
-    return null;
-  }
-  return {
-    cellLine: parts[0],
-    chrId: parts[1].toLowerCase(), // Convert Chr8 to chr8
-    startValue: parseInt(parts[2], 10),
-    endValue: parseInt(parts[3], 10),
-    sampleId: EXAMPLE_DATA_OPTIONS[option],
-  };
+/** Datasets bundled under public/Data, each opened on its most representative sample. */
+export const EXAMPLE_DATASETS: DatasetParams[] = [
+  { cellLine: 'Calu3', chrId: 'chr8', startValue: 127200000, endValue: 127750000, sampleId: 1422 },
+  { cellLine: 'GM12878', chrId: 'chr8', startValue: 127200000, endValue: 127750000, sampleId: 4193 },
+  { cellLine: 'Monocytes', chrId: 'chr8', startValue: 127200000, endValue: 127750000, sampleId: 2805 },
+];
+
+export const DEFAULT_EXAMPLE_DATA = EXAMPLE_DATASETS[0];
+
+/** Tracks bundled with every example dataset, in display order. */
+export const EXAMPLE_TRACK_NAMES = ['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H3K27me3', 'RNASeq'];
+
+/** Regulation distance threshold τ of the examples: 80 + the bead diameter 34.292 nm. */
+export const EXAMPLE_REGULATION_THRESHOLD = 114.292;
+
+export const GENE_LIST_PATH = '/Data/gene_list.csv';
+
+export function exampleLabel({ cellLine, chrId, startValue, endValue }: DatasetParams): string {
+  return `${cellLine}-${chrId.replace(/^chr/, 'Chr')}-${startValue}-${endValue}`;
 }
 
-const DEFAULT_OPTION_KEY = Object.keys(EXAMPLE_DATA_OPTIONS)[0];
-export const DEFAULT_EXAMPLE_DATA: ExampleDataParams = parseExampleDataOption(DEFAULT_OPTION_KEY)!;
-
-// Normalize cell line for file paths (monocytes->Monocytes; Calu3, GM12878 unchanged)
-function cellLineForPath(s: string): string {
-  if (s === 'monocytes') return 'Monocytes';
-  if (s === 'Monocytes') return 'Monocytes';
-  return s;
-}
-
-// Build file paths from parsed parameters
-export function buildDataPaths(params: {
-  cellLine: string;
-  chrId: string;
-  startValue: number;
-  endValue: number;
-}) {
-  const { cellLine, chrId, startValue, endValue } = params;
-  const pathName = cellLineForPath(cellLine);
+export function exampleDataPaths({ cellLine, chrId, startValue, endValue }: Omit<DatasetParams, 'sampleId'>) {
+  const region = `${cellLine}_${chrId}_${startValue}_${endValue}`;
   return {
-    tracksPath: `/Data/Tracks/${pathName}_${chrId}_${startValue}_${endValue}_tracks_data.json`,
-    chromHMMPath: `/Data/Tracks/${cellLine}_${chrId}_${startValue}_${endValue}_all_chromhmm_bins.csv`,
-    positionPath: `/Data/Example/${cellLine}_${chrId}_${startValue}_${endValue}_original_position.csv`,
-    hicPath: `/Data/Example/${pathName}_${chrId}_${startValue}_${endValue}_hic.csv`,
-    genesPath: '/Data/gene_list.csv',
+    position: `/Data/Example/${region}_original_position.csv`,
+    hic: `/Data/Example/${region}_hic.csv`,
+    rankedSamples: `/Data/Example/${cellLine}_pearson_ranked_samples.csv`,
+    tracks: `/Data/Tracks/${region}_tracks_data.json`,
+    chromHMM: `/Data/Tracks/${region}_all_chromhmm_bins.csv`,
   };
 }

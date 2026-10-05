@@ -67,7 +67,7 @@ button:focus-visible {
   }
 }
 
-/* Custom Ant Design disabled state styling for dark theme */
+/* Disabled controls on the dark panels */
 .ant-btn:disabled,
 .ant-btn-disabled {
   background-color: rgba(50, 60, 80, 0.8) !important;
@@ -76,8 +76,7 @@ button:focus-visible {
   cursor: not-allowed !important;
 }
 
-/* Disabled primary buttons (ENCODE track table OK, Add Formula Confirm): dark slate, not antd blue.
-   The upload modal's submit button keeps its own rule further down. */
+/* Disabled primary buttons are dark slate, not antd blue; the upload submit button has its own rule */
 .ant-btn-primary:disabled,
 .ant-btn-primary.ant-btn-disabled {
   background-color: rgba(55, 65, 81, 0.9) !important;
@@ -85,24 +84,13 @@ button:focus-visible {
   border-color: rgba(100, 116, 139, 0.5) !important;
 }
 
-.ant-select-disabled .ant-select-selector {
-  background-color: rgba(50, 60, 80, 0.6) !important;
-  color: rgba(255, 255, 255, 0.4) !important;
-  border-color: rgba(100, 116, 139, 0.35) !important;
-}
-
-/* Control panel: ChromHMM selector when disabled (no ChromHMM upload) - match dark theme, avoid white border */
-.chromhmm-select-wrap .ant-select .ant-select-selector,
-.chromhmm-select-wrap .ant-select-disabled .ant-select-selector,
-.chromhmm-select-wrap .rc-select-selector,
-.chromhmm-select-wrap .ant-select-disabled .rc-select-selector {
-  border-color: rgba(100, 116, 139, 0.6) !important;
-  background-color: rgba(55, 65, 81, 0.9) !important;
-}
-.chromhmm-select-wrap .ant-select-disabled .ant-select-selector,
-.chromhmm-select-wrap .ant-select-disabled .rc-select-selector {
+/* ChromHMM selector disabled (session without a ChromHMM file) */
+.chromhmm-select-wrap .ant-select-disabled {
+  --ant-select-border-color: rgba(100, 116, 139, 0.35) !important;
+  --ant-select-background-color: rgba(50, 60, 80, 0.6) !important;
   border-color: rgba(100, 116, 139, 0.35) !important;
   background-color: rgba(50, 60, 80, 0.6) !important;
+  box-shadow: none !important;
 }
 
 .ant-switch-disabled {
@@ -110,16 +98,10 @@ button:focus-visible {
   opacity: 0.6 !important;
 }
 
-.ant-checkbox-wrapper-disabled .ant-checkbox-inner {
-  background-color: rgba(50, 60, 80, 0.6) !important;
-  border-color: rgba(100, 116, 139, 0.3) !important;
-}
-
 .ant-checkbox-wrapper-disabled span {
   color: rgba(255, 255, 255, 0.45) !important;
 }
 
-/* Dark theme dropdown styling */
 .ant-dropdown .ant-dropdown-menu {
   background: rgba(55, 70, 90, 0.98) !important;
   border: 1px solid rgba(100, 116, 139, 0.6) !important;
@@ -134,17 +116,7 @@ button:focus-visible {
   background: rgba(0, 217, 255, 0.2) !important;
 }
 
-/* Hide scrollbar but keep scroll functionality */
-.hide-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-.hide-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* Upload modal: hide scrollbar on body */
+/* Upload modal */
 .upload-modal .ant-modal-body {
   scrollbar-width: none;
 }
@@ -152,31 +124,15 @@ button:focus-visible {
   display: none;
 }
 
-/* Upload modal: no mask/wrapper overlay - keep page as-is behind form */
-.upload-modal .ant-modal-wrap {
-  background: transparent !important;
-}
-
-/* Upload modal: submit button - fix white bar, unified border-radius */
 .upload-submit-btn.ant-btn {
   overflow: hidden !important;
   margin-bottom: 0 !important;
   border-radius: 8px !important;
 }
-.upload-submit-btn.ant-btn::after {
-  display: none !important;
-}
-.upload-submit-btn.ant-btn .ant-wave {
-  display: none !important;
-}
-/* Form.Item wrapper for submit button - match button border-radius */
-.upload-submit-form-item .ant-form-item-control-input,
-.upload-modal .ant-form-item:has(.upload-submit-btn) .ant-form-item-control-input {
+.upload-submit-form-item .ant-form-item-control-input {
   border-radius: 8px !important;
   overflow: hidden !important;
 }
-
-/* Upload modal: disabled primary button - match form theme, not antd default blue */
 .upload-submit-btn.ant-btn-disabled,
 .upload-submit-btn:disabled {
   background-color: rgba(50, 60, 80, 0.7) !important;
@@ -184,7 +140,6 @@ button:focus-visible {
   border-color: rgba(100, 116, 139, 0.35) !important;
 }
 
-/* Upload modal: default/dashed button hover - antd default blue border */
 .upload-modal .ant-btn-default:hover,
 .upload-modal .ant-btn-dashed:hover {
   background-color: rgba(71, 85, 105, 0.9) !important;
@@ -192,86 +147,44 @@ button:focus-visible {
   color: rgba(255, 255, 255, 0.95) !important;
 }
 
-/* Upload modal: sample selector - theme border and placeholder */
-.upload-sample-select-wrap .ant-select,
-.upload-sample-select-wrap .ant-select-selector,
-.upload-sample-select-wrap .ant-select-selection,
-.upload-sample-select-wrap .rc-select-selector,
-.upload-sample-select.ant-select,
-.upload-sample-select.ant-select .ant-select-selector,
-.upload-sample-select.ant-select .ant-select-selection,
-.upload-sample-select.ant-select .rc-select-selector {
+/* Sample selector: enabled colours even while disabled, a readable placeholder, no focus ring */
+.upload-sample-select-wrap .ant-select {
   border-color: rgba(100, 116, 139, 0.6) !important;
   background-color: rgba(55, 65, 81, 0.9) !important;
   color: rgba(255, 255, 255, 0.85) !important;
-}
-.upload-sample-select-wrap .ant-select-selection-placeholder,
-.upload-sample-select-wrap .rc-select-selection-placeholder,
-.upload-sample-select-wrap [class*="placeholder"],
-.upload-sample-select.ant-select .ant-select-selection-placeholder,
-.upload-sample-select.ant-select .rc-select-selection-placeholder,
-.upload-sample-select.ant-select [class*="placeholder"] {
-  color: rgba(255, 255, 255, 0.45) !important;
-}
-.upload-sample-select-wrap .ant-select-disabled .ant-select-selector,
-.upload-sample-select-wrap .ant-select-disabled .rc-select-selector,
-.upload-sample-select.ant-select-disabled .ant-select-selector,
-.upload-sample-select.ant-select-disabled .rc-select-selector {
-  border-color: rgba(100, 116, 139, 0.35) !important;
-  background-color: rgba(50, 60, 80, 0.6) !important;
-}
-.upload-sample-select-wrap .ant-select-disabled .ant-select-selection-placeholder,
-.upload-sample-select-wrap .ant-select-disabled [class*="placeholder"],
-.upload-sample-select.ant-select-disabled .ant-select-selection-placeholder {
-  color: rgba(255, 255, 255, 0.35) !important;
-}
-
-/* Upload modal: sample selector - remove white focus ring */
-.upload-sample-select-wrap .ant-select,
-.upload-sample-select-wrap .ant-select-selector,
-.upload-sample-select-wrap .ant-select-focused .ant-select-selector,
-.upload-sample-select-wrap .ant-select-open .ant-select-selector,
-.upload-sample-select-wrap .rc-select .rc-select-selector,
-.upload-sample-select-wrap .ant-select-selection-search input,
-.upload-sample-select-wrap .ant-select-selection-item,
-.upload-sample-select-wrap .ant-select .rc-select-selection-item {
   box-shadow: none !important;
   outline: none !important;
 }
-.upload-sample-select-wrap .ant-select-focused .ant-select-selector,
-.upload-sample-select-wrap .ant-select-open .ant-select-selector {
-  border-color: rgba(100, 116, 139, 0.6) !important;
-}
-.upload-sample-select-wrap .ant-select:focus,
-.upload-sample-select-wrap .ant-select:focus-within,
 .upload-sample-select-wrap .ant-select *:focus,
 .upload-sample-select-wrap .ant-select *:focus-visible {
   box-shadow: none !important;
   outline: none !important;
 }
+.upload-sample-select-wrap .ant-select-placeholder {
+  color: rgba(255, 255, 255, 0.45) !important;
+}
+.upload-sample-select-wrap .ant-select-disabled .ant-select-placeholder {
+  color: rgba(255, 255, 255, 0.35) !important;
+}
+.upload-sample-select-dropdown.ant-select-dropdown {
+  background: rgba(45, 55, 72, 0.98) !important;
+}
+.upload-sample-select-dropdown .ant-select-item {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+.upload-sample-select-dropdown .ant-select-item-option-active,
+.upload-sample-select-dropdown .ant-select-item-option-selected {
+  background: rgba(96, 165, 180, 0.25) !important;
+}
 
-/* Upload modal: track delete button - theme color, not red */
-.upload-delete-track-btn,
-.upload-delete-track-btn:hover {
+.upload-delete-track-btn {
   color: rgba(255, 255, 255, 0.5) !important;
 }
 .upload-delete-track-btn:hover {
   color: rgba(148, 163, 184, 0.95) !important;
 }
 
-/* Example panel slide-in animation (right-side comparison view) */
-@keyframes examplePanelSlideIn {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* Right panel control panel + Bead Color legend fade-in */
+/* Comparison panel controls fade in once the split opens */
 @keyframes controlPanelFadeIn {
   from {
     opacity: 0;
@@ -299,8 +212,8 @@ button:focus-visible {
   animation: controlPanelFadeInLeft 0.45s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
 }
 
-/* Overlays toggled from the header (info card, distance heatmap). visibility flips at the end of a
-   hide and at the start of a show, so a hidden overlay stops taking clicks without cutting the fade. */
+/* Overlays toggled from the header. Visibility flips at the end of a hide and the start of a show,
+   so a hidden overlay stops taking clicks without cutting its fade. */
 .overlay-toggle {
   transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s linear 0s;
 }
@@ -311,14 +224,15 @@ button:focus-visible {
   transform: translateY(8px) scale(0.97);
   transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s linear 0.3s;
 }
-/* Borderless full-width chevron at the foot of the right control panel */
+
+/* Borderless chevron across the foot of the right control panel */
 .controls-collapse-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   height: 8px;
-  /* Pull into the card's 10px bottom padding so the foot stays slim */
+  /* Reaches into the card's 10px bottom padding to keep the foot slim */
   margin: 6px 0 -6px;
   padding: 0;
   line-height: 0;
@@ -337,7 +251,8 @@ button:focus-visible {
 .controls-collapse-toggle:focus-visible {
   color: #00d9ff;
 }
-/* Same fade, plus the element's height collapses so whatever sits below slides up with it. */
+
+/* Same fade as .overlay-toggle, while the height collapses so content below slides up */
 .overlay-collapse {
   display: grid;
   grid-template-rows: 1fr;
@@ -355,9 +270,10 @@ button:focus-visible {
   transition: grid-template-rows 0.3s ease, opacity 0.3s ease, visibility 0s linear 0.3s;
 }
 
-/* Lightweight loading indicator - CSS-only, no Spin/icon, transform is GPU-composited */
 @keyframes loadingSpin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 .loading-indicator-3d {
   width: 32px;
@@ -368,14 +284,13 @@ button:focus-visible {
   animation: loadingSpin 0.9s linear infinite;
 }
 
-/* Sample comparison drawer width. Driven by a CSS variable so the resize handle can update
-   it without going through React. Keep the default in sync with COMPARISON_MIN_WIDTH_PCT. */
+/* Comparison drawer width, set through the variable by the resize handle; the default is
+   COMPARISON_MIN_WIDTH_PCT. */
 .sample-comparison-drawer {
   --comparison-width: 30%;
   width: var(--comparison-width);
 }
 
-/* Sample comparison drawer resize handle - invisible until hovered/dragged */
 .comparison-resize-handle {
   background: transparent;
   transition: background 0.15s ease;
@@ -387,11 +302,10 @@ button:focus-visible {
   background: rgba(96, 165, 250, 0.55);
 }
 
-/* Slim scrollbar for the dark control-panel lists, so they read like the antd dropdown
-   lists beside them instead of scrolling with no visible affordance. */
+/* Slim scrollbar for the control-panel lists, matching the antd dropdown lists beside them */
 .panel-scroll {
   scrollbar-width: thin;
-  /* Firefox cannot transition scrollbar-color, so it gets the resting colour outright. */
+  /* Firefox cannot transition scrollbar-color, so it keeps the resting colour */
   scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
 }
 .panel-scroll::-webkit-scrollbar {
@@ -400,7 +314,7 @@ button:focus-visible {
 .panel-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
-/* Idle: invisible. The track still reserves its width, so nothing reflows as it fades. */
+/* Invisible at rest; the track keeps its width, so nothing reflows as the thumb fades */
 .panel-scroll::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0);
   border-radius: 99px;
@@ -408,8 +322,7 @@ button:focus-visible {
   background-clip: padding-box;
   transition: background-color 0.45s ease;
 }
-/* Shown while scrolling (class set from useFadingScrollbars) and on hover, so a scrollable
-   list still advertises itself when the pointer is over it. */
+/* Shown while scrolling (see useFadingScrollbars) and on hover */
 .panel-scroll.is-scrolling::-webkit-scrollbar-thumb,
 .panel-scroll:hover::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.5);
@@ -420,12 +333,8 @@ button:focus-visible {
   background-clip: padding-box;
 }
 
-/* antd's Select dropdowns and the combination Tree scroll with rc-virtual-list, which draws its
-   own scrollbar instead of the browser's. Its thumb sets the colour inline as
-   background: var(--rc-virtual-list-scrollbar-bg, ...), and the element's class prefix differs per
-   component (ant-tree-list-scrollbar, ...), so the variable is the only reliable hook. antd
-   re-declares it on .ant-tree / .ant-list / tables, hence !important rather than a race on
-   stylesheet order. */
+/* rc-virtual-list (Select dropdowns, the combination tree) draws its own scrollbar, coloured through
+   this variable; antd re-declares it per component, hence !important. */
 :root,
 .ant-tree,
 .ant-list,
@@ -433,22 +342,19 @@ button:focus-visible {
   --rc-virtual-list-scrollbar-bg: rgba(148, 163, 184, 0.5) !important;
 }
 
-/* antd message toasts: the panel border the theme tokens can't express (colours live in main.tsx) */
+/* Toast border, which the theme tokens cannot express (colours are set in main.tsx) */
 .ant-message .ant-message-notice-content {
   border: 1px solid rgba(100, 116, 139, 0.5);
 }
 
-/* ENCODE track tables: antd sets its light-theme scrollbar-color on .ant-table (and Chrome then
-   ignores ::-webkit-scrollbar), so match the Gene / ChromHMM dropdown lists here directly. */
+/* antd puts a light scrollbar-color on the table, which also disables ::-webkit-scrollbar there */
 .encode-track-modal .ant-table,
-.encode-track-modal .ant-table-body,
-.encode-track-modal .ant-table-content {
+.encode-track-modal .ant-table-body {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.5) transparent !important;
 }
 
-/* Filter Combinations: representative-sample rows fading/sliding in when a combination finishes
-   loading (class applied only for a moment - see justLoadedComboKeys). */
+/* Sample rows sliding in when a combination finishes loading (see justLoadedComboKeys) */
 @keyframes subtypeNodeEnter {
   from {
     opacity: 0;
