@@ -8,7 +8,7 @@ import { Select, Switch, Button, Tooltip, Popover, Checkbox, message, Modal, Tab
 import type { InputRef, MenuProps, TableColumnType, TreeDataNode } from "antd";
 import { UnorderedListOutlined, FilterOutlined, SearchOutlined, DownOutlined, FileSearchOutlined, CheckOutlined, LoadingOutlined, CloseOutlined, DatabaseOutlined, UploadOutlined, DeleteOutlined, ProfileOutlined, HeatMapOutlined } from "@ant-design/icons";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import apiClient, { type CombinationStructureAnalysisResponse, type EnhancerBin, type SignificantCombination } from "../api/client";
+import apiClient, { type BinnedTrack, type CombinationStructureAnalysisResponse, type EnhancerBin, type SignificantCombination } from "../api/client";
 import { useLoading } from "../contexts/LoadingContext";
 import { computeBestView, type Vec3 } from "../utils/bestView";
 import { ENCODE_COLUMNS, ENCODE_TABLES, encodeTrackUrl, parseEncodeTable, type EncodeColumn, type EncodeTrack } from "../utils/encode";
@@ -48,18 +48,19 @@ interface BeadData {
     trackValues: number[];
 }
 
-/** Binned signal of a dataset's tracks, by name, at the bead resolution. */
+/** A track binned at the bead resolution: raw for the formula score, normalized for drawing. */
+type TrackBins = Pick<BinnedTrack, "raw" | "normalized">;
+
+/** A dataset's tracks, by name. */
 interface TrackSet {
     binSize: number;
-    tracks: Record<string, number[]>;
+    tracks: Record<string, TrackBins>;
 }
 
 /** Everything a panel loads for one dataset and sample. */
 interface DatasetContent {
     positions: Vec3[];
     trackSet: TrackSet;
-    /** Unnormalized signal the formula score is computed from. */
-    rawTracks: Record<string, number[]>;
     hicData: HicContact[] | null;
     chromHMMCsv: string | null;
     distanceMatrix: Blob | null;
@@ -68,7 +69,7 @@ interface DatasetContent {
 
 interface ExampleTracksJson {
     region: { bin_size: number };
-    tracks: Record<string, { raw?: number[]; normalized: number[] }>;
+    tracks: Record<string, TrackBins>;
 }
 
 type ComparisonParams = DatasetParams & { sessionId?: string };
@@ -526,11 +527,10 @@ function mergeEnhancerBins(chromHMMBins: EnhancerBin[], customBins: EnhancerBin[
 }
 
 function sessionContent(session: UploadSession, sampleId: number): DatasetContent {
-    const tracks = Object.fromEntries(session.tracks.map((track) => [track.name, track.data]));
+    const tracks = Object.fromEntries(session.tracks.map((track) => [track.name, { raw: track.raw, normalized: track.data }]));
     return {
         positions: parseBeadPositions(session.positionCsvText, [sampleId]).get(sampleId) ?? [],
         trackSet: { binSize: session.resolution, tracks },
-        rawTracks: tracks,
         hicData: session.hicData ?? null,
         chromHMMCsv: session.chromHMMProcessedCsv,
         distanceMatrix: session.distanceMatrixBlob,
@@ -558,19 +558,15 @@ async function fetchExampleContent(
     const positions = parseBeadPositions(positionText, [dataset.sampleId]).get(dataset.sampleId) ?? [];
     onProgress(78, "Processing tracks data...");
     const tracksJson: ExampleTracksJson = await (await fetch(paths.tracks)).json();
-    const tracks: Record<string, number[]> = {};
-    const rawTracks: Record<string, number[]> = {};
+    const tracks: Record<string, TrackBins> = {};
     for (const name of EXAMPLE_TRACK_NAMES) {
         const track = tracksJson.tracks[name];
-        if (!track) continue;
-        tracks[name] = track.normalized;
-        if (track.raw) rawTracks[name] = track.raw;
+        if (track) tracks[name] = track;
     }
     onProgress(85, "Building 3D chromosome structure...");
     return {
         positions,
         trackSet: { binSize: tracksJson.region.bin_size, tracks },
-        rawTracks,
         hicData: await fetchExampleHic(paths.hic),
         chromHMMCsv: null,
         distanceMatrix: null,
@@ -1918,7 +1914,6 @@ function ChromosomeViewerPanel({
 
     const [beadPositions, setBeadPositions] = useState<Vec3[]>([]);
     const [trackSet, setTrackSet] = useState<TrackSet | null>(null);
-    const [rawTracks, setRawTracks] = useState<Record<string, number[]>>({});
     const [hicData, setHicData] = useState<HicContact[] | null>(null);
     const [uploadChromHMMCsv, setUploadChromHMMCsv] = useState<string | null>(null);
     const [exampleChromHMMCsv, setExampleChromHMMCsv] = useState<string | null>(null);
@@ -1929,8 +1924,7 @@ function ChromosomeViewerPanel({
     const [selectedChromHMMState, setSelectedChromHMMState] = useState<string | undefined>(undefined);
 
     const [encodeTracks, setEncodeTracks] = useState<EncodeAddedTrack[]>([]);
-    const [encodeTrackData, setEncodeTrackData] = useState<Record<string, number[]>>({});
-    const [encodeRawTrackData, setEncodeRawTrackData] = useState<Record<string, number[]>>({});
+    const [encodeBins, setEncodeBins] = useState<Record<string, TrackBins>>({});
     const [encodeTracksLoading, setEncodeTracksLoading] = useState<Set<string>>(new Set());
     const [disabledTrackIds, setDisabledTrackIds] = useState<Set<string>>(new Set());
     const [trackIdsInMustBox, setTrackIdsInMustBox] = useState<string[]>([]);
@@ -2023,9 +2017,7 @@ function ChromosomeViewerPanel({
         setHighlightedTADByView({});
         setCustomEnhancerBins([]);
         setPendingEnhancerBeadIndex(null);
-        setEncodeTrackData({});
-        setEncodeRawTrackData({});
-        setRawTracks({});
+        setEncodeBins({});
         setComparisonPositions({});
         setShowSampleComparison(false);
         setHicData(null);
@@ -2112,7 +2104,6 @@ function ChromosomeViewerPanel({
                 if (cancelled) return;
                 setBeadPositions(content.positions);
                 setTrackSet(content.trackSet);
-                setRawTracks(content.rawTracks);
                 setHicData(content.hicData);
                 setUploadChromHMMCsv(content.chromHMMCsv);
                 setUploadDistanceMatrixBlob(content.distanceMatrix);
@@ -2187,10 +2178,15 @@ function ChromosomeViewerPanel({
     );
     // Track order of every bead's trackValues
     const allTrackNames = useMemo(() => [...initialTrackNames, ...encodeTracks.map((track) => track.id)], [initialTrackNames, encodeTracks]);
-    const mergedTracks = useMemo(() => ({ ...trackSet?.tracks, ...encodeTrackData }), [trackSet, encodeTrackData]);
+    // Every track by name: the dataset's own and the imported ENCODE ones
+    const allTrackBins = useMemo(() => ({ ...trackSet?.tracks, ...encodeBins }), [trackSet, encodeBins]);
+    const normalizedTracks = useMemo(
+        () => Object.fromEntries(Object.entries(allTrackBins).map(([name, bins]) => [name, bins.normalized])),
+        [allTrackBins]
+    );
     const beads = useMemo(
-        () => (trackSet ? matchBeadsToTracks(beadPositions, mergedTracks, allTrackNames) : []),
-        [trackSet, beadPositions, mergedTracks, allTrackNames]
+        () => (trackSet ? matchBeadsToTracks(beadPositions, normalizedTracks, allTrackNames) : []),
+        [trackSet, beadPositions, normalizedTracks, allTrackNames]
     );
     const beadsWithGamma = useMemo(() => applyGamma(beads, gammaValue), [beads, gammaValue]);
 
@@ -2202,7 +2198,7 @@ function ChromosomeViewerPanel({
     // With tracks in the MUST/NOT boxes, the pipeline shows their formula score instead of the tracks.
     const formulaResult = useMemo(() => {
         if (beads.length === 0 || (trackIdsInMustBox.length === 0 && trackIdsInNotBox.length === 0)) return null;
-        const mergedRaw = { ...rawTracks, ...encodeRawTrackData };
+        const rawTracks = Object.fromEntries(Object.entries(allTrackBins).map(([name, bins]) => [name, bins.raw]));
         const labels: Record<string, string> = {};
         const keysIn = (boxIds: string[]) => {
             const keys: string[] = [];
@@ -2210,7 +2206,7 @@ function ChromosomeViewerPanel({
                 const track = addedTracks.find((t) => t.id === boxId);
                 if (!track) continue;
                 const key = track.type === "initial" ? track.name : track.id;
-                if (!mergedRaw[key]?.length) continue;
+                if (!rawTracks[key]?.length) continue;
                 keys.push(key);
                 labels[key] = track.type === "initial" ? track.name : track.Target ?? key;
             }
@@ -2219,12 +2215,12 @@ function ChromosomeViewerPanel({
         const must = keysIn(trackIdsInMustBox);
         const not = keysIn(trackIdsInNotBox);
         if (must.length === 0 && not.length === 0) return null;
-        const { score, excluded } = computeFormulaScore(mergedRaw, must, not);
+        const { score, excluded } = computeFormulaScore(rawTracks, must, not);
         return {
             score: score && score.length === beads.length ? score : null,
             excluded: excluded.map((key) => labels[key] ?? key),
         };
-    }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, rawTracks, encodeRawTrackData]);
+    }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, allTrackBins]);
 
     const formulaScoreBeads = useMemo(() => {
         const score = formulaResult?.score;
@@ -2245,7 +2241,7 @@ function ChromosomeViewerPanel({
         );
     }, [excludedFormulaTracks]);
 
-    // Normalized signal of each ENCODE track, read by the backend from the remote bigWig
+    // Bins of each ENCODE track, read by the backend from the remote bigWig
     useEffect(() => {
         if (encodeTracks.length === 0 || !trackSet) return;
         for (const track of encodeTracks) {
@@ -2263,11 +2259,10 @@ function ChromosomeViewerPanel({
                     end_value: endValue,
                     track_name: track.id,
                     resolution: trackSet.binSize,
-                    normalize: true,
                 })
                 .then((result) => {
-                    const data = result.tracks[track.id]?.data;
-                    if (data) setEncodeTrackData((prev) => ({ ...prev, [track.id]: data }));
+                    const bins = result.tracks[track.id];
+                    if (bins) setEncodeBins((prev) => ({ ...prev, [track.id]: bins }));
                 })
                 .catch((err) => {
                     console.error(`Failed to process track ${track.id}:`, err);
@@ -2282,30 +2277,6 @@ function ChromosomeViewerPanel({
                 });
         }
     }, [encodeTracks, chrId, startValue, endValue, trackSet]);
-
-    // Raw signal of the ENCODE tracks in the MUST/NOT boxes, for the formula score
-    useEffect(() => {
-        const boxTrackIds = new Set([...trackIdsInMustBox, ...trackIdsInNotBox]);
-        for (const track of encodeTracks) {
-            const url = encodeTrackUrl(track);
-            if (!url || !boxTrackIds.has(track.id)) continue;
-            apiClient
-                .processRemoteTrack({
-                    url,
-                    chrId,
-                    start_value: startValue,
-                    end_value: endValue,
-                    track_name: track.id,
-                    resolution: binSize,
-                    normalize: false,
-                })
-                .then((result) => {
-                    const data = result.tracks[track.id]?.data;
-                    if (data) setEncodeRawTrackData((prev) => ({ ...prev, [track.id]: data }));
-                })
-                .catch((err) => console.error("Failed to load raw for rule eval:", err));
-        }
-    }, [encodeTracks, trackIdsInMustBox, trackIdsInNotBox, chrId, startValue, endValue, binSize]);
 
     // The global loading overlay lifts once the structure has rendered and the ranking is ready.
     useEffect(() => {
@@ -2496,10 +2467,10 @@ function ChromosomeViewerPanel({
     const comparisonBeads = useMemo(() => {
         const result: Record<string, BeadData[]> = {};
         for (const [key, positions] of Object.entries(comparisonPositions)) {
-            result[key] = applyGamma(matchBeadsToTracks(positions, mergedTracks, allTrackNames), gammaValue);
+            result[key] = applyGamma(matchBeadsToTracks(positions, normalizedTracks, allTrackNames), gammaValue);
         }
         return result;
-    }, [comparisonPositions, mergedTracks, allTrackNames, gammaValue]);
+    }, [comparisonPositions, normalizedTracks, allTrackNames, gammaValue]);
 
     const clearSampleLoading = useCallback((keys: string[]) => {
         setLoadingSamples((prev) => {

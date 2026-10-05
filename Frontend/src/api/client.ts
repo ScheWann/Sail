@@ -55,7 +55,6 @@ const apiClient = {
   processTrackFile({ file, ...query }: Region & {
     track_name: string;
     resolution: number;
-    normalize: boolean;
     file: Blob;
   }) {
     return postFile<BinnedTrackResponse>(`/api/tracks/process-file?${toQuery(query)}`, file, "track.bigWig");
@@ -66,7 +65,6 @@ const apiClient = {
     url: string;
     track_name: string;
     resolution: number;
-    normalize: boolean;
   }) {
     return request<BinnedTrackResponse>(`/api/tracks/process-remote?${toQuery(query)}`);
   },
@@ -128,14 +126,21 @@ const apiClient = {
 
 export default apiClient;
 
+export interface BinnedTrack {
+  /** Mean signal per bin, as stored in the bigWig. */
+  raw: number[];
+  /** log2(raw + 1), min-max scaled to [0, 1]. */
+  normalized: number[];
+  num_bins: number;
+}
+
 export interface BinnedTrackResponse {
   track_name: string;
   chrId: string;
   start_value: number;
   end_value: number;
   bin_size: number;
-  normalized: boolean;
-  tracks: Record<string, { data: number[]; num_bins: number }>;
+  tracks: Record<string, BinnedTrack>;
 }
 
 export interface RankedSampleItem {

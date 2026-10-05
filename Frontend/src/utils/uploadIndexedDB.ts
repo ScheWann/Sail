@@ -8,8 +8,10 @@ const UPLOAD_STORE = 'upload-sessions';
 
 export interface UploadedTrack {
   name: string;
-  /** Binned, normalized signal from the backend. */
+  /** Normalized bins, as drawn. */
   data: number[];
+  /** Raw bins, which the formula score is computed from. */
+  raw: number[];
 }
 
 export interface UploadSession {

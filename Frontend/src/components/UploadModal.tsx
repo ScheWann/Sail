@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useLoading } from '../contexts/LoadingContext';
-import apiClient from '../api/client';
+import apiClient, { type BinnedTrack } from '../api/client';
 import { parseHicCsv, readCsv, splitCsvLine, type HicContact } from '../utils/parsers';
 import { generateSessionId, storeUploadSession } from '../utils/uploadIndexedDB';
 
@@ -102,7 +102,7 @@ interface TrackDraft {
   name: string;
   file?: File;
   loading: boolean;
-  data?: number[];
+  bins?: BinnedTrack;
 }
 
 /** Region, samples and bead resolution of a 3D position CSV, or why it cannot be used. */
@@ -205,12 +205,11 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         end_value: positionMeta.endValue,
         track_name: name,
         resolution: positionMeta.resolution,
-        normalize: true,
         file,
       });
-      const data = result.tracks[name]?.data;
-      if (!data) throw new Error('No track data returned');
-      updateTrack(id, { loading: false, data });
+      const bins = result.tracks[name];
+      if (!bins) throw new Error('No track data returned');
+      updateTrack(id, { loading: false, bins });
     } catch (err) {
       message.error(`Track "${name}" failed: ${errorText(err)}`);
       updateTrack(id, { loading: false });
@@ -220,7 +219,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
   // Tracks picked before the position CSV was read are binned once its region is known.
   const processPendingTracks = useEffectEvent((positionMeta: PositionMeta) => {
     for (const track of tracks) {
-      if (track.file && !track.data && !track.loading) {
+      if (track.file && !track.bins && !track.loading) {
         processTrack(track.id, track.file, trackLabel(track), positionMeta);
       }
     }
@@ -245,7 +244,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
       if (!('error' in info)) {
         setSelectedSampleId(info.sampleIds[0]);
         // Data binned for a previous CSV does not match the new region
-        setTracks((prev) => prev.map((track) => ({ ...track, data: undefined })));
+        setTracks((prev) => prev.map((track) => ({ ...track, bins: undefined })));
       }
     } catch {
       message.error('Failed to read CSV file');
@@ -295,13 +294,13 @@ function UploadModal({ open, onClose }: UploadModalProps) {
 
   const chooseTrackFile = (track: TrackDraft, file: File) => {
     const name = track.name.trim() || file.name;
-    updateTrack(track.id, { file, name, data: undefined });
+    updateTrack(track.id, { file, name, bins: undefined });
     if (meta) processTrack(track.id, file, name, meta);
   };
 
   const beadDiameter = Number(beadDiameterText);
   const beadDiameterValid = beadDiameterText.trim() !== '' && Number.isFinite(beadDiameter) && beadDiameter > 0;
-  const tracksReady = tracks.every((track) => !track.file || track.data);
+  const tracksReady = tracks.every((track) => !track.file || track.bins);
   const canSubmit = Boolean(
     meta && beadDiameterValid && tracksReady && !csvLoading && !chromHMMLoading && !npzLoading && !hicLoading,
   );
@@ -348,7 +347,9 @@ function UploadModal({ open, onClose }: UploadModalProps) {
         selectedSampleId: sampleId,
         regulationThreshold: REGULATION_DISTANCE_OFFSET + beadDiameter,
         tracks: tracks.flatMap((track) =>
-          track.file && track.data ? [{ name: trackLabel(track), data: track.data }] : [],
+          track.file && track.bins
+            ? [{ name: trackLabel(track), data: track.bins.normalized, raw: track.bins.raw }]
+            : [],
         ),
         chromHMMProcessedCsv,
         distanceMatrixBlob: distanceMatrixFile,
@@ -504,7 +505,7 @@ function UploadModal({ open, onClose }: UploadModalProps) {
                   {track.file &&
                     (track.loading ? (
                       <LoadingOutlined spin style={ICON_STYLE} />
-                    ) : track.data ? (
+                    ) : track.bins ? (
                       <CheckCircleOutlined style={ICON_STYLE} />
                     ) : (
                       <ClockCircleOutlined

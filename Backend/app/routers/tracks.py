@@ -76,17 +76,21 @@ def get_binned_data(bw_file: str, chrom: str, start: int, end: int, bin_size: in
 
 
 def _track_response(track_name: str, chrId: str, start_value: int, end_value: int,
-                    resolution: int, normalize: bool, bin_values: List[float]) -> dict:
-    if normalize:
-        bin_values = normalize_data(bin_values)
+                    resolution: int, bin_values: List[float]) -> dict:
+    """Raw bins (what the formula score is computed from) and normalized bins (what is drawn)."""
     return {
         "track_name": track_name,
         "chrId": chrId,
         "start_value": start_value,
         "end_value": end_value,
         "bin_size": resolution,
-        "normalized": normalize,
-        "tracks": {track_name: {"data": bin_values, "num_bins": len(bin_values)}},
+        "tracks": {
+            track_name: {
+                "raw": bin_values,
+                "normalized": normalize_data(bin_values),
+                "num_bins": len(bin_values),
+            },
+        },
     }
 
 
@@ -144,13 +148,12 @@ def process_remote_track(
     end_value: int = Query(..., description="End position"),
     track_name: str = Query(..., description="Display name for the track (e.g., Accession)"),
     resolution: int = Query(5000, description="Bin size in bp; must match the bead resolution"),
-    normalize: bool = Query(False, description="Whether to normalize the data"),
 ):
     """Binned data for one region of a remote ENCODE bigWig."""
     if resolution <= 0:
         raise HTTPException(status_code=400, detail="resolution must be a positive integer")
     bin_values = _remote_binned_data(url, chrId, start_value, end_value, resolution)
-    return _track_response(track_name, chrId, start_value, end_value, resolution, normalize, bin_values)
+    return _track_response(track_name, chrId, start_value, end_value, resolution, bin_values)
 
 
 @router.post("/process-file")
@@ -160,7 +163,6 @@ async def process_track_file(
     end_value: int = Query(..., description="End position"),
     track_name: str = Query(..., description="Display name for the track (e.g., Accession)"),
     resolution: int = Query(5000, description="Bin size in bp; must match the bead resolution"),
-    normalize: bool = Query(False, description="Whether to normalize the data"),
     file: UploadFile = File(...),
 ):
     """Binned data for one region of an uploaded bigWig."""
@@ -174,7 +176,7 @@ async def process_track_file(
             bin_values = get_binned_data(tmp_path, chrId, start_value, end_value, resolution)
         finally:
             os.unlink(tmp_path)
-        return _track_response(track_name, chrId, start_value, end_value, resolution, normalize, bin_values)
+        return _track_response(track_name, chrId, start_value, end_value, resolution, bin_values)
     except HTTPException:
         raise
     except Exception as e:
