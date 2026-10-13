@@ -724,7 +724,7 @@ function ChromosomePipeline({ beads, enabledTrackIndices, opacity, trackColorOve
                 <meshBasicMaterial vertexColors transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide} depthWrite={false} />
             </mesh>
             <mesh geometry={geometries.baselineSkeleton}>
-                <meshStandardMaterial color="#ffffff" transparent opacity={0.9 * opacity} metalness={0.3} roughness={0.4} />
+                <meshStandardMaterial color="#ffffff" transparent opacity={0.9} metalness={0.3} roughness={0.4} />
             </mesh>
             <lineSegments geometry={geometries.radarPolygon}>
                 <lineBasicMaterial transparent opacity={0.9 * opacity} />
