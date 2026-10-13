@@ -95,6 +95,8 @@ const PRESET_FORMULAS: FormulaItem[] = [
 
 /** Width of the right control column; the bead-distance heatmap box matches it. */
 const VIEWER_RIGHT_PANEL_WIDTH_PX = 250;
+/** Canvas strip the right column covers, its 10px edge offset mirrored as a gap before the structure. */
+const VIEWER_RIGHT_COLUMN_INSET_PX = VIEWER_RIGHT_PANEL_WIDTH_PX + 2 * 10;
 /** Heatmap canvas side, so that its box (1px border + 6px padding per side) is as wide as the column. */
 const BEAD_DISTANCE_HEATMAP_SIZE_PX = VIEWER_RIGHT_PANEL_WIDTH_PX - (1 + 6) * 2;
 // Width bounds of the sample comparison drawer, as a share of the viewer; the minimum is also the
@@ -1192,13 +1194,15 @@ function fadeInCanvas(canvas: HTMLCanvasElement, animate: boolean) {
 /**
  * OrbitControls that open on the structure's best view (see computeBestView) and orbit its centre.
  * The view is fitted once per structure and again when empty space in the canvas is double-clicked;
- * nothing else moves the camera.
+ * nothing else moves the camera. `rightInsetPx` of the canvas is covered by overlays and kept clear.
  */
 function CenteredOrbitControls({
     beads,
+    rightInsetPx,
     onOrbitingChange,
 }: {
     beads: BeadData[];
+    rightInsetPx: number;
     onOrbitingChange: (active: boolean) => void;
 }) {
     const orbitingChangeRef = useRef(onOrbitingChange);
@@ -1302,6 +1306,16 @@ function CenteredOrbitControls({
         invalidate();
     }, [geometryKey, invalidate]);
 
+    // Moving the principal point to the centre of the uncovered area puts the orbit target there, so
+    // the structure both fits and rotates clear of the overlays.
+    const insetPx = rightInsetPx < size.width ? rightInsetPx : 0;
+    useLayoutEffect(() => {
+        if (!(camera instanceof THREE.PerspectiveCamera)) return;
+        if (insetPx > 0) camera.setViewOffset(size.width, size.height, insetPx / 2, 0, size.width, size.height);
+        else camera.clearViewOffset();
+        invalidate();
+    }, [camera, size.width, size.height, insetPx, invalidate]);
+
     // Fitted inside the frame loop, not in an effect: an effect can run after the frame that first
     // shows the new beads, which is the frame FirstFrameNotifier lifts the loading overlay on.
     useFrame(() => {
@@ -1312,7 +1326,7 @@ function CenteredOrbitControls({
         if ((isNewStructure || resetRequestedRef.current) && beads.length > 0 && size.width > 0 && size.height > 0) {
             const view = computeBestView(beads.map((b) => b.position), {
                 fovDeg: camera.fov,
-                aspect: size.width / size.height,
+                aspect: (size.width - insetPx) / size.height,
                 margin: BEST_VIEW_MARGIN,
             });
             if (view) {
@@ -1443,6 +1457,7 @@ function ChromosomeScene({
     onAddEnhancerConfirm,
     onAddEnhancerCancel,
     highlightedTADRange,
+    rightInsetPx = 0,
     onFirstPaint,
 }: {
     beads: BeadData[];
@@ -1469,6 +1484,8 @@ function ChromosomeScene({
     onAddEnhancerConfirm: () => void;
     onAddEnhancerCancel: () => void;
     highlightedTADRange: TadRange | null;
+    /** Width covered by overlays along the canvas' right edge, which the camera fit keeps clear. */
+    rightInsetPx?: number;
     onFirstPaint?: () => void;
 }) {
     const [orbitInteracting, setOrbitInteracting] = useState(false);
@@ -1579,7 +1596,7 @@ function ChromosomeScene({
                 <pointLight position={[-10, 10, 10]} intensity={0.8} />
                 <pointLight position={[0, 0, 15]} intensity={1.0} />
             </group>
-            <CenteredOrbitControls beads={beads} onOrbitingChange={handleOrbitingChange} />
+            <CenteredOrbitControls beads={beads} rightInsetPx={rightInsetPx} onOrbitingChange={handleOrbitingChange} />
         </>
     );
 }
@@ -3163,6 +3180,7 @@ function ChromosomeViewerPanel({
                                 onAddEnhancerConfirm={handleAddEnhancerConfirm}
                                 onAddEnhancerCancel={handleAddEnhancerCancel}
                                 highlightedTADRange={highlightedTADByView[panelViewKey] ?? null}
+                                rightInsetPx={VIEWER_RIGHT_COLUMN_INSET_PX}
                             />
                         </Canvas>
                         <BeadDistanceHeatmap
