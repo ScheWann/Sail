@@ -417,10 +417,14 @@ def _block_weights(features: np.ndarray, n_ep: int) -> np.ndarray:
 
 def _structure_distance(features: np.ndarray, n_ep: int) -> np.ndarray:
     """
-    Euclidean distance on standardized, block-weighted features (n_ep leading EP columns), scaled
-    so the largest distance is 1.
+    Euclidean distance on block-weighted features (n_ep leading EP columns), scaled so the
+    largest distance is 1.
+
+    The distances keep their physical units instead of being standardized per column: a subtype
+    that moves a few distances inflates their spread by its own displacement, so dividing by
+    that spread caps how far it can separate, however far it moves.
     """
-    embedded = _standardize(features) * _block_weights(features, n_ep)
+    embedded = features * _block_weights(features, n_ep)
     dist = squareform(pdist(embedded, "euclidean"))
     largest = dist.max()
     return dist / (largest if largest > 1e-10 else 1.0)
@@ -459,9 +463,13 @@ def _flag_outliers(dist: np.ndarray, min_subtype_size: int) -> np.ndarray:
 
 def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:
     """
-    Highest-silhouette average-linkage cut keeping every group at min_subtype_size or above, as
-    (labels, silhouette, candidates), or None if no cut is admissible. Cuts of one tree are nested,
-    so the search stops at the first too-small group.
+    Highest-silhouette average-linkage cut with at least two groups of min_subtype_size or above,
+    as (labels, silhouette, candidates), or None if no cut is admissible.
+
+    Smaller groups are set aside (label 0) and left out of the silhouette; otherwise one remote
+    sample splitting off first would end the search before the real split is reached. Cuts of one
+    tree are nested, so the set-aside samples only accumulate with k, and the search stops once
+    they are enough to form a subtype of their own.
     """
     n = dist.shape[0]
     if n < 2 * min_subtype_size or dist.max() <= 0:
@@ -473,9 +481,16 @@ def _best_cut(dist: np.ndarray, min_subtype_size: int) -> Optional[tuple]:
         cut_labels, cut_sizes = np.unique(cut, return_counts=True)
         if len(cut_labels) != k:
             continue  # tied merge heights: same partition as a smaller k
-        if cut_sizes.min() < min_subtype_size:
+        small = cut_sizes < min_subtype_size
+        if cut_sizes[small].sum() >= min_subtype_size:
             break
-        candidates.append((k, float(_silhouette_samples(dist, cut).mean()), cut))
+        if (~small).sum() < 2:
+            continue
+        kept = np.flatnonzero(~np.isin(cut, cut_labels[small]))
+        labels = np.zeros(n, dtype=int)
+        labels[kept] = np.unique(cut[kept], return_inverse=True)[1] + 1
+        silhouette = _silhouette_samples(dist[np.ix_(kept, kept)], labels[kept]).mean()
+        candidates.append((k, float(silhouette), labels))
     if not candidates:
         return None
     best = max(candidates, key=lambda c: c[1])
@@ -490,7 +505,8 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     With m = max(min_cluster_size, MIN_SUBTYPE_FRACTION * n), outliers are flagged first (see
     _flag_outliers), since one remote sample would otherwise take the first cut. The remaining
     samples are then cut at the best silhouette (_best_cut), kept only above silhouette_threshold,
-    the threshold _null_threshold calibrated for this combination.
+    the threshold _null_threshold calibrated for this combination; the samples the accepted cut
+    sets aside become outliers too.
     """
     n = dist.shape[0]
     min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
@@ -520,6 +536,7 @@ def _select_subtypes(dist: np.ndarray, min_cluster_size: int,
     result["candidates"] = candidates
     if silhouette > silhouette_threshold:
         labels[inliers] = cut
+        outlier_mask[inliers[cut == 0]] = True
         result["has_substructure"] = True
     return result
 
@@ -548,24 +565,27 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
     Silhouette threshold for one combination: the stricter NULL_QUANTILE of two structure-free
     references, each covering a hole in the other.
 
-    - unimodal: a Gaussian with the mean and covariance of the standardized features; is the cut
+    - unimodal: a Gaussian with the covariance of the features; is the cut
       real multimodality or a slice through one elongated cloud?
     - independent_contacts: every distance column permuted independently, keeping each marginal
       and its heavy quantisation; do the subtypes reflect contacts that vary together? Duplicate
       samples alone drive the silhouette to 1.0, and only this null reproduces them.
 
-    The permutation null is skipped with a single distance column, where permuting merely
-    reorders the samples and would reject every cut. When neither null yields enough cuts (the
-    samples collapse onto one geometry), the threshold is NO_THRESHOLD.
+    A single distance column (a one-enhancer combination) gets NO_THRESHOLD without drawing:
+    permuting it merely reorders the samples, and the Gaussian alone never reproduces its
+    quantisation, so every run of identical distances would pass as a subtype. The threshold is
+    also NO_THRESHOLD when neither null yields enough cuts (the samples collapse onto one
+    geometry).
     """
     features = _pairwise_features(ep_block, ee_block)
+    if features.shape[1] < 2:
+        return {"silhouette_threshold": NO_THRESHOLD, "calibrated": False,
+                "null_quantiles": {}, "null_draws": {}, "null_cuts_found": {}}
     n, n_ep = features.shape[0], ep_block.shape[1]
     min_subtype_size = max(min_cluster_size, int(np.ceil(MIN_SUBTYPE_FRACTION * n)))
-    permutable = ep_block.shape[1] + ee_block.shape[1]
     rng = np.random.default_rng(CALIBRATION_SEED)
 
-    standardized = _standardize(features)
-    covariance = np.atleast_2d(np.cov(standardized, rowvar=False))
+    covariance = np.atleast_2d(np.cov(features, rowvar=False))
     eigenvalues, eigenvectors = np.linalg.eigh(covariance)
     factor = eigenvectors @ np.diag(np.sqrt(np.clip(eigenvalues, 0.0, None)))
 
@@ -576,14 +596,10 @@ def _null_threshold(ep_block: np.ndarray, ee_block: np.ndarray, min_cluster_size
         return np.column_stack([rng.permutation(block[:, j]) for j in range(block.shape[1])])
 
     def independent_contacts():
-        return _pairwise_features(shuffled(ep_block), shuffled(ee_block) if ee_block.shape[1] else ee_block)
-
-    samplers = [("unimodal", unimodal)]
-    if permutable >= 2:
-        samplers.append(("independent_contacts", independent_contacts))
+        return _pairwise_features(shuffled(ep_block), shuffled(ee_block))
 
     quantiles, drawn, cuts = {}, {}, {}
-    for name, sampler in samplers:
+    for name, sampler in (("unimodal", unimodal), ("independent_contacts", independent_contacts)):
         quantiles[name], drawn[name], cuts[name] = _null_quantile(
             sampler, n_ep, min_subtype_size, draws)
 
