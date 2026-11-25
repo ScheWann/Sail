@@ -2205,7 +2205,6 @@ function ChromosomeViewerPanel({
         () => (trackSet ? matchBeadsToTracks(beadPositions, normalizedTracks, allTrackNames) : []),
         [trackSet, beadPositions, normalizedTracks, allTrackNames]
     );
-    const beadsWithGamma = useMemo(() => applyGamma(beads, gammaValue), [beads, gammaValue]);
 
     const enabledTrackIndices = useMemo(
         () => addedTracks.flatMap((track, index) => (disabledTrackIds.has(track.id) ? [] : [index])),
@@ -2239,15 +2238,20 @@ function ChromosomeViewerPanel({
         };
     }, [trackIdsInMustBox, trackIdsInNotBox, addedTracks, beads, allTrackBins]);
 
-    const formulaScoreBeads = useMemo(() => {
-        const score = formulaResult?.score;
-        if (!score) return null;
-        // score^gamma sharpens the contrast so high values stand out
-        return beads.map((bead, i) => ({ ...bead, trackValues: [Math.pow(score[i], gammaValue)] }));
-    }, [formulaResult, beads, gammaValue]);
-    const isFormulaMode = formulaScoreBeads != null;
-    const pipelineBeads = formulaScoreBeads ?? beadsWithGamma;
+    const formulaScore = formulaResult?.score ?? null;
+    const isFormulaMode = formulaScore != null;
+    // Shared by the main view and the comparison samples: the score is per bin, so it holds for every
+    // structure of the region. Gamma sharpens the contrast so high values stand out.
+    const toPipelineBeads = useCallback(
+        (source: BeadData[]) => applyGamma(
+            formulaScore ? source.map((bead, i) => ({ ...bead, trackValues: [formulaScore[i]] })) : source,
+            gammaValue,
+        ),
+        [formulaScore, gammaValue]
+    );
+    const pipelineBeads = useMemo(() => toPipelineBeads(beads), [toPipelineBeads, beads]);
     const pipelineEnabledTrackIndices = isFormulaMode ? FORMULA_TRACK_INDICES : enabledTrackIndices;
+    const pipelineTrackColorOverride = isFormulaMode ? FORMULA_TRACK_COLOR : undefined;
 
     const excludedFormulaTracks = formulaResult?.excluded.join(", ") ?? "";
     useEffect(() => {
@@ -2484,10 +2488,10 @@ function ChromosomeViewerPanel({
     const comparisonBeads = useMemo(() => {
         const result: Record<string, BeadData[]> = {};
         for (const [key, positions] of Object.entries(comparisonPositions)) {
-            result[key] = applyGamma(matchBeadsToTracks(positions, normalizedTracks, allTrackNames), gammaValue);
+            result[key] = toPipelineBeads(matchBeadsToTracks(positions, normalizedTracks, allTrackNames));
         }
         return result;
-    }, [comparisonPositions, normalizedTracks, allTrackNames, gammaValue]);
+    }, [comparisonPositions, normalizedTracks, allTrackNames, toPipelineBeads]);
 
     const clearSampleLoading = useCallback((keys: string[]) => {
         setLoadingSamples((prev) => {
@@ -3174,7 +3178,7 @@ function ChromosomeViewerPanel({
                                 selectedCombinationKeys={selectedCombinationKeys}
                                 enabledTrackIndices={pipelineEnabledTrackIndices}
                                 pipelineBeads={pipelineBeads}
-                                pipelineTrackColorOverride={isFormulaMode ? FORMULA_TRACK_COLOR : undefined}
+                                pipelineTrackColorOverride={pipelineTrackColorOverride}
                                 pipelineOpacity={pipelineOpacity}
                                 pendingEnhancerBeadIndex={pendingEnhancerBeadIndex}
                                 onAddEnhancerConfirm={handleAddEnhancerConfirm}
@@ -3313,7 +3317,8 @@ function ChromosomeViewerPanel({
                                                 hoveredRingIndex={hoveredRing?.viewKey === slot.key ? hoveredRing.index : null}
                                                 onRingHover={(i) => setHoveredRing(i != null ? { viewKey: slot.key, index: i } : null)}
                                                 selectedCombinationKeys={slot.ringKeys}
-                                                enabledTrackIndices={enabledTrackIndices}
+                                                enabledTrackIndices={pipelineEnabledTrackIndices}
+                                                pipelineTrackColorOverride={pipelineTrackColorOverride}
                                                 pipelineOpacity={pipelineOpacity}
                                                 pendingEnhancerBeadIndex={null}
                                                 onAddEnhancerConfirm={NOOP}
