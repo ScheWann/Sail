@@ -2,6 +2,7 @@
 
 <div align="center">
   <img src="Images/Sail_with_text_white_background.png" height="360" alt="Sail logo"/>
+  <br/><br/>
   <p><b>Multi-Omics Resolution-Aware Integration with Reconstructed 3D Chromatin Structures</b></p>
   <p>
     <a href="https://github.com/ScheWann/Sail_General">General Glyph Repo</a> ·
