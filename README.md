@@ -6,7 +6,7 @@
   <p><b>Multi-Omics Resolution-Aware Integration with Reconstructed 3D Chromatin Structures</b></p>
   <p>
     <a href="https://github.com/ScheWann/Sail_General">General Glyph Repo</a> ·
-    <a href="http://localhost:5173">Website</a> ·
+    <a href="https://arcade.evl.uic.edu/sail">Website</a> ·
     <a href="#citation">Paper</a>
   </p>
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"/>
