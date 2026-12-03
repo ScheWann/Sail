@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 
-export default defineConfig({
+// Production builds are served under https://arcade.evl.uic.edu/sail/; development stays at /.
+export default defineConfig(({ mode }) => ({
+  base: mode === 'production' ? '/sail/' : '/',
   plugins: [react()],
   server: {
     host: '0.0.0.0',
@@ -13,4 +15,4 @@ export default defineConfig({
       interval: 200,
     },
   },
-})
+}))

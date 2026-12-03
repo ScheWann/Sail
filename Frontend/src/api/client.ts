@@ -1,4 +1,8 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+// Development calls the backend directly; production calls it under the deployment path
+// (/sail/api/...), which Nginx strips before proxying.
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "http://localhost:8000" : import.meta.env.BASE_URL.replace(/\/$/, ""));
 
 type Region = {
   chrId: string;

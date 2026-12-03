@@ -26,7 +26,7 @@ const GlobalLoadingOverlay = ({ progress, loadingText }: GlobalLoadingOverlayPro
       }}
     >
       <img
-        src="/Images/Sail_with_text_without_background_cropped.png"
+        src={`${import.meta.env.BASE_URL}Images/Sail_with_text_without_background_cropped.png`}
         alt="Sail logo"
         style={{
           width: '220px',

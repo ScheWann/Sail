@@ -21,7 +21,10 @@ export const EXAMPLE_TRACK_NAMES = ['DNase', 'H3K27ac', 'H3K4me1', 'H3K4me3', 'H
 /** Regulation distance threshold τ of the examples: 80 + the bead diameter 34.292 nm. */
 export const EXAMPLE_REGULATION_THRESHOLD = 114.292;
 
-export const GENE_LIST_PATH = '/Data/gene_list.csv';
+/** Files under public/ live below the deployment path (/sail/ in production). */
+export const PUBLIC_BASE = import.meta.env.BASE_URL;
+
+export const GENE_LIST_PATH = `${PUBLIC_BASE}Data/gene_list.csv`;
 
 export function exampleLabel({ cellLine, chrId, startValue, endValue }: DatasetParams): string {
   return `${cellLine}-${chrId.replace(/^chr/, 'Chr')}-${startValue}-${endValue}`;
@@ -30,10 +33,10 @@ export function exampleLabel({ cellLine, chrId, startValue, endValue }: DatasetP
 export function exampleDataPaths({ cellLine, chrId, startValue, endValue }: Omit<DatasetParams, 'sampleId'>) {
   const region = `${cellLine}_${chrId}_${startValue}_${endValue}`;
   return {
-    position: `/Data/Example/${region}_original_position.csv`,
-    hic: `/Data/Example/${region}_hic.csv`,
-    rankedSamples: `/Data/Example/${cellLine}_pearson_ranked_samples.csv`,
-    tracks: `/Data/Tracks/${region}_tracks_data.json`,
-    chromHMM: `/Data/Tracks/${region}_all_chromhmm_bins.csv`,
+    position: `${PUBLIC_BASE}Data/Example/${region}_original_position.csv`,
+    hic: `${PUBLIC_BASE}Data/Example/${region}_hic.csv`,
+    rankedSamples: `${PUBLIC_BASE}Data/Example/${cellLine}_pearson_ranked_samples.csv`,
+    tracks: `${PUBLIC_BASE}Data/Tracks/${region}_tracks_data.json`,
+    chromHMM: `${PUBLIC_BASE}Data/Tracks/${region}_all_chromhmm_bins.csv`,
   };
 }

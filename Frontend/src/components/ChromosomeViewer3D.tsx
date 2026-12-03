@@ -4284,7 +4284,7 @@ export default function ChromosomeViewer3D({ sessionId, cellLine, chrId, startVa
                     }}
                 >
                     <img
-                        src="/Images/Sail_without_text_background_cropped.png"
+                        src={`${import.meta.env.BASE_URL}Images/Sail_without_text_background_cropped.png`}
                         alt="Sail logo"
                         style={{ width: "20px", height: "20px", objectFit: "contain" }}
                     />

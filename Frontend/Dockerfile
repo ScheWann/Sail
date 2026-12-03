@@ -16,7 +16,7 @@ CMD ["npm", "run", "dev"]
 
 # ── Build: static assets ─────────────────────────────────────────────────────
 FROM base AS build
-# Empty means relative /api URLs, which Nginx proxies to the backend
+# Empty means API URLs under the base path (/sail/api), which Nginx proxies to the backend
 ARG VITE_API_URL=""
 ENV VITE_API_URL=${VITE_API_URL}
 COPY . .
